@@ -47,6 +47,9 @@ on:
       - "qwenwork-provider-v*"
       - "safeguard-killer-v*"
       - "doubao-provider-v*"
+      # glm 此前只走过 workflow_dispatch，tag 触发这里一直漏登记；
+      # 2026-12-01 统一发 1.0.0 时 glm-provider-v1.0.0 因此未被派发。
+      - "glm-provider-v*"
   workflow_dispatch:
     inputs:
       plugin:
