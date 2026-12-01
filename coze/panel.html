@@ -1,0 +1,1165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>扣子 Provider 面板</title>
+<style>
+/* 主题令牌对齐 CPA 主面板：默认浅色；data-theme=white | dark；嵌入态跟随父页。 */
+:root{
+  --bg:#faf9f5;--card:#ffffff;--border:#e3e1db;--fg:#2d2a26;--mut:#6d6760;
+  --acc:#4c8dff;--on-acc:#ffffff;--ok:#10b981;--warn:#e0aa14;--err:#c65746;
+  --surface:#f0eee8;--surface-muted:#e9e6df;--btn-sec:#eef1f6;--btn-sec-hover:#e4e8ef;
+  --input-bg:#ffffff;--placeholder:rgba(109,103,96,.55);
+  --ok-soft:rgba(16,185,129,.10);--ok-border:rgba(16,185,129,.30);
+  --warn-soft:rgba(224,170,20,.12);--warn-border:rgba(224,170,20,.32);
+  --err-soft:rgba(198,87,70,.10);--err-border:rgba(198,87,70,.30);
+  --mut-soft:rgba(109,103,96,.12);--mut-border:rgba(109,103,96,.28);
+  --scrim:rgba(45,42,38,.35);--toast-shadow:0 10px 28px rgba(0,0,0,.12),0 0 0 1px rgba(0,0,0,.04);
+  --modal-shadow:0 24px 56px rgba(0,0,0,.18),0 0 0 1px rgba(0,0,0,.04);
+  --acc-ring:rgba(76,141,255,.18);--radius-md:12px;--radius-lg:16px;
+  color-scheme:light
+}
+:root[data-theme="white"]{
+  --bg:#f5f5f5;--card:#ffffff;--border:#e6e6e6;--fg:#1f1f1f;--mut:#707070;
+  --surface:#fafafa;--surface-muted:#efefef;--btn-sec:#f0f0f0;--btn-sec-hover:#e8e8e8;
+  --input-bg:#ffffff;--placeholder:rgba(112,112,112,.55);
+  --scrim:rgba(0,0,0,.32);--toast-shadow:0 10px 28px rgba(0,0,0,.10),0 0 0 1px rgba(0,0,0,.04);
+  --modal-shadow:0 24px 56px rgba(0,0,0,.16),0 0 0 1px rgba(0,0,0,.04);
+  color-scheme:light
+}
+:root[data-theme="dark"]{
+  --bg:#1e1d1b;--card:#26241f;--border:#3a3833;--fg:#ede9e3;--mut:#9a948c;
+  --acc:#4c8dff;--on-acc:#ffffff;--ok:#34d399;--warn:#f0c050;--err:#e07a6a;
+  --surface:#2f2d28;--surface-muted:#35332e;--btn-sec:#35332e;--btn-sec-hover:#3f3c36;
+  --input-bg:#1e1d1b;--placeholder:rgba(154,148,140,.55);
+  --ok-soft:rgba(52,211,153,.12);--ok-border:rgba(52,211,153,.38);
+  --warn-soft:rgba(240,192,80,.14);--warn-border:rgba(240,192,80,.38);
+  --err-soft:rgba(224,122,106,.12);--err-border:rgba(224,122,106,.38);
+  --mut-soft:rgba(154,148,140,.16);--mut-border:rgba(154,148,140,.32);
+  --scrim:rgba(0,0,0,.55);--toast-shadow:0 10px 28px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.03);
+  --modal-shadow:0 24px 56px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.04);
+  --acc-ring:rgba(76,141,255,.28);
+  color-scheme:dark
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:1400px;margin:0 auto;padding:24px 20px}
+h1{font-size:20px;margin:0 0 4px}
+.sub{color:var(--mut);font-size:13px;margin-bottom:20px}
+.bar{display:flex;gap:8px;align-items:center;margin-bottom:16px;flex-wrap:wrap}
+button{background:var(--acc);color:var(--on-acc);border:0;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:13px}
+button.sec{background:var(--btn-sec);color:var(--fg)}
+button.sec:hover{background:var(--btn-sec-hover)}
+button:disabled{opacity:.5;cursor:default}
+button.danger{background:var(--err-soft);color:var(--err);border:1px solid var(--err-border)}
+button.danger:hover{background:var(--err);color:#fff}
+.filter-bar{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+.ftag{background:var(--surface);border:1px solid var(--border);color:var(--mut);border-radius:99px;padding:5px 14px;font-size:12px;cursor:pointer;font-weight:600}
+.ftag.active{background:var(--acc);color:var(--on-acc);border-color:var(--acc)}
+.ftag .cnt{font-size:10px;opacity:.75;margin-left:4px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.card,.summary{background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md)}
+.card{padding:16px}
+.card h2{font-size:15px;margin:0 0 2px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.card-del{background:transparent;color:var(--mut);border:0;padding:2px 7px;font-size:16px;line-height:1;border-radius:6px;cursor:pointer;flex:none}
+.card-del:hover{background:var(--err-soft);color:var(--err)}
+.uid{color:var(--mut);font-size:11px;font-family:ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:10px}
+.row{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-top:1px dashed var(--border);font-size:12px}
+.row .k{color:var(--mut);flex:none}
+.row .v{font-weight:600;text-align:right;word-break:break-all}
+.badge{font-size:11px;font-weight:600;padding:3px 10px;border-radius:99px;white-space:nowrap}
+.badge.ok{background:var(--ok-soft);color:var(--ok);border:1px solid var(--ok-border)}
+.badge.warn{background:var(--warn-soft);color:var(--warn);border:1px solid var(--warn-border)}
+.badge.off{background:var(--mut-soft);color:var(--mut);border:1px solid var(--mut-border)}
+.actions{margin-top:12px;display:flex;gap:8px;flex-wrap:wrap}
+.actions button{padding:6px 12px;font-size:12px}
+.summary{padding:16px;margin-bottom:14px}
+.summary-hd{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.summary-title{font-weight:700;font-size:14px}
+.summary-meta{color:var(--mut);font-size:12px}
+.summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.summary-item{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px}
+.summary-item .k{color:var(--mut);font-size:11px;margin-bottom:4px}
+.summary-item .v{font-size:18px;font-weight:700}
+.summary-item .v.ok{color:var(--ok)}
+.summary-item .v.warn{color:var(--warn)}
+.summary-item .v.muted{color:var(--mut)}
+/* 积分区：可用余量为主，过期提示为次；查询失败时整块降级为「未知」。 */
+.credit{margin:10px 0 2px;padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:10px}
+.credit-hd{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.credit-main{font-size:18px;font-weight:700}
+.credit-main .unit{font-size:12px;font-weight:500;color:var(--mut);margin-left:3px}
+.credit-meta{color:var(--mut);font-size:11px}
+.credit-exp{color:var(--warn);font-size:11px;line-height:1.6;margin-top:4px}
+.credit-exp .t{color:var(--mut)}
+.credit-track{height:6px;background:var(--surface-muted);border-radius:99px;overflow:hidden;margin-top:8px}
+.credit-bar{height:100%;background:var(--ok);border-radius:99px;transition:width .5s ease}
+.credit-err{color:var(--err);font-size:11px;line-height:1.5}
+.loading{color:var(--mut);text-align:center;padding:40px}
+.empty{background:var(--card);border:1px dashed var(--border);border-radius:var(--radius-md);padding:28px;text-align:center;color:var(--mut);font-size:13px}
+.modal-mask{position:fixed;inset:0;background:var(--scrim);display:none;align-items:center;justify-content:center;z-index:9000;padding:16px;backdrop-filter:blur(2px)}
+.modal-mask.show{display:flex}
+.modal{background:var(--card);color:var(--fg);border:1px solid var(--border);border-radius:var(--radius-lg);width:min(560px,100%);max-height:min(90vh,640px);display:flex;flex-direction:column;box-shadow:var(--modal-shadow)}
+.modal-hd{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--border)}
+.modal-hd h2{font-size:15px;margin:0;font-weight:600}
+.modal-x{background:transparent;color:var(--mut);padding:4px 10px;font-size:18px;line-height:1}
+.modal-x:hover{color:var(--fg);background:var(--surface-muted)}
+.modal-bd{padding:16px;overflow:auto}
+.modal-bd .hint{color:var(--mut);font-size:12px;margin:0 0 10px;line-height:1.6}
+.modal-bd .hint code{background:var(--surface);color:var(--fg);padding:1px 5px;border-radius:4px;font-size:11px}
+.modal-ft{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--border);background:var(--surface);border-radius:0 0 var(--radius-lg) var(--radius-lg)}
+.model-list{display:flex;flex-direction:column;gap:6px;max-height:300px;overflow:auto;border:1px dashed var(--border);border-radius:8px;padding:6px}
+.model-item{display:block;width:100%;text-align:left;background:var(--btn-sec);color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:9px 12px;font-size:13px;cursor:pointer;word-break:break-all}
+.model-item:hover{background:var(--btn-sec-hover);border-color:var(--acc)}
+.model-item:disabled{opacity:.5;cursor:default}
+.model-item .m-name{font-family:ui-monospace,monospace}
+.model-item .m-meta{color:var(--mut);font-size:11px;margin-top:2px}
+.test-result{margin-top:12px;border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:12px;display:none}
+.test-result.show{display:block}
+.test-result .r-hd{font-weight:600;margin-bottom:6px}
+.test-result .r-hd.ok{color:var(--ok)}
+.test-result .r-hd.err{color:var(--err)}
+.test-result .r-item{color:var(--mut);word-break:break-all;line-height:1.6}
+.modal-bd textarea{width:100%;box-sizing:border-box;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;color:var(--fg);font-family:ui-monospace,monospace;font-size:12px;resize:vertical}
+.file-row{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.import-progress{color:var(--mut);font-size:12px;margin-top:8px;min-height:16px}
+.import-result{margin-top:12px;border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:12px;max-height:160px;overflow:auto;display:none}
+.import-result.show{display:block}
+.import-result .r-hd{font-weight:600;margin-bottom:6px}
+.import-result .r-hd.ok{color:var(--ok)}
+.import-result .r-hd.err{color:var(--err)}
+.import-result .r-item{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-top:1px dashed var(--border)}
+.import-result .r-item:first-of-type{border-top:0}
+.import-result .r-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.import-result .r-err{color:var(--err);flex:none;max-width:55%;text-align:right;word-break:break-all}
+.toasts{position:fixed;top:16px;right:16px;display:flex;flex-direction:column;gap:10px;z-index:9999;max-width:360px}
+.toast{background:var(--card);border:1px solid var(--border);border-left:4px solid var(--acc);border-radius:var(--radius-md);padding:14px 18px;font-size:13px;box-shadow:var(--toast-shadow);transform:translateX(120%);opacity:0;transition:transform .3s cubic-bezier(.2,.9,.3,1.1),opacity .25s;cursor:pointer;word-break:break-all}
+.toast.show{transform:translateX(0);opacity:1}
+.toast.ok{border-left-color:var(--ok);background:var(--ok-soft)}
+.toast.warn{border-left-color:var(--warn);background:var(--warn-soft)}
+.toast.err{border-left-color:var(--err);background:var(--err-soft)}
+.toast .t{font-weight:600;margin-bottom:3px}
+.toast .d{color:var(--mut);font-size:12px;line-height:1.45}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px;margin-right:5px}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media(max-width:1100px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:720px){.grid{grid-template-columns:1fr}}
+</style>
+<script>
+/* 首屏前同步主题：嵌入态跟随父页 data-theme，独立打开时跟随系统偏好。 */
+(function(){
+  var ATTR="data-theme";
+  function embedded(){try{return window.self!==window.top}catch(e){return false}}
+  function apply(t){
+    var el=document.documentElement;
+    if(t==="white"||t==="dark")el.setAttribute(ATTR,t);
+    else el.removeAttribute(ATTR);
+  }
+  function parentTheme(){
+    if(!embedded())return null;
+    try{
+      var raw=window.parent.document.documentElement.getAttribute(ATTR);
+      if(raw==="white"||raw==="dark")return raw;
+      return "light";
+    }catch(e){return null}
+  }
+  function systemTheme(){
+    try{return window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}catch(e){return "light"}
+  }
+  function sync(){apply(parentTheme()||systemTheme())}
+  sync();
+  window.__cozeThemeSync=function(){
+    sync();
+    if(!embedded()){
+      try{
+        var mq=window.matchMedia("(prefers-color-scheme: dark)");
+        var on=function(){sync()};
+        if(mq.addEventListener)mq.addEventListener("change",on);
+        else if(mq.addListener)mq.addListener(on);
+      }catch(e){}
+      return;
+    }
+    try{
+      var parentEl=window.parent.document.documentElement;
+      new MutationObserver(sync).observe(parentEl,{attributes:true,attributeFilter:[ATTR]});
+    }catch(e){}
+  };
+})();
+</script>
+</head>
+<body>
+<div class="wrap">
+  <h1>扣子账号面板</h1>
+  <div class="sub">登录态续期 · 模型可见性探活 · 多账号启停</div>
+
+  <div id="authBox" class="summary" style="display:none">
+    <div class="summary-meta" style="margin-bottom:8px">需要管理密钥（management key）才能访问账号数据。从 CPA 主面板嵌入时会自动获取，无需输入。错误密钥请勿连点，避免 IP 封禁。</div>
+    <div style="display:flex;gap:8px">
+      <input id="keyInput" type="password" placeholder="management key" autocomplete="off" style="flex:1;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;padding:8px 12px;color:var(--fg)">
+      <button id="keySave">连接</button>
+    </div>
+  </div>
+
+  <div class="bar">
+    <button id="btnLogin" title="首次播种授权：拖一次书签，之后登录完在扣子页面点一下书签即可完成。授权后靠续期与浏览器保活维持，不需要反复重登">登录扣子</button>
+    <button class="sec" id="btnRefresh">刷新账号</button>
+    <button class="sec" id="btnBrowserKeep" title="浏览器保活状态：同一份 Cookie，裸 HTTP 打令牌端点会被判会话过期，真实页面内同源换发却能成功。开关在插件配置 browser_keep_enabled">保活未知</button>
+    <button class="sec" id="btnSweep" title="立即对所有账号执行一轮积分巡检（含签到领取与低额分级）">立即巡检</button>
+    <button class="sec" id="btnEnableAll" title="启用全部已禁用账号">全部启用</button>
+    <button class="sec" id="btnDisableAll" title="禁用全部账号（不再参与路由）">全部禁用</button>
+    <button class="sec" id="btnExport" title="导出全部账号凭据为 JSON 备份文件，可通过「导入备份」恢复">导出备份</button>
+    <button class="sec" id="btnImport" title="从「导出备份」生成的文件恢复账号（逐条写回，不经过上游换票）">导入备份</button>
+  </div>
+
+  <div class="summary" id="sweepBox" style="display:none"></div>
+
+  <div class="filter-bar" id="filterBar">
+    <button type="button" class="ftag active" data-filter="all">全部 <span class="cnt" id="cntAll">0</span></button>
+    <button type="button" class="ftag" data-filter="ok" title="登录态有效且未禁用">可用 <span class="cnt" id="cntOk">0</span></button>
+    <button type="button" class="ftag" data-filter="expired" title="会话 Cookie 已过期，需要重新授权">待重新授权 <span class="cnt" id="cntExpired">0</span></button>
+    <button type="button" class="ftag" data-filter="disabled" title="已禁用，不参与路由">已禁用 <span class="cnt" id="cntDisabled">0</span></button>
+  </div>
+
+  <div class="summary" id="summaryBox" style="display:none"></div>
+  <div id="grid" class="grid"><div class="loading">加载中…</div></div>
+  <div class="empty" id="empty" style="display:none">暂无扣子账号。点上方「登录扣子」即可一键授权接入（首次拖一次书签，之后登录完点一下书签即可）。</div>
+</div>
+
+<div class="modal-mask" id="testModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="testModalTitle">
+    <div class="modal-hd">
+      <h2 id="testModalTitle">测试模型</h2>
+      <button type="button" class="modal-x" id="testModalClose" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-bd">
+      <p class="hint" id="testModalHint">选择要测试的模型</p>
+      <div class="model-list" id="testModelList"><div class="loading">加载模型中…</div></div>
+      <div class="test-result" id="testResult"></div>
+    </div>
+    <div class="modal-ft">
+      <button type="button" class="sec" id="testModalFootClose">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="importModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+    <div class="modal-hd">
+      <h2 id="importModalTitle">导入备份</h2>
+      <button type="button" class="modal-x" id="importModalClose" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-bd">
+      <p class="hint">粘贴「导出备份」生成的 JSON，或选择备份文件。支持完整备份文件、凭据数组或单条凭据；逐条写回并注册宿主，全程不经过上游换票。</p>
+      <textarea id="importRaw" rows="6" placeholder='{"version":1,"plugin":"coze-provider","accounts":[...]}'></textarea>
+      <div class="file-row">
+        <label class="sec" for="importFiles" title="可选择多个备份 .json 文件">📁 选择备份文件</label>
+        <input type="file" id="importFiles" multiple accept=".json,application/json" hidden>
+      </div>
+      <div class="import-progress" id="importProgress"></div>
+      <div class="import-result" id="importResult"></div>
+    </div>
+    <div class="modal-ft">
+      <button type="button" class="sec" id="importCancel">取消</button>
+      <button type="button" id="importConfirm">导入并保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="deleteModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+    <div class="modal-hd">
+      <h2 id="deleteModalTitle">删除账号</h2>
+      <button type="button" class="modal-x" id="deleteModalClose" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-bd">
+      <p class="hint" id="deleteModalHint">确定要删除该账号吗？</p>
+      <p class="hint" style="color:var(--err)">此操作会永久删除该账号的认证文件，且不可恢复。</p>
+    </div>
+    <div class="modal-ft">
+      <button type="button" class="sec" id="deleteCancel">取消</button>
+      <button type="button" class="danger" id="deleteConfirm">删除</button>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script>
+const API = "/v0/management/plugins/coze-provider";
+
+/* ---------- 管理密钥获取（三级回退，零配置） ----------
+   1) CPA 主面板 localStorage "cli-proxy-auth"（XOR + base64，同源 iframe 嵌入）；
+   2) ?key= URL 参数（读取后立即从地址栏抹掉，存入 sessionStorage）；
+   3) 手工输入（仅存 sessionStorage，不持久化到磁盘）。
+*/
+const ENC_PREFIX = "enc::v1::";
+const ENC_PREFIX_V2 = "enc::v2::";
+const SECRET_SALT = "cli-proxy-api-webui::secure-storage";
+const PANEL_STORE = "cli-proxy-auth";
+const SS_KEY = "coze-mgmt-key";
+
+function _enc(t){return new TextEncoder().encode(t)}
+function _dec(b){return new TextDecoder().decode(b)}
+// v2 是宿主主面板 2026-10-31 起的新格式：XOR key 只含 host，不再拼 userAgent。
+// v1 保留 host+UA，用于解码升级前已写入 localStorage 的旧值。
+function _keyBytes(v2){try{return _enc(v2?SECRET_SALT+"|"+window.location.host:SECRET_SALT+"|"+window.location.host+"|"+navigator.userAgent)}catch(e){return _enc(SECRET_SALT)}}
+function _xor(d,k){const r=new Uint8Array(d.length);for(let i=0;i<d.length;i++)r[i]=d[i]^k[i%k.length];return r}
+function _b64d(s){const bin=atob(s);const b=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)b[i]=bin.charCodeAt(i);return b}
+function deobfuscate(p){
+  if(!p)return p;
+  // 1. 先按 v2 解：宿主的当前格式，解不出保留原文走下一步。
+  if(p.startsWith(ENC_PREFIX_V2)){try{return _dec(_xor(_b64d(p.slice(ENC_PREFIX_V2.length)),_keyBytes(true)))}catch(e){return p}}
+  // 2. 再按 v1 解：兼容升级前遗留的旧值。
+  if(p.startsWith(ENC_PREFIX)){try{return _dec(_xor(_b64d(p.slice(ENC_PREFIX.length)),_keyBytes(false)))}catch(e){return p}}
+  return p;
+}
+function isEmbedded(){try{return window.self!==window.top}catch(e){return false}}
+
+function readPanelKey(){
+  if(!isEmbedded())return null;
+  let raw;try{raw=localStorage.getItem(PANEL_STORE)}catch(e){return null}
+  if(!raw)return null;
+  try{
+    const parsed=JSON.parse(deobfuscate(raw));
+    const st=(parsed&&parsed.state)||parsed||{};
+    return typeof st.managementKey==="string"&&st.managementKey?st.managementKey:null;
+  }catch(e){return null}
+}
+function readUrlKey(){
+  const m=new URLSearchParams(window.location.search).get("key");
+  if(m){
+    // 只剔除 key 参数，保留 theme 等其它 query，避免连带抹掉上下文。
+    try{
+      const u=new URL(window.location.href);
+      u.searchParams.delete("key");
+      history.replaceState(null,"",u.pathname+u.search+u.hash);
+    }catch(e){ /* 历史接口不可用时忽略，key 已落 sessionStorage */ }
+  }
+  return m;
+}
+// 把解析到的 key 固化到 sessionStorage：readUrlKey 会立刻把 key 从 URL 抹掉，
+// 而 readPanelKey 依赖父窗口 localStorage，不落盘会导致首次调用后永远取不到。
+function persistKey(k){
+  if(!k) return k;
+  try{ sessionStorage.setItem(SS_KEY,k); }catch(e){}
+  return k;
+}
+// 旧版本可能把未解密的 enc:: 密文写进 sessionStorage，它不是可用密钥。
+// 不清理会让面板持续用错误 Bearer 打服务端并停在 401，且无法自愈。
+function readSessionKey(){
+  let v=null;try{v=sessionStorage.getItem(SS_KEY)}catch(e){return null}
+  if(v&&(v.startsWith(ENC_PREFIX)||v.startsWith(ENC_PREFIX_V2))){try{sessionStorage.removeItem(SS_KEY)}catch(e){};return null}
+  return v;
+}
+function getKey(){
+  let stored=null;try{stored=readSessionKey()}catch(e){}
+  return stored||persistKey(readPanelKey())||persistKey(readUrlKey());
+}
+function authHeaders(k){return k?{"Authorization":"Bearer "+k}:{}}
+function showAuth(){
+  const box=document.getElementById("authBox");
+  if(!box)return;
+  box.style.display="block";
+  const i=document.getElementById("keyInput");
+  if(i)i.focus();
+}
+function saveKey(){
+  const i=document.getElementById("keyInput");
+  const v=i?i.value.trim():"";
+  if(!v)return;
+  try{ sessionStorage.setItem(SS_KEY,v); }catch(e){}
+  document.getElementById("authBox").style.display="none";
+  load();
+}
+/* --------------------------------------------------------------------------- */
+
+let lastAccounts=[];
+// lastRedline 是后端下发的当前红线。面板不自带副本：阈值以服务端为唯一真相，
+// 否则改了配置面板还在按旧值判断低额。
+let lastRedline=0;
+let currentFilter="all";
+let pendingDeleteID="";
+let pendingTestID="";
+let authFailCount=0;
+let authFailUntil=0;
+
+function esc(s){
+  return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+// 统一北京时间展示：RFC3339 / ISO 输入 → "YYYY-MM-DD HH:mm:ss"（Asia/Shanghai）。
+// 上游落盘的是带 +08:00 的 RFC3339，但宿主机时区不保证，统一按上海时区换算。
+function fmtCST(s){
+  if(!s) return "";
+  const d=new Date(s);
+  if(isNaN(d.getTime())) return String(s);
+  return d.toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}).replaceAll("/","-");
+}
+
+function toast(title, kind="ok", detail=""){
+  const box=document.getElementById("toasts");
+  const el=document.createElement("div");
+  el.className="toast "+kind;
+  el.innerHTML='<div class="t"></div>'+(detail?'<div class="d"></div>':'');
+  el.querySelector(".t").textContent=title;
+  if(detail)el.querySelector(".d").textContent=detail;
+  box.appendChild(el);
+  requestAnimationFrame(()=>requestAnimationFrame(()=>el.classList.add("show")));
+  const kill=()=>{el.classList.remove("show");setTimeout(()=>el.remove(),300)};
+  el.onclick=kill;
+  setTimeout(kill, kind==="err"?6000:4000);
+  while(box.children.length>5)box.firstChild.remove();
+}
+
+function busy(btn, on){
+  if(!btn)return;
+  if(on){btn.dataset.orig=btn.innerHTML;btn.disabled=true;btn.innerHTML='<span class="spin"></span>处理中…'}
+  else{btn.disabled=false;if(btn.dataset.orig)btn.innerHTML=btn.dataset.orig}
+}
+
+// 统一的请求入口：401/403 累计到阈值才清 key，避免单次瞬时失败把面板打回鉴权态。
+async function api(path, opts={}){
+  const silent=!!opts.__silent;
+  const fetchOpts={...opts};
+  delete fetchOpts.__silent;
+  const k=getKey();
+  if(!k){
+    if(!silent)showAuth();
+    throw new Error("需要管理密钥");
+  }
+  if(Date.now()<authFailUntil){
+    throw new Error("认证多次失败，请稍后重试（防 IP 封禁）");
+  }
+  const r=await fetch(API+path,{...fetchOpts,credentials:"omit",cache:"no-store",headers:{...(opts.headers||{}),...authHeaders(k)}});
+  if(r.status===401||r.status===403){
+    if(silent) throw new Error("management key 无效或缺失");
+    authFailCount++;
+    if(authFailCount>=3){
+      try{ sessionStorage.removeItem(SS_KEY); }catch(e){}
+      authFailUntil=Date.now()+60000;
+      authFailCount=0;
+      showAuth();
+      throw new Error("认证多次失败，请检查管理密钥后 60s 再试");
+    }
+    throw new Error("management key 无效或缺失（将自动重试）");
+  }
+  authFailCount=0;
+  const text=await r.text();
+  if(!text) return {error:"empty response (HTTP "+r.status+")"};
+  try{return JSON.parse(text)}catch(e){return {error:"bad JSON (HTTP "+r.status+"): "+text.slice(0,200)}}
+}
+
+function stateBadge(a){
+  // 自动禁用优先展示：这是积分机制写入的状态，与用户手动禁用要区分开，
+  // 否则用户会以为是自己禁的、不知道它在等签到恢复。
+  if(a.auto_disabled) return '<span class="badge off" title="'+esc(autoDisableTitle(a))+'">低额自动禁用</span>';
+  if(a.disabled) return '<span class="badge off">已禁用</span>';
+  if(a.auth_state==="expired") return '<span class="badge warn">待重新授权</span>';
+  // 低额账号仍能登录，但已不再承载新请求，必须与「可用」区分开。
+  if(a.low_credits) return '<span class="badge warn">低额保护</span>';
+  return '<span class="badge ok">可用</span>';
+}
+
+// autoDisableTitle 生成自动禁用徽标的悬停说明。
+// [参数] a: 账号视图。
+// [返回] 说明文本。
+function autoDisableTitle(a){
+  const at=a.auto_disabled_at?("禁用于 "+fmtCST(a.auto_disabled_at)):"";
+  return "剩余积分低于红线，已自动停用并等待每日签到恢复"+((at)?"（"+at+"）":"");
+}
+
+function accountMatches(a){
+  if(currentFilter==="ok") return !a.disabled && a.auth_state!=="expired";
+  if(currentFilter==="expired") return !a.disabled && a.auth_state==="expired";
+  if(currentFilter==="disabled") return !!a.disabled;
+  return true;
+}
+
+function visibleAccounts(){
+  return (lastAccounts||[]).filter(accountMatches);
+}
+
+// 积分区块：可用余量 + 即将过期提示 + 消耗进度条。
+// 无快照时不渲染成 0（会把用户吓一跳），提示等待首轮巡检；
+// 积分数据来自插件落盘的 sidecar，打开面板不会触发任何上游请求。
+function creditHTML(a){
+  const c=a&&a.credits;
+  if(!c){
+    return '<div class="credit"><div class="credit-hd"><span class="credit-main">—<span class="unit">积分</span></span>'+
+      '<span class="credit-meta">等待首轮巡检</span></div>'+
+      '<div class="credit-meta" style="margin-top:6px">积分由后台巡检每小时刷新，也可点「立即巡检」或卡片「刷新积分」</div></div>';
+  }
+  if(c.error){
+    return '<div class="credit"><div class="credit-hd"><span class="credit-main">—<span class="unit">积分</span></span>'+
+      '<span class="credit-meta">查询失败</span></div>'+
+      '<div class="credit-err">'+esc(c.error)+'</div></div>';
+  }
+  const remain=Number(c.remain)||0;
+  const total=Number(c.total)||0;
+  const expiring=Number(c.expiring)||0;
+  // 进度条表示「已用占比」：额度池减去可用余量。
+  const used=Math.max(0,total-remain);
+  const pct=total>0?Math.min(100,Math.round(used/total*100)):0;
+  const barColor=pct>85?"var(--err)":(pct>60?"var(--warn)":"var(--ok)");
+  let expLine="";
+  if(expiring>0){
+    const when=c.expiring_at?(" · 最早 "+esc(fmtCST(c.expiring_at))+" 到期"):"";
+    const items=(c.items||[]).slice(0,3).map(it=>
+      '<div class="t">· '+esc(it.title||"积分")+' '+esc(it.remaining)+' 分 · '+esc(fmtCST(it.expired_at))+'</div>'
+    ).join("");
+    expLine='<div class="credit-exp">'+esc(expiring)+' 积分即将过期'+when+items+'</div>';
+  }
+  if(c.detail_error){
+    expLine+='<div class="credit-err">过期明细不可用：'+esc(c.detail_error)+'</div>';
+  }
+  const when=c.fetched_at?('快照 '+esc(fmtCST(c.fetched_at))):'';
+  // 每日登录积分当天不领即归零，徽标必须与余额同区显示，
+  // 否则用户只看到 0 分却不知道为什么，也不知道点哪里补。
+  // 额度以上游为准（曾为 1500，2026-11-08 起为 60），面板不写死数字，
+  // 只在服务端回报 amount 时展示，避免额度变动后文案与事实打架。
+  const daily=a&&a.daily_credit;
+  let dailyLine="";
+  if(daily){
+    if(daily.error){
+      dailyLine='<div class="credit-meta" style="margin-top:6px;color:var(--warn)">今日登录积分领取失败：'+esc(daily.error)+'</div>';
+    }else if(daily.claimed_today){
+      const amt=(typeof daily.amount==="number"&&daily.amount>0)?('（'+esc(daily.amount)+' 分）'):'';
+      dailyLine='<div class="credit-meta" style="margin-top:6px;color:var(--ok)">今日登录积分已领'+amt+' · '+esc(fmtCST(daily.claimed_at))+'</div>';
+    }else{
+      dailyLine='<div class="credit-meta" style="margin-top:6px;color:var(--warn)">今日登录积分未领（当天不领即过期）</div>';
+    }
+  }
+  return '<div class="credit">'+
+    '<div class="credit-hd"><span class="credit-main">'+esc(remain)+'<span class="unit">可用积分</span></span>'+
+    '<span class="credit-meta">'+esc(when)+'</span></div>'+
+    '<div class="credit-track"><div class="credit-bar" style="width:'+pct+'%;background:'+barColor+'"></div></div>'+
+    '<div class="credit-meta" style="margin-top:6px">额度池 '+esc(total)+' · 已用 '+esc(used)+' · '+pct+'%</div>'+
+    dailyLine+
+    expLine+
+    '</div>';
+}
+
+// 账号卡：昵称 + 状态徽章 + 删除入口；正文给身份与时间，底部给操作按钮。
+function card(a){
+  const id=esc(a.auth_id);
+  const title=a.label||a.screen_name||a.auth_id||"未命名";
+  const rows=[];
+  if(a.screen_name) rows.push('<div class="row"><span class="k">昵称</span><span class="v">'+esc(a.screen_name)+'</span></div>');
+  if(a.mobile) rows.push('<div class="row"><span class="k">手机</span><span class="v">'+esc(a.mobile)+'</span></div>');
+  if(a.sec_user_id) rows.push('<div class="row"><span class="k">账号标识</span><span class="v">'+esc(a.sec_user_id)+'</span></div>');
+  if(a.login_at) rows.push('<div class="row"><span class="k">授权时间</span><span class="v">'+esc(fmtCST(a.login_at))+'</span></div>');
+  if(a.last_renew_at) rows.push('<div class="row"><span class="k">最近续期</span><span class="v">'+esc(fmtCST(a.last_renew_at))+'</span></div>');
+  if(a.created_at) rows.push('<div class="row"><span class="k">创建时间</span><span class="v">'+esc(fmtCST(a.created_at))+'</span></div>');
+  const toggleAct=a.disabled?"enable":"disable";
+  const toggleText=a.disabled?"启用":"禁用";
+  return '<div class="card" data-auth="'+id+'" data-state="'+(a.disabled?"disabled":(a.auth_state==="expired"?"expired":"ok"))+'">'+
+    '<h2><span>'+esc(title)+'</span><span style="display:flex;gap:6px;align-items:center">'+stateBadge(a)+
+    '<button type="button" class="card-del" data-act="delete" data-id="'+id+'" title="删除账号（需二次确认）" aria-label="删除账号">×</button></span></h2>'+
+    '<div class="uid" title="'+id+'">'+id+'</div>'+
+    creditHTML(a)+
+    rows.join("")+
+    '<div class="actions">'+
+    '<button data-act="test" data-id="'+id+'" title="校验登录态与模型可见性">测试</button>'+
+    '<button data-act="claimDaily" data-id="'+id+'" title="立即领取当日登录积分（当天不领即过期）">领今日积分</button>'+
+    '<button class="sec" data-act="credits" data-id="'+id+'" title="强制刷新积分并落盘（不等待下一轮巡检）">刷新积分</button>'+
+    '<button class="sec" data-act="renew" data-id="'+id+'" title="立即用裸 HTTP 刷新会话 Cookie">续期</button>'+
+    '<button class="sec" data-act="browserRevive" data-id="'+id+'" title="用真实浏览器为这个账号换发一次（裸 HTTP 被判失效时用）">浏览器续期</button>'+
+    '<button class="sec" data-act="'+toggleAct+'" data-id="'+id+'">'+toggleText+'</button>'+
+    '</div></div>';
+}
+
+function updateCounts(){
+  const all=lastAccounts||[];
+  const ok=all.filter(a=>!a.disabled&&a.auth_state!=="expired").length;
+  const expired=all.filter(a=>!a.disabled&&a.auth_state==="expired").length;
+  const disabled=all.filter(a=>!!a.disabled).length;
+  document.getElementById("cntAll").textContent=String(all.length);
+  document.getElementById("cntOk").textContent=String(ok);
+  document.getElementById("cntExpired").textContent=String(expired);
+  document.getElementById("cntDisabled").textContent=String(disabled);
+  return {all:all.length, ok, expired, disabled};
+}
+
+function renderSummary(counts){
+  const box=document.getElementById("summaryBox");
+  if(!box)return;
+  if(!counts.all){box.style.display="none";box.innerHTML="";return}
+  // 积分汇总只统计可用账号：禁用/待重新授权账号的积分不参与路由，单独标注。
+  let remain=0, total=0, expiring=0, known=0;
+  (lastAccounts||[]).forEach(a=>{
+    const c=a&&a.credits;
+    if(!c||c.error)return;
+    known++;
+    if(!a.disabled&&a.auth_state!=="expired"){
+      remain+=Number(c.remain)||0;
+      total+=Number(c.total)||0;
+      expiring+=Number(c.expiring)||0;
+    }
+  });
+  box.style.display="block";
+  box.innerHTML='<div class="summary-hd"><div class="summary-title">账号汇总</div>'+
+    '<div class="summary-meta">共 '+counts.all+' 个账号 · 当前筛选 '+visibleAccounts().length+' 个</div></div>'+
+    '<div class="summary-grid">'+
+    '<div class="summary-item"><div class="k">账号总数</div><div class="v">'+counts.all+'</div></div>'+
+    '<div class="summary-item"><div class="k">可用</div><div class="v ok">'+counts.ok+'</div></div>'+
+    '<div class="summary-item"><div class="k">待重新授权</div><div class="v warn">'+counts.expired+'</div></div>'+
+    '<div class="summary-item"><div class="k">已禁用</div><div class="v muted">'+counts.disabled+'</div></div>'+
+    '<div class="summary-item"><div class="k">可用积分</div><div class="v ok">'+(known?remain:"—")+'</div></div>'+
+    '<div class="summary-item"><div class="k">即将过期</div><div class="v '+(expiring>0?"warn":"")+'">'+(known?expiring:"—")+'</div></div>'+
+    '</div>';
+}
+
+function render(){
+  const grid=document.getElementById("grid");
+  const empty=document.getElementById("empty");
+  const counts=updateCounts();
+  renderSummary(counts);
+  const list=visibleAccounts();
+  if(!lastAccounts.length){
+    grid.innerHTML="";
+    grid.style.display="none";
+    empty.style.display="block";
+    return;
+  }
+  empty.style.display="none";
+  grid.style.display="";
+  if(!list.length){
+    grid.innerHTML='<div class="empty" style="grid-column:1/-1">没有符合当前筛选条件的账号</div>';
+    return;
+  }
+  grid.innerHTML=list.map(card).join("");
+}
+
+/* ---------- 巡检报告 ---------- */
+// renderSweep 渲染最近一轮巡检的统计；从未巡检过时隐藏整块。
+// [参数] d: /accounts 响应。
+// [返回] 无。
+function renderSweep(d){
+  const box=document.getElementById("sweepBox");
+  const s=d&&d.sweep;
+  if(!box) return;
+  if(!s){
+    box.style.display="none";
+    return;
+  }
+  const running=!!(d&&d.running);
+  const parts=[
+    "巡检 "+(s.started_at?fmtCST(s.started_at):"—")+" → "+(s.finished_at?fmtCST(s.finished_at):"—"),
+    (s.total||0)+" 号",
+    (s.refreshed||0)+" 成功",
+    (s.failed||0)+" 失败",
+    "红线 "+(s.redline||0)+" 分"
+  ];
+  if(s.disabled) parts.push("本轮禁用 "+s.disabled);
+  if(s.re_enabled) parts.push("本轮解禁 "+s.re_enabled);
+  box.style.display="";
+  box.innerHTML='<div class="summary-meta">'+esc(parts.join(" · "))+
+    (running?' <b style="color:var(--warn)">巡检中…</b>':"")+'</div>';
+}
+
+/* ---------- 立即巡检 ---------- */
+// triggerSweep 触发一轮后台巡检并轮询到完成为止。
+//
+// 后端异步返回（一轮要逐号打上游），因此这里不能等单次响应，
+// 必须按 running 字段轮询；轮询上限防止后端异常时无限打接口。
+// [参数] 无。
+// [返回] 无。
+async function triggerSweep(){
+  const btn=document.getElementById("btnSweep");
+  busy(btn,true);
+  try{
+    const d=await api("/refresh-all",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+    if(!d||!d.queued){
+      toast("巡检未启动","warn",(d&&d.message)||"上一轮尚未结束");
+      return;
+    }
+    toast("已开始巡检","ok","完成后自动刷新");
+    await pollSweepDone(60);
+    await load();
+  }catch(e){
+    toast("巡检触发失败","err",e.message||String(e));
+  }finally{
+    busy(btn,false);
+  }
+}
+
+// pollSweepDone 轮询 /accounts 直到巡检结束。
+// [参数] maxRounds: 最大轮询次数（每轮约 2 秒）。
+// [返回] 无。
+async function pollSweepDone(maxRounds){
+  for(let i=0;i<maxRounds;i++){
+    await new Promise(r=>setTimeout(r,2000));
+    let d;
+    try{ d=await api("/accounts"); }catch(e){ return; }
+    if(d&&!d.error&&!d.running){
+      renderSweep(d);
+      return;
+    }
+  }
+}
+
+// loadBrowserStatus 拉取浏览器保活状态并回写工具条按钮。
+//
+// 开关写在插件配置里（browser_keep_enabled），面板只读不改：改配置要走
+// 宿主配置通道，面板直接写会把人工维护的其他配置项一起冲掉。
+// [参数] notify: 是否弹提示（手动点击时为 true，随页面加载时为 false）。
+// [返回] 无。
+async function loadBrowserStatus(notify){
+  const btn=document.getElementById("btnBrowserKeep");
+  if(!btn) return;
+  try{
+    const d=await api("/browser-status");
+    if(!d||d.error){
+      btn.textContent="保活不可查";
+      btn.title=(d&&d.error)||"状态查询失败";
+      return;
+    }
+    const on=!!d.enabled;
+    btn.textContent=on?"保活 开":"保活 关";
+    const detail=on
+      ?(d.available?("浏览器："+d.resolved_path):("浏览器不可用："+(d.error||"未找到")))
+      :"开关在插件配置 browser_keep_enabled，开启后裸 HTTP 被判失效时会自动降级到真实浏览器";
+    btn.title=detail;
+    if(notify){
+      const busyList=(d.busy||[]).join("、");
+      toast(on?"浏览器保活已开启":"浏览器保活未开启",on?"ok":"warn",detail+(busyList?("；正在保活："+busyList):""));
+    }
+  }catch(e){
+    btn.textContent="保活不可查";
+    btn.title=e&&e.message?e.message:String(e);
+  }
+}
+
+async function load(){
+  const btn=document.getElementById("btnRefresh");
+  busy(btn,true);
+  try{
+    const d=await api("/accounts");
+    if(d&&d.error){
+      if(!lastAccounts.length) document.getElementById("grid").innerHTML='<div class="loading">'+esc(d.error)+'</div>';
+      else toast("加载账号失败，已保留上次数据","err",String(d.error));
+      return;
+    }
+    lastAccounts=(d&&d.accounts)||[];
+    lastRedline=Number(d&&d.redline)||0;
+    render();
+    renderSweep(d);
+    loadBrowserStatus(false);
+  }catch(e){
+    const msg=e&&e.message?e.message:String(e);
+    if(!lastAccounts.length) document.getElementById("grid").innerHTML='<div class="loading">'+esc(msg)+'</div>';
+    else toast("加载账号失败，已保留上次数据","err",msg);
+  }finally{
+    busy(btn,false);
+  }
+}
+
+function findAccount(id){
+  return (lastAccounts||[]).find(a=>a.auth_id===id)||null;
+}
+
+// ACT_ENDPOINTS 把卡片动作名映射到管理路由。
+// 动作用驼峰（与 DOM 属性一致），路由用短横线（与 Go 侧注册一致），
+// 两者不能靠字符串拼接对上，必须显式列表。
+const ACT_ENDPOINTS={browserRevive:"/browser-revive"};
+
+async function act(kind, id, btn){
+  if(kind==="delete"){openDeleteModal(id);return}
+  if(kind==="test"){openTestModal(id);return}
+  if(kind==="credits"){refreshCredits(id,btn);return}
+  if(kind==="claimDaily"){claimDaily(id,btn);return}
+  busy(btn,true);
+  try{
+    let data;
+    const endpoint=ACT_ENDPOINTS[kind]||("/"+kind);
+    if(kind==="renew"){
+      data=await api("/renew",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({auth_id:id})});
+    }else{
+      data=await api(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({auth_id:id})});
+    }
+    if(data&&data.ok){
+      if(kind==="renew"){
+        toast("续期完成","ok",data.note||data.message||"");
+      }else if(kind==="browserRevive"){
+        toast("浏览器续期完成","ok",data.note||data.message||"");
+      }else{
+        toast(kind==="enable"?"已启用账号":"已禁用账号","ok",(findAccount(id)||{}).label||id);
+      }
+      await load();
+    }else{
+      toast("操作失败","err",(data&&data.error)||"未知错误");
+    }
+  }catch(e){
+    toast("操作失败","err",e.message||String(e));
+  }finally{
+    busy(btn,false);
+  }
+}
+
+// 单账号强制刷新积分：跳过缓存并落盘，只重绘该卡片不整表刷新。
+async function refreshCredits(id, btn){
+  busy(btn,true);
+  try{
+    const d=await api("/credits?auth_id="+encodeURIComponent(id)+"&force=1");
+    if(!d||!d.ok){
+      toast("积分刷新失败","err",(d&&d.error)||"未知错误");
+      return;
+    }
+    const a=findAccount(id);
+    if(a){
+      a.credits={
+        total:d.total, remain:d.remain, expiring:d.expiring,
+        expiring_at:d.expiring_at, items:d.items,
+        fetched_at:d.fetched_at, detail_error:d.detail_error
+      };
+      // 分级结果同步回填：刷新可能刚好触发禁用或解禁，
+      // 不更新这两个字段面板会继续显示旧状态。
+      if(typeof d.credit_tier==="string") a.credit_tier=d.credit_tier;
+      a.auto_disabled=!!d.auto_disabled;
+      a.disabled=a.auto_disabled||a.disabled;
+      // 低额判定消费服务端红线；红线为 0（kill switch）时不禁用任何号。
+      if(typeof d.remain==="number") a.low_credits=lastRedline>0&&d.remain<lastRedline;
+      render();
+    }
+    toast("积分已刷新","ok","可用 "+d.remain+(d.expiring?" · 即将过期 "+d.expiring:""));
+  }catch(e){
+    toast("积分刷新失败","err",e.message||String(e));
+  }finally{
+    busy(btn,false);
+  }
+}
+
+// 单账号手动补领当日登录积分：领完立刻回填最新余额，不必再点一次刷新。
+async function claimDaily(id, btn){
+  busy(btn,true);
+  try{
+    const d=await api("/claim-daily",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({auth_id:id})});
+    if(!d){
+      toast("领取失败","err","空响应");
+      return;
+    }
+    const a=findAccount(id);
+    if(a){
+      if(typeof d.remain==="number") a.credits=Object.assign({},a.credits,{total:d.total,remain:d.remain});
+      a.daily_credit=Object.assign({},a.daily_credit,{claimed_today:!!d.claimed,claimed_at:new Date().toISOString()});
+      render();
+    }
+    toast(d.message||"已处理",(d.claimed?"ok":(d.ok?"warn":"err")),typeof d.remain==="number"?("可用 "+d.remain):"");
+  }catch(e){
+    toast("领取失败","err",e.message||String(e));
+  }finally{
+    busy(btn,false);
+  }
+}
+
+/* ---------- 批量启停 ---------- */async function setAll(disabled){  const targets=(lastAccounts||[]).filter(a=>!!a.disabled!==disabled);
+  if(!targets.length){toast(disabled?"没有需要禁用的账号":"没有需要启用的账号","warn");return}
+  let ok=0,fail=0;
+  for(const a of targets){
+    try{
+      const d=await api("/"+(disabled?"disable":"enable"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({auth_id:a.auth_id})});
+      if(d&&d.ok)ok++;else fail++;
+    }catch(e){fail++}
+  }
+  if(fail)toast((disabled?"批量禁用":"批量启用")+"："+ok+" 成功 / "+fail+" 失败","err");
+  else toast((disabled?"批量禁用":"批量启用")+"完成","ok",ok+" 个账号");
+  await load();
+}
+
+/* ---------- 测试弹窗：先拉模型目录，点模型再探活 ---------- */
+function openTestModal(id){
+  pendingTestID=id;
+  const a=findAccount(id);
+  const who=a?(a.label||a.screen_name||a.auth_id):id;
+  document.getElementById("testModalHint").innerHTML='选择要测试的模型：<b>'+esc(who)+'</b>';
+  const res=document.getElementById("testResult");
+  res.className="test-result";
+  res.innerHTML="";
+  const list=document.getElementById("testModelList");
+  list.innerHTML='<div class="loading">加载模型中…</div>';
+  document.getElementById("testModal").classList.add("show");
+  loadTestModels(id);
+}
+function closeTestModal(){
+  pendingTestID="";
+  document.getElementById("testModal").classList.remove("show");
+}
+async function loadTestModels(id){
+  const list=document.getElementById("testModelList");
+  try{
+    const d=await api("/models?auth_id="+encodeURIComponent(id));
+    // 用户可能已关闭弹窗或切换账号，丢弃过期响应避免错投。
+    if(pendingTestID!==id)return;
+    if(d&&d.error){list.innerHTML='<div class="hint" style="color:var(--err)">'+esc(d.error)+'</div>';return}
+    const models=(d&&Array.isArray(d.models))?d.models:[];
+    if(!models.length){list.innerHTML='<div class="hint">该账号暂无可测试模型</div>';return}
+    const notice=d.notice?'<div class="hint" style="color:var(--warn)">'+esc(d.notice)+'</div>':"";
+    list.innerHTML=notice+models.map(m=>{
+      const name=esc(m.display_name||m.name||m.id);
+      const meta=esc((m.type||"")+" · "+(m.id||""));
+      return '<button type="button" class="model-item" data-model="'+esc(m.id)+'"><div class="m-name">'+name+'</div><div class="m-meta">'+meta+'</div></button>';
+    }).join("");
+  }catch(e){
+    list.innerHTML='<div class="hint" style="color:var(--err)">'+esc(e.message||String(e))+'</div>';
+  }
+}
+async function runTestModel(btn){
+  const id=pendingTestID;
+  const model=btn&&btn.dataset?btn.dataset.model:"";
+  if(!id||!model)return;
+  const list=document.getElementById("testModelList");
+  const buttons=list?list.querySelectorAll("button.model-item"):[];
+  buttons.forEach(b=>{b.disabled=true});
+  const res=document.getElementById("testResult");
+  res.className="test-result show";
+  res.innerHTML='<div class="r-hd">测试中…</div>';
+  try{
+    const d=await api("/test-active",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({auth_id:id,model:model})});
+    const ok=!!(d&&d.ok);
+    res.className="test-result show";
+    res.innerHTML='<div class="r-hd '+(ok?"ok":"err")+'">'+(ok?"测试通过":"测试失败")+'</div>'+
+      '<div class="r-item">'+esc(model)+'<br>'+esc(ok?(d.message||"登录态有效"):(d.error||"未知错误"))+
+      (d&&d.elapsed_ms!=null?'<br>耗时 '+esc(d.elapsed_ms)+' ms':"")+'</div>';
+    if(ok)toast("测试通过","ok",d.message||model);
+    else toast("测试失败","err",d.error||"未知错误");
+  }catch(e){
+    res.className="test-result show";
+    res.innerHTML='<div class="r-hd err">测试失败</div><div class="r-item">'+esc(e.message||String(e))+'</div>';
+    toast("测试失败","err",e.message||String(e));
+  }finally{
+    buttons.forEach(b=>{b.disabled=false});
+  }
+}
+
+/* ---------- 删除（二次确认） ---------- */
+function openDeleteModal(id){
+  pendingDeleteID=id;
+  const a=findAccount(id);
+  const who=a?(a.label||a.screen_name||a.auth_id):id;
+  busy(document.getElementById("deleteConfirm"),false);
+  document.getElementById("deleteModalHint").innerHTML='确定要删除账号 <b>'+esc(who)+'</b> 吗？';
+  document.getElementById("deleteModal").classList.add("show");
+}
+function closeDeleteModal(){
+  pendingDeleteID="";
+  document.getElementById("deleteModal").classList.remove("show");
+}
+async function confirmDelete(){
+  const id=pendingDeleteID;
+  if(!id)return;
+  const btn=document.getElementById("deleteConfirm");
+  busy(btn,true);
+  try{
+    const d=await api("/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({auth_id:id})});
+    if(d&&d.ok){
+      toast("已删除账号","ok",id);
+      busy(btn,false);
+      closeDeleteModal();
+      lastAccounts=(lastAccounts||[]).filter(a=>a.auth_id!==id);
+      render();
+    }else{
+      toast("删除失败","err",(d&&d.error)||"未知错误");
+      busy(btn,false);
+    }
+  }catch(e){
+    toast("删除失败","err",e.message||String(e));
+    busy(btn,false);
+  }
+}
+
+/* ---------- 凭据导出（一键备份） ----------
+   GET /export 返回 {version, exported_at, plugin, count, accounts:[...credential]}，
+   前端下载为 coze-credentials-YYYY-MM-DD.json；该文件可经「导入备份」恢复。
+   credential 是落盘原文（含 cookie_header 与 cookies 快照），文件本身即凭据。
+*/
+async function exportAuth(btn){
+  busy(btn,true);
+  try{
+    const d=await api("/export");
+    if(d&&d.error){toast("导出失败","err",d.error);return}
+    const accounts=(d&&d.accounts)||[];
+    if(!accounts.length){toast("没有可导出的账号","warn");return}
+    const stamp=new Date().toISOString().slice(0,10);
+    const fname="coze-credentials-"+stamp+".json";
+    const blob=new Blob([JSON.stringify(d,null,2)],{type:"application/json"});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement("a");
+    a.href=url;
+    a.download=fname;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    const bad=accounts.filter(x=>x.load_error).length;
+    toast("已导出 "+accounts.length+" 个账号","ok",bad?(fname+" · "+bad+" 个不完整"):fname);
+  }catch(e){
+    toast("导出失败","err",e.message||String(e));
+  }finally{
+    busy(btn,false);
+  }
+}
+
+/* ---------- 备份恢复（展开 + 逐条导入） ----------
+   接受导出包装（accounts[].credential）、裸数组或单条凭据；统一展开后
+   逐条 POST /import-cred，使进度与失败原因能精确到单个账号。
+*/
+function expandCredentials(text){
+  let obj;
+  try{obj=JSON.parse(text)}catch(_){return null}
+  if(!obj||typeof obj!=="object")return null;
+  const out=[];
+  const push=c=>{if(c&&typeof c==="object"&&!Array.isArray(c))out.push(c)};
+  if(Array.isArray(obj)){
+    obj.forEach(push);
+  }else if(Array.isArray(obj.accounts)){
+    obj.accounts.forEach(a=>{
+      if(a&&a.credential&&typeof a.credential==="object")out.push(a.credential);
+      else push(a);
+    });
+  }else{
+    push(obj);
+  }
+  return out;
+}
+
+function openImportModal(){
+  document.getElementById("importRaw").value="";
+  document.getElementById("importFiles").value="";
+  const res=document.getElementById("importResult");
+  res.className="import-result";res.innerHTML="";
+  document.getElementById("importProgress").textContent="";
+  setTimeout(()=>document.getElementById("importRaw").focus(),50);
+  document.getElementById("importModal").classList.add("show");
+}
+function closeImportModal(){
+  document.getElementById("importModal").classList.remove("show");
+}
+function onImportMaskClick(ev){
+  if(ev.target&&ev.target.id==="importModal")closeImportModal();
+}
+
+// 多文件选择：把每个文件的文本追加到粘贴框，统一走同一条导入链路。
+document.getElementById("importFiles").addEventListener("change",async e=>{
+  const files=Array.from(e.target.files||[]);
+  if(!files.length)return;
+  const ta=document.getElementById("importRaw");
+  const chunks=[];
+  for(const f of files){
+    try{ chunks.push(await f.text()); }
+    catch(err){ toast("读取文件失败","err",f.name+"："+(err.message||String(err))); }
+  }
+  if(chunks.length){
+    ta.value=[ta.value, ...chunks].filter(Boolean).join("\n");
+    toast("已读取 "+chunks.length+" 个文件","ok","点「导入并保存」开始恢复");
+  }
+  e.target.value="";
+});
+
+async function importCred(btn){
+  const raw=(document.getElementById("importRaw").value||"").trim();
+  if(!raw){toast("请先粘贴或选择备份 JSON","warn");return}
+  const items=expandCredentials(raw);
+  if(!items||!items.length){toast("无法解析备份 JSON","err","需要导出备份文件、凭据数组或单条凭据对象");return}
+  const res=document.getElementById("importResult");
+  const prog=document.getElementById("importProgress");
+  busy(btn,true);
+  res.className="import-result show";
+  res.innerHTML='<div class="r-hd">恢复中…</div>';
+  let ok=0;
+  const fails=[];
+  const warns=[];
+  try{
+    for(let i=0;i<items.length;i++){
+      if(prog)prog.textContent="恢复中 "+(i+1)+"/"+items.length+" …";
+      try{
+        const d=await api("/import-cred",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cred:items[i]})});
+        if(d&&d.success){
+          ok++;
+          // 已落盘但宿主注册失败：凭据可用、暂时不路由，必须让用户看到，
+          // 否则会以为恢复完全成功、直接去发请求然后全失败。
+          if(d.registered===false)warns.push({name:d.auth_id||("第 "+(i+1)+" 个"),err:d.warning||"注册宿主失败"});
+        }
+        else fails.push({name:(items[i]&&(items[i].auth_id||items[i].label))||("第 "+(i+1)+" 个"),err:(d&&d.error)||"未知错误"});
+      }catch(e){
+        fails.push({name:(items[i]&&(items[i].auth_id||items[i].label))||("第 "+(i+1)+" 个"),err:(e&&e.message)||String(e)});
+      }
+    }
+    if(prog)prog.textContent="";
+    res.innerHTML='<div class="r-hd '+(ok&&!fails.length&&!warns.length?"ok":(ok?"":"err"))+'">恢复完成：'+ok+' 成功'+(fails.length?" / "+fails.length+" 失败":"")+(warns.length?" / "+warns.length+" 待补注册":"")+'</div>'+
+      fails.map(f=>'<div class="r-item"><span class="r-name">'+esc(f.name)+'</span><span class="r-err">'+esc(f.err)+'</span></div>').join("")+
+      warns.map(w=>'<div class="r-item"><span class="r-name">'+esc(w.name)+'</span><span class="r-err">'+esc(w.err)+'</span></div>').join("");
+    if(ok){
+      toast("恢复完成","ok",ok+" 成功"+(fails.length?" / "+fails.length+" 失败":"")+(warns.length?" / "+warns.length+" 待补注册":""));
+      document.getElementById("importRaw").value="";
+      await load();
+      if(!fails.length&&!warns.length)closeImportModal();
+    }else{
+      toast("恢复失败","err","0 成功 / "+fails.length+" 失败，请检查备份内容");
+    }
+  }finally{
+    if(prog)prog.textContent="";
+    busy(btn,false);
+  }
+}
+
+/* ---------- 事件绑定 ---------- */
+document.getElementById("keySave").addEventListener("click",saveKey);
+document.getElementById("keyInput").addEventListener("keydown",e=>{if(e.key==="Enter")saveKey()});
+// 登录扣子：打开面板独立授权页（不带 state，走固定书签模式）。
+// 前缀必须与 providerName 逐字符一致，不能用 location.pathname 推导。
+document.getElementById("btnLogin").addEventListener("click",()=>{
+  window.open("/v0/resource/plugins/coze-provider/login","_blank","noopener");
+});
+document.getElementById("btnRefresh").addEventListener("click",()=>load());
+document.getElementById("btnBrowserKeep").addEventListener("click",()=>loadBrowserStatus(true));
+document.getElementById("btnSweep").addEventListener("click",()=>triggerSweep());
+document.getElementById("btnEnableAll").addEventListener("click",()=>setAll(false));
+document.getElementById("btnDisableAll").addEventListener("click",()=>setAll(true));
+document.getElementById("btnExport").addEventListener("click",e=>exportAuth(e.currentTarget));
+document.getElementById("btnImport").addEventListener("click",openImportModal);
+document.getElementById("importModalClose").addEventListener("click",closeImportModal);
+document.getElementById("importCancel").addEventListener("click",closeImportModal);
+document.getElementById("importConfirm").addEventListener("click",e=>importCred(e.currentTarget));
+document.getElementById("importModal").addEventListener("click",onImportMaskClick);
+document.getElementById("filterBar").addEventListener("click",e=>{
+  const btn=e.target.closest?e.target.closest(".ftag"):null;
+  if(!btn)return;
+  currentFilter=btn.dataset.filter||"all";
+  document.querySelectorAll(".ftag").forEach(b=>b.classList.toggle("active",b===btn));
+  render();
+});
+document.getElementById("grid").addEventListener("click",e=>{
+  const btn=e.target.closest?e.target.closest("[data-act]"):null;
+  if(!btn)return;
+  act(btn.dataset.act,btn.dataset.id,btn);
+});
+document.getElementById("testModelList").addEventListener("click",e=>{
+  const btn=e.target.closest?e.target.closest("button.model-item"):null;
+  if(btn)runTestModel(btn);
+});
+document.getElementById("testModalClose").addEventListener("click",closeTestModal);
+document.getElementById("testModalFootClose").addEventListener("click",closeTestModal);
+document.getElementById("testModal").addEventListener("click",e=>{if(e.target===document.getElementById("testModal"))closeTestModal()});
+document.getElementById("deleteModalClose").addEventListener("click",closeDeleteModal);
+document.getElementById("deleteCancel").addEventListener("click",closeDeleteModal);
+document.getElementById("deleteConfirm").addEventListener("click",confirmDelete);
+document.getElementById("deleteModal").addEventListener("click",e=>{if(e.target===document.getElementById("deleteModal"))closeDeleteModal()});
+document.addEventListener("keydown",e=>{
+  if(e.key!=="Escape")return;
+  if(document.getElementById("testModal").classList.contains("show"))closeTestModal();
+  if(document.getElementById("deleteModal").classList.contains("show"))closeDeleteModal();
+  if(document.getElementById("importModal").classList.contains("show"))closeImportModal();
+});
+
+/* 启动：先同步主题监听，再按是否已有密钥决定直接加载还是显示鉴权框。 */
+if(window.__cozeThemeSync)window.__cozeThemeSync();
+if(getKey()){
+  load();
+}else{
+  showAuth();
+  document.getElementById("grid").innerHTML='<div class="loading">请先填写 management key</div>';
+}
+</script>
+</body>
+</html>

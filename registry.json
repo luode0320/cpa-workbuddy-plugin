@@ -1,0 +1,808 @@
+{
+  "schema_version": 2,
+  "plugins": [
+    {
+      "id": "workbuddy-provider",
+      "name": "WorkBuddy Provider",
+      "description": "Tencent CodeBuddy (WorkBuddy) OAuth provider for CLIProxyAPI: multi-account login, dynamic models, chat executor, CN daily check-in, Global one-shot expert trial (manual), credit lifecycle (disable on exhaustion, auth file kept for both realms), credits panel with CN/Global filters, optional credits-aware scheduler.",
+      "author": "Sliverkiss",
+      "version": "0.21.41",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "logo": "https://raw.githubusercontent.com/DGZSbot/ai-icon/refs/heads/main/WorkBuddy.png",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/workbuddy",
+      "license": "MIT",
+      "tags": [
+        "Provider",
+        "OAuth",
+        "CodeBuddy",
+        "WorkBuddy",
+        "Management"
+      ],
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v0.21.41/workbuddy-provider_0.21.41_darwin_amd64.zip",
+            "sha256": "f792be2fb66b310c80aba0d0b5542281fdc0e114466ddd850a07e0fdac9740b3",
+            "size": 3263648
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v0.21.41/workbuddy-provider_0.21.41_linux_amd64.zip",
+            "sha256": "1fdd8a9543d4a8548a98841a2111cbe91934a1b6ceecebd41d3ab29e4fbc907c",
+            "size": 3428633
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v0.21.41/workbuddy-provider_0.21.41_linux_arm64.zip",
+            "sha256": "743da7baa5e1aec16b45a67dde8a86359d381d2fc0f632f478193b96ccb64e1d",
+            "size": 3112117
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v0.21.41/workbuddy-provider_0.21.41_windows_amd64.zip",
+            "sha256": "d35d1c777b250cd637f7687d0429afa4f1270eac4001f33cf5fe623e9f97cc5e",
+            "size": 3353665
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v0.21.41/workbuddy-provider_0.21.41_windows_arm64.zip",
+            "sha256": "215617902f654c3a8c0439b13f57c93b4315fe2a322c257f5722065267bc1780",
+            "size": 3094900
+          }
+        ]
+      }
+    },
+    {
+      "id": "qoderwork-provider",
+      "name": "QoderWork Provider",
+      "description": "QoderWork CN (qoder.com.cn) provider for CLIProxyAPI: dual login (OAuth device authorization with auto pro-pack claim + PAT import), COSY-signed chat executor, dynamic model list, daily check-in with credit snapshot, token keepalive (deviceToken/jobToken prefix-routed, PAT fallback), accounts panel.",
+      "author": "Sliverkiss",
+      "version": "0.13.19",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "logo": "https://raw.githubusercontent.com/DGZSbot/ai-icon/refs/heads/main/QoderWork.png",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/qoderwork",
+      "license": "MIT",
+      "tags": [
+        "Provider",
+        "OAuth",
+        "QoderWork",
+        "Qoder",
+        "Management"
+      ],
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoderwork-provider-v0.13.19/qoderwork-provider_0.13.19_darwin_amd64.zip",
+            "sha256": "28d087f98e1783717ec2d3ea3d100ee2e8ba42a7ac7f18e597b8f1dcf10cd3ec",
+            "size": 3209270
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoderwork-provider-v0.13.19/qoderwork-provider_0.13.19_linux_amd64.zip",
+            "sha256": "83518db04435ca01bcb44b987d9a6513f1ae75f0ab0fb164a8d9ee6037d3755c",
+            "size": 3366602
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoderwork-provider-v0.13.19/qoderwork-provider_0.13.19_linux_arm64.zip",
+            "sha256": "c9eadb464121bb957d6aae6a965c622680b501fd1f0fdc19ff69ce66648892b2",
+            "size": 3064482
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoderwork-provider-v0.13.19/qoderwork-provider_0.13.19_windows_amd64.zip",
+            "sha256": "95480cbf1f871b0688661756ceb6fb10c4d1d43ab372a5ae101561b2e5fa1550",
+            "size": 3293598
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoderwork-provider-v0.13.19/qoderwork-provider_0.13.19_windows_arm64.zip",
+            "sha256": "5de92419be0127edff4b3d68dbc507e08f88c8fec518f7910a4065d04d5fbdd9",
+            "size": 3049357
+          }
+        ]
+      }
+    },
+    {
+      "id": "workbuddy-token-usage",
+      "name": "WorkBuddy Token Usage",
+      "description": "Token usage dashboard for workbuddy accounts (real consumption from the shared usage feed): per-model/account stats, request details, costs. Charts removed in 0.2.6; 0.2.7 stops usage records from being lost during host config reloads; 0.2.8 retires the feed importer goroutine once its store is closed. Third plugin of cpa-plugin.",
+      "version": "0.3.1",
+      "author": "luode (statistics core ported from AITNR/cap-token-usage-tracker)",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/TokenTracker.png",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-token-usage-v0.3.1/workbuddy-token-usage_0.3.1_darwin_amd64.zip",
+            "sha256": "0592b0552dc539dd3103492700969b2648359ef49d4e7755730472b3d1976efa",
+            "size": 2238388
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-token-usage-v0.3.1/workbuddy-token-usage_0.3.1_linux_amd64.zip",
+            "sha256": "4d3678f72e473847d0d67ea71604ddc13bff493ac9ea4c229343589c9d2ebcc5",
+            "size": 2348688
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-token-usage-v0.3.1/workbuddy-token-usage_0.3.1_linux_arm64.zip",
+            "sha256": "d974b0cc06f57bd3162877272c186a535eb2f073f27b9964a3585ade8ee3d574",
+            "size": 2156995
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-token-usage-v0.3.1/workbuddy-token-usage_0.3.1_windows_amd64.zip",
+            "sha256": "251b33d64defb30541a89f25f7e9f67a260276b89faf37c6e2782e00bee9a64a",
+            "size": 2308936
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-token-usage-v0.3.1/workbuddy-token-usage_0.3.1_windows_arm64.zip",
+            "sha256": "e3117e63a7fcbfd4a26d10fffa68fcaece6af66af418070142c8c1d54a8610a0",
+            "size": 2186661
+          }
+        ]
+      }
+    },
+    {
+      "id": "traework-provider",
+      "name": "TraeWork Provider",
+      "description": "Trae Work SOLO provider for CLIProxyAPI: multi-account pool from local SOLO credentials (tc-header decryption), OpenAI/Anthropic-compatible reverse proxy to llm_utils_chat, account-level failover (401/403/404/405/429 retry budget + 1/3/10min cooldown + anomaly quarantine), daily/manual check-in with credits query, account enable/disable, credits panel with failover status.",
+      "author": "Sliverkiss",
+      "version": "0.5.74",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/TraeWork.png",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/traework",
+      "license": "MIT",
+      "tags": [
+        "Provider",
+        "ReverseProxy",
+        "TraeWork",
+        "Trae",
+        "CheckIn",
+        "Management"
+      ],
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v0.5.74/traework-provider_0.5.74_darwin_amd64.zip",
+            "sha256": "d5485b7430b4a66204a412e2ed5bce3ba406b3d90531659a9e43b3ab09ee03c8",
+            "size": 3284019
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v0.5.74/traework-provider_0.5.74_linux_amd64.zip",
+            "sha256": "a2295f52b39d143b48bec3d81636f21f15853a53e3b99d56ca760e72393e7496",
+            "size": 3461701
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v0.5.74/traework-provider_0.5.74_linux_arm64.zip",
+            "sha256": "e312d11d03bced1635f916207b935c421e931ebc20f1c13812502aa94ab6b2a7",
+            "size": 3150197
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v0.5.74/traework-provider_0.5.74_windows_amd64.zip",
+            "sha256": "8c9e703952c43010bf2b33044f2f9cd3061dc17157cf8392ae8982c50fe28382",
+            "size": 3370168
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v0.5.74/traework-provider_0.5.74_windows_arm64.zip",
+            "sha256": "5680f8e8b5b291dc4faedadc509e048038be86f14b8cc8414b51e1b03d656819",
+            "size": 3117577
+          }
+        ]
+      }
+    },
+    {
+      "id": "workbuddy-ai-provider",
+      "name": "WorkBuddy AI",
+      "description": "Tencent CodeBuddy International (WorkBuddy AI) OAuth provider for CLIProxyAPI: dedicated workbuddy.ai endpoint, clean prefix workbuddyai-, built-in QR login modal in plugin panel, dynamic models, Pro 14-day trial (+250 credits), 4h token keepalive and 10m watchdog.",
+      "author": "luode0320",
+      "version": "0.1.41",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "logo": "https://raw.githubusercontent.com/DGZSbot/ai-icon/refs/heads/main/WorkBuddy.png",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/workbuddy-ai",
+      "license": "MIT",
+      "tags": [
+        "Provider",
+        "OAuth",
+        "WorkBuddy AI",
+        "International",
+        "Management"
+      ],
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v0.1.41/workbuddy-ai-provider_0.1.41_linux_amd64.zip",
+            "sha256": "241aab710d0bd0c887c788f15a817e76da664174c62fa5ddb3088bf2b60caf0b",
+            "size": 3344904
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v0.1.41/workbuddy-ai-provider_0.1.41_linux_arm64.zip",
+            "sha256": "687d34edaadbdd437b5bf711a6da55c3686594b5f30d11425d1ef3d9f25636d6",
+            "size": 3038488
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v0.1.41/workbuddy-ai-provider_0.1.41_windows_amd64.zip",
+            "sha256": "77203869b2b823510385bb41a8afc9e905f4f660a82a0a218d08c374e5796529",
+            "size": 3266168
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v0.1.41/workbuddy-ai-provider_0.1.41_windows_arm64.zip",
+            "sha256": "66db504dc1e9a6e7798dd1df54a1c614148a193ee1be5520d3cd9ec7ebe00d8d",
+            "size": 3015214
+          },
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v0.1.41/workbuddy-ai-provider_0.1.41_darwin_amd64.zip",
+            "sha256": "842d9e5553214d75a96f481943529f81693ab2c8f519b7a5f41640f593a5946a",
+            "size": 3181668
+          }
+        ]
+      }
+    },
+    {
+      "id": "cursor-provider",
+      "name": "Cursor Provider",
+      "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/Cursor.png",
+      "description": "Cursor (cursor.sh) agent-service provider for CLIProxyAPI: import Cursor session tokens (user_<id>::<jwt> or WorkosCursorSessionToken), exchange them through the OAuth token endpoint, route chat-completions to the Connect-RPC agent service with checkpoint/session continuity, image input, tool loop, and a management panel for account import/export/delete, enable/disable and per-account model controls.",
+      "author": "luode0320 (ported from yobo2u/omsub cursor-plugin)",
+      "version": "0.1.9",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/cursor",
+      "license": "MIT",
+      "tags": [
+        "Provider",
+        "Cursor",
+        "OAuth",
+        "TokenImport",
+        "Management"
+      ],
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/cursor-provider-v0.1.9/cursor-provider_0.1.9_darwin_amd64.zip",
+            "sha256": "e7db18060042f60dddccd8f0f83412a314a51e024acfc6e491413bd818145689",
+            "size": 3745264
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/cursor-provider-v0.1.9/cursor-provider_0.1.9_linux_amd64.zip",
+            "sha256": "8b6a958cc0d7d905d9fe7769047e1c872f068c0120e527ead0c16d5c27838ef3",
+            "size": 3943087
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/cursor-provider-v0.1.9/cursor-provider_0.1.9_linux_arm64.zip",
+            "sha256": "439e440ee4f34e9a0db2520cb7bdefa33772509d961ea718eff61bab293eb61f",
+            "size": 3598590
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/cursor-provider-v0.1.9/cursor-provider_0.1.9_windows_amd64.zip",
+            "sha256": "379135f276887aaf44e29c614dc8ad96502bd1518630f7fc2a9dfdf70da93a70",
+            "size": 3826395
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/cursor-provider-v0.1.9/cursor-provider_0.1.9_windows_arm64.zip",
+            "sha256": "475c644487a9c2e4236f4308a02996f6292e75954daa82226f9ab26c6e675922",
+            "size": 3531150
+          }
+        ]
+      }
+    },
+    {
+      "id": "qoder-ai-provider",
+      "name": "Qoder AI",
+      "description": "Qoder AI (qoder.com) provider for CLIProxyAPI: OAuth PKCE device flow & PAT import, COSY-signed chat executor, dynamic models, daily check-in (+100 credits), accounts panel.",
+      "author": "luode0320",
+      "version": "0.1.41",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/QoderAI.png",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/qoder-ai",
+      "license": "MIT",
+      "tags": [
+        "Provider",
+        "OAuth",
+        "Qoder AI",
+        "International",
+        "Management"
+      ],
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoder-ai-provider-v0.1.41/qoder-ai-provider_0.1.41_darwin_amd64.zip",
+            "sha256": "c44d7df6e60b0192a09b28603c834a69aa93bbcac2717961ff1559cd9fe936e4",
+            "size": 3159270
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoder-ai-provider-v0.1.41/qoder-ai-provider_0.1.41_linux_amd64.zip",
+            "sha256": "7f135dddec45a6219e873c73dce2d5f8e7eec0927d82851a06bc4ce215e3b16b",
+            "size": 3316079
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoder-ai-provider-v0.1.41/qoder-ai-provider_0.1.41_linux_arm64.zip",
+            "sha256": "8ee317cc36f98b8a960fdb05f1ef3b81159be15600e2e1f1401e6b8b52e094c8",
+            "size": 3014517
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoder-ai-provider-v0.1.41/qoder-ai-provider_0.1.41_windows_amd64.zip",
+            "sha256": "41ee7a4418c7b640b01e1906c7fe040d2d3d0c8600579050a3b386289436c018",
+            "size": 3242700
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoder-ai-provider-v0.1.41/qoder-ai-provider_0.1.41_windows_arm64.zip",
+            "sha256": "10ba128c961254ba8d9863fa5e12e3730555ab21c63ffff21e46aa8a5db06655",
+            "size": 3001769
+          }
+        ]
+      }
+    },
+    {
+      "id": "zcode-provider",
+      "name": "ZCode Provider",
+      "description": "ZCode (BigModel Coding Plan) Anthropic-compatible provider for CLIProxyAPI: ZCode desktop client fingerprint mimic, multi-account management, dynamic models, active-ping test picker, failover scheduler, and web panel.",
+      "author": "Sliverkiss",
+      "version": "0.3.9",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/ZCode.png",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/zcode",
+      "license": "MIT",
+      "tags": [
+        "Provider",
+        "ZCode",
+        "BigModel",
+        "GLM",
+        "Management"
+      ],
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/zcode-provider-v0.3.9/zcode-provider_0.3.9_darwin_amd64.zip",
+            "sha256": "8aac1db0f0c01b4c0d1bcba6cba0077ac1f7207a227bff0368629966f0a7c0ea",
+            "size": 3201236
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/zcode-provider-v0.3.9/zcode-provider_0.3.9_linux_amd64.zip",
+            "sha256": "bd9d0d77601b2acf18ebfc8af605cb4e1dcf87c5e4e82407cd4c9d744f8ba374",
+            "size": 3367146
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/zcode-provider-v0.3.9/zcode-provider_0.3.9_linux_arm64.zip",
+            "sha256": "5cf542c3dca42f02722fcecda4e4723d5f169290d72be8b4dcb835f625784e44",
+            "size": 3063146
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/zcode-provider-v0.3.9/zcode-provider_0.3.9_windows_amd64.zip",
+            "sha256": "5b2025e48477c829769b321878bcfa66f46273d4391a7da64255863cd734ae67",
+            "size": 3271955
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/zcode-provider-v0.3.9/zcode-provider_0.3.9_windows_arm64.zip",
+            "sha256": "fbb79cbf4fd0b428607d4dffe63d1027d52d18ff842293a993da6fabae8d4646",
+            "size": 3027935
+          }
+        ]
+      }
+    },
+    {
+      "id": "copilot-provider",
+      "name": "GitHub Copilot",
+      "description": "GitHub Copilot provider for CLIProxyAPI: GitHub OAuth Device Flow login, Copilot internal token exchange and keep-alive, VS Code Copilot Chat client fingerprint mimicry, dynamic model discovery, multi-account pool with failover, streaming and non-streaming forwarding, quota view, and a dedicated management panel.",
+      "author": "Sliverkiss (cpa-workbuddy-plugin)",
+      "version": "0.1.13",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/Copilot.png",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/copilot",
+      "license": "MIT",
+      "tags": [
+        "Provider",
+        "GitHub",
+        "Copilot",
+        "OAuth",
+        "DeviceFlow",
+        "Management"
+      ],
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/copilot-provider-v0.1.13/copilot-provider_0.1.13_darwin_amd64.zip",
+            "sha256": "2db60dac1cd51118efbc16273930cee16928d63fae243e10468d131cdc1fb123",
+            "size": 3049503
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/copilot-provider-v0.1.13/copilot-provider_0.1.13_linux_amd64.zip",
+            "sha256": "0e9561f65b578cb48567a8f9add2fd7d1e72ed54d4c9284482564de1fea59ef9",
+            "size": 3196410
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/copilot-provider-v0.1.13/copilot-provider_0.1.13_linux_arm64.zip",
+            "sha256": "a6aa851e586b4ed154cd8df4c36fbbf2b712d8d07376f582f485977eb7bd5463",
+            "size": 2904621
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/copilot-provider-v0.1.13/copilot-provider_0.1.13_windows_amd64.zip",
+            "sha256": "8d1257f52854b66a6ed2c94dfb33cb7a00b5aca4b99500a20127c853321ee452",
+            "size": 3118324
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/copilot-provider-v0.1.13/copilot-provider_0.1.13_windows_arm64.zip",
+            "sha256": "765c34da296d217d2bb5df17deb338fbff02a4e7ac2901ae4e12546a341836f8",
+            "size": 2887093
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwenwork-provider",
+      "name": "QwenWork Provider",
+      "description": "QwenWork (千问办公) account provider for CLIProxyAPI: device-flow + PKCE login, short-lived MaaS credential minting with automatic rotation, OpenAI-compatible passthrough inference, multi-account pool with laddered cooldown failover, and a dedicated management panel.",
+      "author": "luode0320",
+      "version": "0.2.44",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/QwenWork.png",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/qwenwork",
+      "license": "MIT",
+      "tags": [
+        "Provider",
+        "QwenWork",
+        "DeviceFlow",
+        "Management"
+      ],
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v0.2.44/qwenwork-provider_0.2.44_darwin_amd64.zip",
+            "sha256": "386e3dca9c4618c1f982b1602e82379b47a5c6c6f39b3bbc1d751cb705f5b63b",
+            "size": 3133924
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v0.2.44/qwenwork-provider_0.2.44_linux_amd64.zip",
+            "sha256": "b27fb6317ba24b709c54bd2c60659a3b1d7b72eaa9fd16675b354d6d6e578097",
+            "size": 3297875
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v0.2.44/qwenwork-provider_0.2.44_linux_arm64.zip",
+            "sha256": "54be343fafedfc3aba2a45d4c74579c7cc28512f7f5666d7456fdabd919b917a",
+            "size": 2998230
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v0.2.44/qwenwork-provider_0.2.44_windows_amd64.zip",
+            "sha256": "a7c1e2e1797f6b6f3bb52d1e10b301844cc4804f456a21af51f26d7fd81345b3",
+            "size": 3223076
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v0.2.44/qwenwork-provider_0.2.44_windows_arm64.zip",
+            "sha256": "bc6381a468b2e2d3e2b8405bdb7cb76468cbac5a6d7ad98055d4595711cb59e7",
+            "size": 2982195
+          }
+        ]
+      }
+    },
+    {
+      "id": "coze-provider",
+      "name": "Coze Provider",
+      "description": "Coze (扣子) account provider for CLIProxyAPI: one-shot same-origin authorization script that trades a login token for session cookies, login-state validation, triple-keyed cookie persistence with rolling token renewal, and a dedicated management panel.",
+      "author": "luode0320",
+      "version": "0.7.10",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/Coze.png",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/coze",
+      "license": "MIT",
+      "tags": [
+        "Provider",
+        "Coze",
+        "Authorization",
+        "Management"
+      ],
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/coze-provider-v0.7.10/coze-provider_0.7.10_darwin_amd64.zip",
+            "sha256": "fb57af8947177c5820d74c87641c01118cbb313184e23c2f877666e0e35ec10d",
+            "size": 3325502
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/coze-provider-v0.7.10/coze-provider_0.7.10_linux_amd64.zip",
+            "sha256": "5157fe620e502f9d681ce291261967e2e7dbffc53c8474d53623011a4728ba0d",
+            "size": 3494529
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/coze-provider-v0.7.10/coze-provider_0.7.10_linux_arm64.zip",
+            "sha256": "61ddc802fae71944ac6a3c0d6b556dcac2d9fc768ed561e0951e0602b4da0b1f",
+            "size": 3172690
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/coze-provider-v0.7.10/coze-provider_0.7.10_windows_amd64.zip",
+            "sha256": "d1bdd45fedce0bd2f5dd725aade57d58ea3b04f2510b3bee248d7e615b4aa04b",
+            "size": 3417730
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/coze-provider-v0.7.10/coze-provider_0.7.10_windows_arm64.zip",
+            "sha256": "2a10f830f74ad7ffae34083846178beb6f5a8ec89659a67fef4979c05b5ed34d",
+            "size": 3149680
+          }
+        ]
+      }
+    },
+    {
+      "id": "safeguard-killer",
+      "name": "Safeguard Killer",
+      "description": "Neutralize model safeguards and auto-mode classifiers across Claude Code, Claude, OpenAI/Codex and Gemini, strip refusal-taint telemetry, and route around refusals with Smart Groups (5m prompt-cache sticky failover chains).",
+      "author": "luode0320 (ported from esauvisky/CLIProxyAPI-Safeguard-Killer-Plugin)",
+      "version": "0.1.16",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/SafeguardKiller.png",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/safeguard-killer",
+      "license": "MIT",
+      "tags": [
+        "Router",
+        "Executor",
+        "Management",
+        "Safeguard"
+      ],
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v0.1.16/safeguard-killer_0.1.16_darwin_amd64.zip",
+            "sha256": "3bbd1ef1bea8b3180a3da09d94fdfe56f57687283f1ed2dd21f7f6575c128a80",
+            "size": 5128793
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v0.1.16/safeguard-killer_0.1.16_linux_amd64.zip",
+            "sha256": "8de4b07bb38c58d9fa734ef98409e67e7448c253c1f6f987454a07449a19849a",
+            "size": 7186740
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v0.1.16/safeguard-killer_0.1.16_linux_arm64.zip",
+            "sha256": "ccce417b539562143f9fed99c60df5d3e0aa481d118e7151b6db8c610dfaf620",
+            "size": 6985388
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v0.1.16/safeguard-killer_0.1.16_windows_amd64.zip",
+            "sha256": "362374abe9dfd2b9599bdd904ddc61a7b3bfaefb95c0fb045498a91e4f9b69b1",
+            "size": 5172622
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v0.1.16/safeguard-killer_0.1.16_windows_arm64.zip",
+            "sha256": "65fde5dc9cdbd6129bfe74a5389b010550f8fd58870137f392fe95f1cf40ad2f",
+            "size": 5044211
+          }
+        ]
+      }
+    },
+    {
+      "id": "doubao-provider",
+      "name": "Doubao Provider",
+      "description": "Doubao workstation-mode provider for CLIProxyAPI: browser-session cookie import with device-identity derivation, agent_mode=1 client-pipeline forwarding across DeepSeek / Kimi / GLM / Doubao upstream models, image and video generation via the web skill pipeline, multi-account pool with laddered cooldown failover, and a dedicated management panel.",
+      "author": "Sliverkiss (cpa-workbuddy-plugin)",
+      "version": "0.1.43",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/Doubao.png",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/doubao",
+      "license": "MIT",
+      "tags": [
+        "Provider",
+        "Doubao",
+        "CookieImport",
+        "WorkMode",
+        "Management"
+      ],
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v0.1.43/doubao-provider_0.1.43_linux_amd64.zip",
+            "sha256": "2f20a0ed4af08147e0c67011f92bc064c050549835301f88a281a32d17df0de8",
+            "size": 6659902
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v0.1.43/doubao-provider_0.1.43_linux_arm64.zip",
+            "sha256": "d1cf64217aa86d463421f7319a8106b56915cc6940b2e01f1580003f8ff2276a",
+            "size": 6084353
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v0.1.43/doubao-provider_0.1.43_windows_amd64.zip",
+            "sha256": "e6120679d241866901ee57d427e5d61cb5d0b22ab38e4cedb9844880788f598c",
+            "size": 6536074
+          },
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v0.1.43/doubao-provider_0.1.43_darwin_amd64.zip",
+            "sha256": "a81544fc06ff0ef35efa6bde2ffb909d848a78db58d00fb908312b14fdd97212",
+            "size": 6410419
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v0.1.43/doubao-provider_0.1.43_windows_arm64.zip",
+            "sha256": "e71ac1f8d37ec642ad5139a6e56501f8fda09aaabd28eabc70d93d8e21a011e8",
+            "size": 5967126
+          }
+        ]
+      }
+    },
+    {
+      "id": "glm-provider",
+      "name": "GLM Provider",
+      "description": "Zhipu Qingyan (chatglm.cn) provider for CLIProxyAPI: chatglm_refresh_token to access_token with web signing, one-click bookmark authorization with automatic callback, OpenAI-compatible streaming chat with parts-delta conversion and reasoning split, multi-account failover, glm/ model prefix and NDJSON usage feed.",
+      "author": "luode0320 (cpa-workbuddy-plugin)",
+      "version": "0.3.3",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/ZCode.png",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/glm",
+      "license": "MIT",
+      "tags": [
+        "Provider",
+        "GLM",
+        "RefreshToken",
+        "BookmarkAuth",
+        "Management"
+      ],
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/glm-provider-v0.3.3/glm-provider_0.3.3_darwin_amd64.zip",
+            "sha256": "b6a6c6365f4392a72163c009c80bca87b8ad737f901b8f644ac396e3b5d81885",
+            "size": 2980028
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/glm-provider-v0.3.3/glm-provider_0.3.3_linux_amd64.zip",
+            "sha256": "8fbafc5274a5afb3d9a9a8ea5e46debb63cc2505d28ad081b935a16aaf42c16a",
+            "size": 3128096
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/glm-provider-v0.3.3/glm-provider_0.3.3_linux_arm64.zip",
+            "sha256": "e0133101a95f987727a398b612b93c6ee35d6ea0ca98f674ea218c1b82040e46",
+            "size": 2844235
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/glm-provider-v0.3.3/glm-provider_0.3.3_windows_amd64.zip",
+            "sha256": "00773f68594f15c76fe2b75fe8a227c956933990839cb8183f1fc03605a00bff",
+            "size": 3051696
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/glm-provider-v0.3.3/glm-provider_0.3.3_windows_arm64.zip",
+            "sha256": "04dec65d68ac8ff58b3098d711856e53ea3e745712e002c09107e8beb825cc1e",
+            "size": 2824351
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,419 @@
+package main
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+)
+
+func mustMarshal(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	return b
+}
+
+func parsePickResponse(t *testing.T, raw []byte) pluginapi.SchedulerPickResponse {
+	t.Helper()
+	var env struct {
+		OK     bool                            `json:"ok"`
+		Result pluginapi.SchedulerPickResponse `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatalf("unmarshal envelope: %v", err)
+	}
+	if !env.OK {
+		t.Fatal("envelope not ok")
+	}
+	return env.Result
+}
+
+func resetActiveAuth(t *testing.T) {
+	t.Helper()
+	setActiveAuthID("")
+	// Pre-v0.6.31 tests assume plugin handles routing; default mode is now off.
+	// Flip to credits mode for the duration of each pick test so behavior stays
+	// identical to before the scheduler_mode fix.
+	restoreMode := setSchedulerMode(schedulerModeCredits)
+	t.Cleanup(func() {
+		setActiveAuthID("")
+		restoreMode()
+	})
+}
+
+func TestSchedulerPick_NonWorkbuddy_Defers(t *testing.T) {
+	resetActiveAuth(t)
+	raw, err := handleSchedulerPick(mustMarshal(t, pluginapi.SchedulerPickRequest{
+		Provider: "other",
+		Candidates: []pluginapi.SchedulerAuthCandidate{
+			{ID: "x", Provider: "other"},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	resp := parsePickResponse(t, raw)
+	if resp.Handled {
+		t.Fatal("non-workbuddy candidates should defer")
+	}
+}
+
+// TestSchedulerPick_OffMode_Defers covers the v0.6.31 fix: scheduler_mode=off
+// must make the plugin decline to handle routing, even for workbuddy candidates.
+func TestSchedulerPick_OffMode_Defers(t *testing.T) {
+	setActiveAuthID("")
+	restoreMode := setSchedulerMode(schedulerModeOff)
+	t.Cleanup(func() {
+		setActiveAuthID("")
+		restoreMode()
+	})
+	raw, err := handleSchedulerPick(mustMarshal(t, pluginapi.SchedulerPickRequest{
+		Provider: providerName,
+		Candidates: []pluginapi.SchedulerAuthCandidate{
+			{ID: "wb-only", Provider: providerName},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	resp := parsePickResponse(t, raw)
+	if resp.Handled {
+		t.Fatal("scheduler_mode=off should defer to built-in scheduler")
+	}
+}
+
+func TestSchedulerPick_SingleCandidate_PicksIt(t *testing.T) {
+	resetActiveAuth(t)
+	raw, err := handleSchedulerPick(mustMarshal(t, pluginapi.SchedulerPickRequest{
+		Provider: providerName,
+		Candidates: []pluginapi.SchedulerAuthCandidate{
+			{ID: "wb-only", Provider: providerName},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	resp := parsePickResponse(t, raw)
+	if !resp.Handled || resp.AuthID != "wb-only" {
+		t.Fatalf("want wb-only handled, got %+v", resp)
+	}
+	if getActiveAuthID() != "wb-only" {
+		t.Fatalf("active auth should stick to wb-only, got %q", getActiveAuthID())
+	}
+}
+
+// TestSchedulerPick_PrefersLowCreditOverHighCredit 锁定三档排序：保活档
+// （禁用线之上、保活线之下）仍然可路由，但必须让位给正常档账号。
+// 用例名沿用历史；2026-10-23 起该档从硬排除改为降级排序。
+func TestSchedulerPick_PrefersLowCreditOverHighCredit(t *testing.T) {
+	resetActiveAuth(t)
+	accountCache.Store("wb-a", &accountCacheEntry{credits: &creditsSummary{TotalRemain: lowCredits(), TotalUsed: healthyCredits(), TotalSize: healthyCredits()}})
+	accountCache.Store("wb-b", &accountCacheEntry{credits: &creditsSummary{TotalRemain: healthyCredits() * 2, TotalSize: healthyCredits() * 2}})
+	defer func() {
+		accountCache.Delete("wb-a")
+		accountCache.Delete("wb-b")
+	}()
+	setActiveAuthID("wb-a")
+	raw, err := handleSchedulerPick(mustMarshal(t, pluginapi.SchedulerPickRequest{
+		Provider: providerName,
+		Candidates: []pluginapi.SchedulerAuthCandidate{
+			{ID: "wb-a", Provider: providerName},
+			{ID: "wb-b", Provider: providerName},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	resp := parsePickResponse(t, raw)
+	// wb-a 属保活档：存在正常档 wb-b 时必须让位；只有 wb-b 消失才会轮到它。
+	if !resp.Handled || resp.AuthID != "wb-b" {
+		t.Fatalf("want 保活档 wb-a 让位给正常档 wb-b, got %+v", resp)
+	}
+}
+
+func TestSchedulerPick_KeepsHealthyPanelSelection(t *testing.T) {
+	resetActiveAuth(t)
+	accountCache.Store("wb-a", &accountCacheEntry{credits: &creditsSummary{TotalRemain: healthyCredits(), TotalSize: healthyCredits()}})
+	accountCache.Store("wb-b", &accountCacheEntry{credits: &creditsSummary{TotalRemain: healthyCredits() * 2, TotalSize: healthyCredits() * 2}})
+	defer func() {
+		accountCache.Delete("wb-a")
+		accountCache.Delete("wb-b")
+	}()
+	setActiveAuthID("wb-a")
+	raw, err := handleSchedulerPick(mustMarshal(t, pluginapi.SchedulerPickRequest{
+		Provider: providerName,
+		Candidates: []pluginapi.SchedulerAuthCandidate{
+			{ID: "wb-a", Provider: providerName},
+			{ID: "wb-b", Provider: providerName},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	resp := parsePickResponse(t, raw)
+	if !resp.Handled || resp.AuthID != "wb-a" {
+		t.Fatalf("want healthy panel selection wb-a kept, got %+v", resp)
+	}
+}
+
+func TestSchedulerPick_StaysOnExhaustedSelection(t *testing.T) {
+	resetActiveAuth(t)
+	// When selected is exhausted AND a non-exhausted candidate exists,
+	// it should switch to the non-exhausted one and update activeAuthID.
+	accountCache.Store("wb-exhausted", &accountCacheEntry{
+		credits: &creditsSummary{TotalRemain: 0, TotalUsed: 500, TotalSize: 500},
+	})
+	accountCache.Store("wb-ok", &accountCacheEntry{
+		credits: &creditsSummary{TotalRemain: healthyCredits(), TotalUsed: 0, TotalSize: healthyCredits()},
+	})
+	defer func() {
+		accountCache.Delete("wb-exhausted")
+		accountCache.Delete("wb-ok")
+	}()
+	setActiveAuthID("wb-exhausted")
+	raw, err := handleSchedulerPick(mustMarshal(t, pluginapi.SchedulerPickRequest{
+		Provider: providerName,
+		Candidates: []pluginapi.SchedulerAuthCandidate{
+			{ID: "wb-exhausted", Provider: providerName},
+			{ID: "wb-ok", Provider: providerName},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	resp := parsePickResponse(t, raw)
+	if !resp.Handled || resp.AuthID != "wb-ok" {
+		t.Fatalf("want switch to wb-ok, got %+v", resp)
+	}
+	if getActiveAuthID() != "wb-ok" {
+		t.Fatalf("active should update to wb-ok, got %q", getActiveAuthID())
+	}
+}
+
+func TestSchedulerPick_AllExhausted_Defers(t *testing.T) {
+	resetActiveAuth(t)
+	// When ALL candidates are exhausted, defer (Handled: false) so the host's
+	// built-in scheduler can fail over to other providers' accounts instead
+	// of answering with a doomed workbuddy candidate. A healthy other-provider
+	// candidate is included to encode the cross-provider failover contract.
+	accountCache.Store("wb-a", &accountCacheEntry{
+		credits: &creditsSummary{TotalRemain: 0, TotalUsed: 100, TotalSize: 100},
+	})
+	accountCache.Store("wb-b", &accountCacheEntry{
+		credits: &creditsSummary{TotalRemain: 0, TotalUsed: 200, TotalSize: 200},
+	})
+	defer func() {
+		accountCache.Delete("wb-a")
+		accountCache.Delete("wb-b")
+	}()
+	setActiveAuthID("wb-a")
+	raw, err := handleSchedulerPick(mustMarshal(t, pluginapi.SchedulerPickRequest{
+		Provider: providerName,
+		Candidates: []pluginapi.SchedulerAuthCandidate{
+			{ID: "wb-a", Provider: providerName},
+			{ID: "wb-b", Provider: providerName},
+			{ID: "tr-a", Provider: "traework-provider"},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	resp := parsePickResponse(t, raw)
+	if resp.Handled {
+		t.Fatalf("all exhausted should defer to host (cross-provider failover), got %+v", resp)
+	}
+}
+
+func TestSchedulerPick_SwitchesOnlyWhenSelectionGone(t *testing.T) {
+	resetActiveAuth(t)
+	accountCache.Store("wb-ok", &accountCacheEntry{
+		credits: &creditsSummary{TotalRemain: healthyCredits(), TotalUsed: 0, TotalSize: healthyCredits()},
+	})
+	defer accountCache.Delete("wb-ok")
+	// Selected auth is NOT in candidates (host disabled it) → should switch.
+	setActiveAuthID("wb-gone")
+	raw, err := handleSchedulerPick(mustMarshal(t, pluginapi.SchedulerPickRequest{
+		Provider: providerName,
+		Candidates: []pluginapi.SchedulerAuthCandidate{
+			{ID: "wb-ok", Provider: providerName},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	resp := parsePickResponse(t, raw)
+	if !resp.Handled || resp.AuthID != "wb-ok" {
+		t.Fatalf("want switch to wb-ok, got %+v", resp)
+	}
+	if getActiveAuthID() != "wb-ok" {
+		t.Fatalf("active should update to wb-ok, got %q", getActiveAuthID())
+	}
+}
+
+func TestSchedulerPick_SkipsDisabledCandidates(t *testing.T) {
+	resetActiveAuth(t)
+	accountCache.Store("wb-live", &accountCacheEntry{
+		credits: &creditsSummary{TotalRemain: healthyCredits(), TotalSize: healthyCredits()},
+	})
+	defer accountCache.Delete("wb-live")
+	raw, err := handleSchedulerPick(mustMarshal(t, pluginapi.SchedulerPickRequest{
+		Provider: providerName,
+		Candidates: []pluginapi.SchedulerAuthCandidate{
+			{ID: "wb-off", Provider: providerName, Status: "disabled"},
+			{ID: "wb-live", Provider: providerName, Status: "active"},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	resp := parsePickResponse(t, raw)
+	if !resp.Handled || resp.AuthID != "wb-live" {
+		t.Fatalf("want wb-live, got %+v", resp)
+	}
+	// All disabled → defer
+	raw2, err := handleSchedulerPick(mustMarshal(t, pluginapi.SchedulerPickRequest{
+		Provider: providerName,
+		Candidates: []pluginapi.SchedulerAuthCandidate{
+			{ID: "wb-off", Provider: providerName, Status: "disabled", Metadata: map[string]any{"disabled": true}},
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp2 := parsePickResponse(t, raw2)
+	if resp2.Handled {
+		t.Fatalf("all disabled should defer, got %+v", resp2)
+	}
+}
+
+func TestCandidateDisabled(t *testing.T) {
+	if !candidateDisabled(pluginapi.SchedulerAuthCandidate{Status: "disabled"}) {
+		t.Fatal("status disabled")
+	}
+	if !candidateDisabled(pluginapi.SchedulerAuthCandidate{Metadata: map[string]any{"disabled": true}}) {
+		t.Fatal("meta disabled")
+	}
+	if candidateDisabled(pluginapi.SchedulerAuthCandidate{Status: "active"}) {
+		t.Fatal("active should not be disabled")
+	}
+}
+
+func TestEnsureDefaultActiveAuth(t *testing.T) {
+	resetActiveAuth(t)
+	id := ensureDefaultActiveAuth([]wbAccount{
+		{AuthIndex: "a1", AuthID: "a1", Disabled: true},
+		{AuthIndex: "a2", AuthID: "a2", Exhausted: false},
+		{AuthIndex: "a3", AuthID: "a3"},
+	})
+	if id != "a2" {
+		t.Fatalf("want first ready a2, got %q", id)
+	}
+	if getActiveAuthID() != "a2" {
+		t.Fatalf("stuck active %q", getActiveAuthID())
+	}
+	// Already set + still live + not exhausted → keep
+	id2 := ensureDefaultActiveAuth([]wbAccount{
+		{AuthIndex: "a2", AuthID: "a2"},
+		{AuthIndex: "a3", AuthID: "a3"},
+	})
+	if id2 != "a2" {
+		t.Fatalf("should keep a2, got %q", id2)
+	}
+}
+
+func TestEnsureDefaultActiveAuth_SwitchesWhenExhausted(t *testing.T) {
+	resetActiveAuth(t)
+	// Selected a1 is exhausted → should switch to first non-exhausted.
+	setActiveAuthID("a1")
+	id := ensureDefaultActiveAuth([]wbAccount{
+		{AuthIndex: "a1", AuthID: "a1", Exhausted: true},
+		{AuthIndex: "a2", AuthID: "a2", Exhausted: false},
+		{AuthIndex: "a3", AuthID: "a3", Exhausted: false},
+	})
+	if id != "a2" {
+		t.Fatalf("want switch to a2, got %q", id)
+	}
+	if getActiveAuthID() != "a2" {
+		t.Fatalf("active should be a2, got %q", getActiveAuthID())
+	}
+}
+
+func TestEnsureDefaultActiveAuth_AllExhausted_KeepsCurrent(t *testing.T) {
+	resetActiveAuth(t)
+	setActiveAuthID("a1")
+	id := ensureDefaultActiveAuth([]wbAccount{
+		{AuthIndex: "a1", AuthID: "a1", Exhausted: true},
+		{AuthIndex: "a2", AuthID: "a2", Exhausted: true},
+	})
+	if id != "a1" {
+		t.Fatalf("all exhausted should keep a1, got %q", id)
+	}
+}
+
+func TestSchedulerPick_SkipsCoolingDownAccount(t *testing.T) {
+	resetActiveAuth(t)
+	resetFailover(t)
+	// Panel-selected wb-a is cooling down → pick must switch to wb-b.
+	setActiveAuthID("wb-a")
+	recordAccountFailure("wb-a", 429, "rate limit exceeded")
+	raw, err := handleSchedulerPick(mustMarshal(t, pluginapi.SchedulerPickRequest{
+		Provider: providerName,
+		Candidates: []pluginapi.SchedulerAuthCandidate{
+			{ID: "wb-a", Provider: providerName},
+			{ID: "wb-b", Provider: providerName},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	resp := parsePickResponse(t, raw)
+	if !resp.Handled || resp.AuthID != "wb-b" {
+		t.Fatalf("want switch to wb-b, got %+v", resp)
+	}
+	if getActiveAuthID() != "wb-b" {
+		t.Fatalf("active should update to wb-b, got %q", getActiveAuthID())
+	}
+}
+
+func TestSchedulerPick_AllCoolingDown_Defers(t *testing.T) {
+	resetActiveAuth(t)
+	resetFailover(t)
+	// Every candidate cooling down → defer (Handled: false) so the host's
+	// built-in scheduler can fail over to other providers' accounts instead
+	// of pinning the request to a dead workbuddy account.
+	setActiveAuthID("wb-a")
+	recordAccountFailure("wb-a", 429, "rate limit exceeded")
+	recordAccountFailure("wb-b", 429, "rate limit exceeded")
+	raw, err := handleSchedulerPick(mustMarshal(t, pluginapi.SchedulerPickRequest{
+		Provider: providerName,
+		Candidates: []pluginapi.SchedulerAuthCandidate{
+			{ID: "wb-a", Provider: providerName},
+			{ID: "wb-b", Provider: providerName},
+			{ID: "tr-a", Provider: "traework-provider"},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	resp := parsePickResponse(t, raw)
+	if resp.Handled {
+		t.Fatalf("all cooling down should defer to host (cross-provider failover), got %+v", resp)
+	}
+}
+
+func TestEnsureDefaultActiveAuth_SkipsCoolingDown(t *testing.T) {
+	resetActiveAuth(t)
+	resetFailover(t)
+	setActiveAuthID("a1")
+	recordAccountFailure("a1", 429, "rate limit exceeded")
+	id := ensureDefaultActiveAuth([]wbAccount{
+		{AuthIndex: "a1", AuthID: "a1", Exhausted: false},
+		{AuthIndex: "a2", AuthID: "a2", Exhausted: false},
+	})
+	if id != "a2" {
+		t.Fatalf("want switch to a2 (a1 cooling down), got %q", id)
+	}
+}
