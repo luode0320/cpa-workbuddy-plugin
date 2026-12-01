@@ -171,7 +171,7 @@ type registrationCapability struct {
 }
 
 // version is injected at build time via -ldflags "-X main.version=...".
-var version = "0.3.1"
+var version = "1.0.0"
 
 func trackerRegistration() registration {
 	return registration{

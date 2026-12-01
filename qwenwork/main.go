@@ -330,7 +330,7 @@ type registrationCapability struct {
 }
 
 // version is injected at build time via -ldflags "-X main.version=...".
-var version = "0.2.44"
+var version = "1.0.0"
 
 func wbRegistration() registration {
 	return registration{

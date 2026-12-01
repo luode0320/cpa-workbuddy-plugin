@@ -74,7 +74,7 @@ const (
 
 var (
 	// version 当前插件版本号。
-	version      = "0.3.9"
+	version      = "1.0.0"
 	hostAPI      *C.cliproxy_host_api
 	hostAPIMu    sync.RWMutex
 	activeConfig atomic.Value
