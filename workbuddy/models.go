@@ -190,47 +190,160 @@ func nonEmptyModels(models []pluginapi.ModelInfo) []pluginapi.ModelInfo {
 	return out
 }
 
-func cachedDynamicModels() ([]pluginapi.ModelInfo, bool) {
+// cachedDynamicModels 读取指定账号未过期的模型缓存。
+//
+// 无账号上下文（authID 为空）时回退到聚合视图：宿主在部分调用路径上不带
+// AuthID，此时只有全局聚合结果可用。
+// [参数] authID：账号标识；空串表示无账号上下文
+// [返回] 缓存命中的模型列表与 true；未命中或已过期返回 nil, false
+// 最近修改时间 2026-12-03（改为按账号分片）
+func cachedDynamicModels(authID string) ([]pluginapi.ModelInfo, bool) {
+	key := dynamicModelsCacheKey(authID)
 	dynamicModelsCache.RLock()
 	defer dynamicModelsCache.RUnlock()
-	if len(dynamicModelsCache.models) > 0 && time.Since(dynamicModelsCache.fetched) < dynamicModelsCacheTTL {
-		return dynamicModelsCache.models, true
+	if key == "" {
+		return widestCachedDynamicModelsLocked()
+	}
+	entry := dynamicModelsCache.byAccount[key]
+	if entry != nil && len(entry.models) > 0 && time.Since(entry.fetched) < dynamicModelsCacheTTL {
+		return entry.models, true
 	}
 	return nil, false
 }
 
-// inDynamicModelsFailWindow 判断当前是否处于模型发现负缓存窗口内。
-// [返回] true 表示窗口内，调用方应直接放弃本次逐账号扫描。
-func inDynamicModelsFailWindow() bool {
+// widestCachedDynamicModels 返回所有账号缓存中最完整的一份，供无账号上下文的
+// model.static 使用。
+//
+// model.static 描述插件整体可提供的模型全集，没有账号信息；取份数最多的一份
+// 而非任意一份，是因为各账号清单之间存在包含关系（健康账号 ⊇ 额度耗尽账号），
+// 缺失模型会让宿主的全局模型表漏项。
+// [参数] 无
+// [返回] 未过期缓存中模型最多的一份；全部未命中或过期时返回 nil, false
+// 最近修改时间 2026-12-03（新增：分片缓存后的全局聚合视图）
+func widestCachedDynamicModels() ([]pluginapi.ModelInfo, bool) {
 	dynamicModelsCache.RLock()
 	defer dynamicModelsCache.RUnlock()
-	return !dynamicModelsCache.failedAt.IsZero() && time.Since(dynamicModelsCache.failedAt) < dynamicModelsFailCacheTTL
+	return widestCachedDynamicModelsLocked()
+}
+
+// widestCachedDynamicModelsLocked 是 widestCachedDynamicModels 的加锁版本。
+// 调用方必须已持有 dynamicModelsCache 的读锁。
+// [参数] 无
+// [返回] 未过期缓存中模型最多的一份；全部未命中或过期时返回 nil, false
+// 最近修改时间 2026-12-03（新增：拆出加锁版本供嵌套调用）
+func widestCachedDynamicModelsLocked() ([]pluginapi.ModelInfo, bool) {
+	var best []pluginapi.ModelInfo
+	for _, entry := range dynamicModelsCache.byAccount {
+		if entry == nil || len(entry.models) == 0 {
+			continue
+		}
+		if time.Since(entry.fetched) >= dynamicModelsCacheTTL {
+			continue
+		}
+		if len(entry.models) > len(best) {
+			best = entry.models
+		}
+	}
+	if len(best) == 0 {
+		return nil, false
+	}
+	return best, true
+}
+
+// staleDynamicModels 返回指定账号最近一次成功的模型列表，忽略 TTL。
+//
+// 用于 stale-while-error 兜底：上游 401 / 网络抖动时，上一次成功的清单仍是
+// 有效的事实——模型集合不会因为一次探测失败而消失。若此处返回空，宿主会在
+// model.for_auth 收到空列表后注销该账号登记的全部模型，导致 /v1/models 里
+// 模型整体消失（生产事故：unknown provider for model deepseek-v4.1-flash）。
+//
+// 无账号上下文时回退到聚合视图。
+// [参数] authID：账号标识；空串表示无账号上下文
+// [返回] 最近一次成功的模型列表；从未成功过返回 nil
+// 最近修改时间 2026-12-03（新增：发现失败时的兜底）
+func staleDynamicModels(authID string) []pluginapi.ModelInfo {
+	key := dynamicModelsCacheKey(authID)
+	dynamicModelsCache.RLock()
+	defer dynamicModelsCache.RUnlock()
+	if key == "" {
+		best, _ := widestCachedDynamicModelsLocked()
+		return best
+	}
+	entry := dynamicModelsCache.byAccount[key]
+	if entry == nil || len(entry.models) == 0 {
+		return nil
+	}
+	return entry.models
+}
+
+// inDynamicModelsFailWindow 判断指定账号是否处于模型发现负缓存窗口内。
+//
+// 窗口按账号分片：单账号 token 过期只影响该账号自身的重试节奏，
+// 不应连带全池账号放弃发现（那会触发宿主按账号注销模型）。
+// [参数] authID：账号标识；空串表示无账号上下文，返回 false
+// [返回] true 表示窗口内，调用方应直接放弃本次上游请求
+// 最近修改时间 2026-12-03（改为按账号分片）
+func inDynamicModelsFailWindow(authID string) bool {
+	key := dynamicModelsCacheKey(authID)
+	if key == "" {
+		return false
+	}
+	dynamicModelsFails.RLock()
+	defer dynamicModelsFails.RUnlock()
+	failedAt, ok := dynamicModelsFails.byAccount[key]
+	if !ok || failedAt.IsZero() {
+		return false
+	}
+	return time.Since(failedAt) < dynamicModelsFailCacheTTL
 }
 
 // callModelsAPIFn 是 callModelsAPI 的可替换入口（探活模块同款惯例），
 // 供负缓存行为单测注入假上游，避免真实网络与宿主 RPC 依赖。
 var callModelsAPIFn = callModelsAPI
 
-// markDynamicModelsFailed 记录一次「全部账号尝试失败」，开启负缓存窗口。
-func markDynamicModelsFailed() {
-	dynamicModelsCache.Lock()
-	dynamicModelsCache.failedAt = time.Now()
-	dynamicModelsCache.Unlock()
+// markDynamicModelsFailed 记录一次发现失败，开启该账号的负缓存窗口。
+// [参数] authID：账号标识；空串表示无账号上下文，不记录
+// [返回] 无
+// 最近修改时间 2026-12-03（改为按账号分片）
+func markDynamicModelsFailed(authID string) {
+	key := dynamicModelsCacheKey(authID)
+	if key == "" {
+		return
+	}
+	dynamicModelsFails.Lock()
+	if dynamicModelsFails.byAccount == nil {
+		dynamicModelsFails.byAccount = make(map[string]time.Time)
+	}
+	dynamicModelsFails.byAccount[key] = time.Now()
+	dynamicModelsFails.Unlock()
 }
 
 // storeDynamicModels 写入动态发现结果，并同步刷新模型名大小写归一表。
 //
 // 归一表必须在释放 dynamicModelsCache 写锁之后刷新：refreshUpstreamModelIDCache
 // 会反向读 dynamicModelsCache，持锁调用会自死锁。
+//
+// 无账号上下文时写入聚合键：这类结果的语义是「插件整体可提供的模型全集」，
+// 与具体账号无关，存进聚合槽可被所有查询复用。
+// [参数] authID：账号标识；空串表示无账号上下文，写入聚合槽
 // [参数] models：上游返回的模型列表
 // [返回] 无
-// 最近修改时间 2026-11-12（追加模型名大小写归一表刷新）
-func storeDynamicModels(models []pluginapi.ModelInfo) {
+// 最近修改时间 2026-12-03（改为按账号分片）
+func storeDynamicModels(authID string, models []pluginapi.ModelInfo) {
+	key := dynamicModelsCacheKey(authID)
+	if key == "" {
+		key = dynamicModelsAggregateKey
+	}
 	dynamicModelsCache.Lock()
-	dynamicModelsCache.models = models
-	dynamicModelsCache.fetched = time.Now()
-	dynamicModelsCache.failedAt = time.Time{} // 成功即清除负缓存窗口
+	if dynamicModelsCache.byAccount == nil {
+		dynamicModelsCache.byAccount = make(map[string]*dynamicModelsCacheEntry)
+	}
+	dynamicModelsCache.byAccount[key] = &dynamicModelsCacheEntry{models: models, fetched: time.Now()}
 	dynamicModelsCache.Unlock()
+	// 成功即清除该账号的负缓存窗口。
+	dynamicModelsFails.Lock()
+	delete(dynamicModelsFails.byAccount, key)
+	dynamicModelsFails.Unlock()
 	refreshUpstreamModelIDCache()
 }
 
@@ -240,17 +353,17 @@ func storeDynamicModels(models []pluginapi.ModelInfo) {
 // 按 resolveModels 的优先级链回退到配置或静态默认。若这里直接返回
 // wbModels()，调用方将无法区分"上游真的只有这些模型"与"上游调用失败"，
 // 导致新增模型被静默遮蔽且无任何可观测信号。
+// [参数] authID：账号标识，用于缓存分片与负缓存
 // [参数] storageJSON：宿主传入的账号凭据 JSON
-// [返回] 动态模型列表；动态不可用时返回 nil
-// 最近修改时间 2026-10-19 13:10:00；改动原因：新增失败负缓存窗口拦截与失败标记
-func fetchDynamicModelsFromStorage(storageJSON []byte) []pluginapi.ModelInfo {
-	if models, ok := cachedDynamicModels(); ok {
+// [返回] 动态模型列表；从未成功过且本次失败时返回 nil
+// 最近修改时间 2026-12-03（新增：失败回退上次成功列表 + 按账号分片）
+func fetchDynamicModelsFromStorage(authID string, storageJSON []byte) []pluginapi.ModelInfo {
+	if models, ok := cachedDynamicModels(authID); ok {
 		return models
 	}
-	// 负缓存窗口内直接返回 nil，让上层走 resolveModels 静态兜底；
-	// 防止每次 auth 事件都重复向上游发起注定失败的请求（OOM 风暴防护）。
-	if inDynamicModelsFailWindow() {
-		return nil
+	// 负缓存窗口内不再打上游（防风暴），但仍回退上次成功的结果。
+	if inDynamicModelsFailWindow(authID) {
+		return staleDynamicModels(authID)
 	}
 	accessToken := ""
 	if len(storageJSON) > 0 {
@@ -262,21 +375,21 @@ func fetchDynamicModelsFromStorage(storageJSON []byte) []pluginapi.ModelInfo {
 		// 可观测性（2026-09-12）：StorageJSON 提取不到 token 是动态发现静默
 		// 失效的候选根因之一，必须留痕——否则生产只能看到兜底列表而无线索。
 		log.Printf("[workbuddy] models: dynamic discovery skipped, no access token in StorageJSON (len=%d)", len(storageJSON))
-		return nil
+		return staleDynamicModels(authID)
 	}
 	dyn, err := callModelsAPIFn(accessToken)
 	if err != nil {
 		log.Printf("[workbuddy] models: dynamic discovery failed: %v", err)
-		markDynamicModelsFailed()
-		return nil
+		markDynamicModelsFailed(authID)
+		return staleDynamicModels(authID)
 	}
 	if len(dyn) == 0 {
 		log.Printf("[workbuddy] models: dynamic discovery returned 0 models")
-		markDynamicModelsFailed()
-		return nil
+		markDynamicModelsFailed(authID)
+		return staleDynamicModels(authID)
 	}
 	log.Printf("[workbuddy] models: dynamic discovery ok: %d models", len(dyn))
-	storeDynamicModels(dyn)
+	storeDynamicModels(authID, dyn)
 	return dyn
 }
 
@@ -572,7 +685,11 @@ func refreshUpstreamModelIDCache() {
 	}
 	collect(getConfiguredModels())
 	dynamicModelsCache.RLock()
-	collect(dynamicModelsCache.models)
+	for _, entry := range dynamicModelsCache.byAccount {
+		if entry != nil {
+			collect(entry.models)
+		}
+	}
 	dynamicModelsCache.RUnlock()
 	upstreamModelIDCache.Lock()
 	upstreamModelIDCache.byLower = byLower
@@ -748,7 +865,7 @@ func handleModelStatic(raw []byte) ([]byte, error) {
 // [返回] 缓存中的模型列表；无有效缓存时返回 nil
 // 最近修改时间 2026-09-12（随 handleModelStatic 接入动态发现新增）
 func dynamicModelsFromCache() []pluginapi.ModelInfo {
-	if models, ok := cachedDynamicModels(); ok {
+	if models, ok := widestCachedDynamicModels(); ok {
 		return models
 	}
 	return nil
@@ -756,7 +873,7 @@ func dynamicModelsFromCache() []pluginapi.ModelInfo {
 
 // dynamicModelsFromCacheOrAuth 优先使用未过期缓存；若缓存未命中，尝试从宿主已有的有效凭据拉取一次并写入缓存。
 func dynamicModelsFromCacheOrAuth() []pluginapi.ModelInfo {
-	if models, ok := cachedDynamicModels(); ok {
+	if models, ok := widestCachedDynamicModels(); ok {
 		return models
 	}
 	return fetchDynamicModelsFromAnyAuth()
@@ -765,12 +882,13 @@ func dynamicModelsFromCacheOrAuth() []pluginapi.ModelInfo {
 // fetchDynamicModelsFromAnyAuth 在没有显式传入凭据的场景下（如 model.static），
 // 尝试通过宿主 auth 列表读取任意可用 workbuddy 账号的 AccessToken 拉取动态模型并写入缓存。
 // [参数] 无
-// [返回] 动态模型列表；负缓存窗口内或全部失败时返回 nil
-// 最近修改时间 2026-10-19 13:10:00（新增失败负缓存：窗口内不重扫，全败后开窗口）
+// [返回] 动态模型列表；负缓存窗口内或全部失败时返回已有缓存聚合视图
+// 最近修改时间 2026-12-03（失败时回退已有缓存，不再返回空）
 func fetchDynamicModelsFromAnyAuth() []pluginapi.ModelInfo {
-	// 负缓存窗口内直接放弃逐账号重扫（OOM 风暴防护）。
-	if inDynamicModelsFailWindow() {
-		return nil
+	// 负缓存窗口内不重扫（OOM 风暴防护），但仍返回已有缓存聚合视图，
+	// 避免 model.static 返回空列表导致宿主注销全局模型。
+	if models, ok := widestCachedDynamicModels(); ok {
+		return models
 	}
 	files, err := hostAuthList()
 	if err != nil || len(files) == 0 {
@@ -789,7 +907,7 @@ func fetchDynamicModelsFromAnyAuth() []pluginapi.ModelInfo {
 		attempted++
 		dyn, err := callModelsAPIFn(sa.Auth.AccessToken)
 		if err == nil && len(dyn) > 0 {
-			storeDynamicModels(dyn)
+			storeDynamicModels(f.AuthIndex, dyn)
 			return dyn
 		}
 	}
@@ -805,12 +923,12 @@ func fetchDynamicModelsFromAnyAuth() []pluginapi.ModelInfo {
 		attempted++
 		dyn, err := callModelsAPIFn(sa.Auth.AccessToken)
 		if err == nil && len(dyn) > 0 {
-			storeDynamicModels(dyn)
+			storeDynamicModels(f.AuthIndex, dyn)
 			return dyn
 		}
 	}
 	if attempted > 0 {
-		markDynamicModelsFailed()
+		markDynamicModelsFailed("")
 	}
 	return nil
 }
@@ -829,7 +947,7 @@ func handleModelForAuth(raw []byte) ([]byte, error) {
 	// req.AuthProvider back would silently drop the model list whenever the
 	// auth file carries a non-canonical provider string.
 	cacheModelAliases(req.Host)
-	models := resolveModels(fetchDynamicModelsFromStorage(req.StorageJSON), getConfiguredModels(), wbModels())
+	models := resolveModels(fetchDynamicModelsFromStorage(req.AuthID, req.StorageJSON), getConfiguredModels(), wbModels())
 	models = filterExcludedModels(models, req.Host)
 	return okEnvelope(pluginapi.ModelResponse{Provider: providerName, Models: models})
 }
@@ -850,7 +968,7 @@ func authModelsForIndex(authIndex string) []string {
 	models := dynamicModelsFromCacheOrAuth()
 	if len(models) == 0 && strings.TrimSpace(sa.Auth.AccessToken) != "" {
 		if dyn, ferr := callModelsAPI(sa.Auth.AccessToken); ferr == nil && len(dyn) > 0 {
-			storeDynamicModels(dyn)
+			storeDynamicModels(authIndex, dyn)
 			models = dyn
 		}
 	}

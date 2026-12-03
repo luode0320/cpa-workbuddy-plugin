@@ -11,7 +11,7 @@ import (
 )
 
 func TestPickRandomWorkbuddyModel(t *testing.T) {
-	storeDynamicModels(nil)
+	clearAllDynamicModelsCache()
 	saEmpty := &storedAuth{}
 	mDefault := pickRandomWorkbuddyModel(saEmpty)
 	if mDefault != "deepseek-v4.1-flash" {
@@ -22,8 +22,8 @@ func TestPickRandomWorkbuddyModel(t *testing.T) {
 		{ID: "fake-model-1"},
 		{ID: "fake-model-2"},
 	}
-	storeDynamicModels(fakeModels)
-	defer storeDynamicModels(nil)
+	storeDynamicModels("test-account", fakeModels)
+	defer clearAllDynamicModelsCache()
 
 	picked := pickRandomWorkbuddyModel(saEmpty)
 	if picked != "fake-model-1" && picked != "fake-model-2" {
@@ -151,7 +151,7 @@ func TestHandleTestActiveWithAuthSpecifiedModel(t *testing.T) {
 	}
 
 	// 2. 模型为空时回退随机模型（缓存清空 + 无 token → 兜底默认值），兼容旧面板
-	storeDynamicModels(nil)
+	clearAllDynamicModelsCache()
 	resAuto := handleTestActiveWithAuth(sa, "test-index", "")
 	if resAuto["ok"] != true || calledModel != "deepseek-v4.1-flash" {
 		t.Fatalf("expected fallback random model, got res=%v called=%q", resAuto, calledModel)
@@ -160,7 +160,7 @@ func TestHandleTestActiveWithAuthSpecifiedModel(t *testing.T) {
 
 // TestPickRandomWorkbuddyModels 验证多模型随机挑选的上限、去重与 fallback 行为。
 func TestPickRandomWorkbuddyModels(t *testing.T) {
-	storeDynamicModels(nil)
+	clearAllDynamicModelsCache()
 	saEmpty := &storedAuth{}
 	resFallback := pickRandomWorkbuddyModels(saEmpty, 5)
 	if len(resFallback) != 1 || resFallback[0] != "deepseek-v4.1-flash" {
@@ -170,8 +170,8 @@ func TestPickRandomWorkbuddyModels(t *testing.T) {
 	fakeModels := []pluginapi.ModelInfo{
 		{ID: "m1"}, {ID: "m2"}, {ID: "m3"}, {ID: "m4"}, {ID: "m5"}, {ID: "m6"}, {ID: "m1"},
 	}
-	storeDynamicModels(fakeModels)
-	defer storeDynamicModels(nil)
+	storeDynamicModels("test-account", fakeModels)
+	defer clearAllDynamicModelsCache()
 
 	res5 := pickRandomWorkbuddyModels(saEmpty, 5)
 	if len(res5) != 5 {
@@ -199,8 +199,8 @@ func TestDoActivePingMultiModelAnySuccess(t *testing.T) {
 	fakeModels := []pluginapi.ModelInfo{
 		{ID: "fail-1"}, {ID: "fail-2"}, {ID: "succ-3"}, {ID: "fail-4"}, {ID: "fail-5"},
 	}
-	storeDynamicModels(fakeModels)
-	defer storeDynamicModels(nil)
+	storeDynamicModels("test-account", fakeModels)
+	defer clearAllDynamicModelsCache()
 
 	origPingFn := sendActivePingWorkbuddyFn
 	defer func() { sendActivePingWorkbuddyFn = origPingFn }()
@@ -240,8 +240,8 @@ func TestDoActivePingMultiModelAllFail(t *testing.T) {
 	fakeModels := []pluginapi.ModelInfo{
 		{ID: "fail-1"}, {ID: "fail-2"},
 	}
-	storeDynamicModels(fakeModels)
-	defer storeDynamicModels(nil)
+	storeDynamicModels("test-account", fakeModels)
+	defer clearAllDynamicModelsCache()
 
 	origPingFn := sendActivePingWorkbuddyFn
 	defer func() { sendActivePingWorkbuddyFn = origPingFn }()
@@ -270,8 +270,8 @@ func TestDoActivePingFailureStillThrottles(t *testing.T) {
 	defer resetActivePingTimes()
 
 	fakeModels := []pluginapi.ModelInfo{{ID: "fail-1"}, {ID: "fail-2"}}
-	storeDynamicModels(fakeModels)
-	defer storeDynamicModels(nil)
+	storeDynamicModels("test-account", fakeModels)
+	defer clearAllDynamicModelsCache()
 
 	origPingFn := sendActivePingWorkbuddyFn
 	defer func() { sendActivePingWorkbuddyFn = origPingFn }()
@@ -308,8 +308,8 @@ func TestDoActivePingAllModelsBeyondLegacyCap(t *testing.T) {
 	fakeModels := []pluginapi.ModelInfo{
 		{ID: "m1"}, {ID: "m2"}, {ID: "m3"}, {ID: "m4"}, {ID: "m5"}, {ID: "m6"}, {ID: "m7"},
 	}
-	storeDynamicModels(fakeModels)
-	defer storeDynamicModels(nil)
+	storeDynamicModels("test-account", fakeModels)
+	defer clearAllDynamicModelsCache()
 
 	origPingFn := sendActivePingWorkbuddyFn
 	defer func() { sendActivePingWorkbuddyFn = origPingFn }()

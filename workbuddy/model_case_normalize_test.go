@@ -217,12 +217,12 @@ func TestRefreshUpstreamModelIDCache_FromConfiguredModels(t *testing.T) {
 func TestRefreshUpstreamModelIDCache_FromDynamicModels(t *testing.T) {
 	resetConfiguredModels(t)
 	resetDynamicModelsCache(t)
-	storeDynamicModels([]pluginapi.ModelInfo{{ID: "kimi-k3.1-pro"}})
+	storeDynamicModels("test-account", []pluginapi.ModelInfo{{ID: "kimi-k3.1-pro"}})
 	if got := canonicalUpstreamModelID("Kimi-K3.1-Pro"); got != "kimi-k3.1-pro" {
 		t.Errorf("dynamic id not registered, got %q", got)
 	}
 	// 换成另一批模型后，旧 ID 必须从表中消失（重建而非增量）。
-	storeDynamicModels([]pluginapi.ModelInfo{{ID: "glm-5.3-flash"}})
+	storeDynamicModels("test-account", []pluginapi.ModelInfo{{ID: "glm-5.3-flash"}})
 	if got := canonicalUpstreamModelID("Kimi-K3.1-Pro"); got != "Kimi-K3.1-Pro" {
 		t.Errorf("stale id still registered, got %q", got)
 	}

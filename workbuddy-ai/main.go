@@ -302,7 +302,7 @@ type registrationCapability struct {
 	UsagePlugin           bool                         `json:"usage_plugin"`
 }
 
-var version = "1.0.0"
+var version = "1.0.1"
 
 func wbRegistration() registration {
 	return registration{
@@ -360,14 +360,49 @@ const dynamicModelsCacheTTL = 5 * time.Minute
 // dynamicModelsFailCacheTTL 是模型发现「全部账号尝试失败」后的负缓存窗口：
 // 窗口内动态发现入口直接返回 nil，不再逐账号重扫。上游失败若不设负缓存，
 // 会被宿主每次 auth 重写触发的 model.for_auth 放大成 N+1 请求风暴（生产 OOM 主因）。
+//
+// 窗口按账号分片（见 dynamicModelsFails）：单账号 token 过期不应让全池账号
+// 一起放弃发现——那会让宿主把所有账号的模型一并注销（生产 2026-12-03 事故）。
 const dynamicModelsFailCacheTTL = 5 * time.Minute
 
+// dynamicModelsCache 保存「最近一次成功的模型列表」，按账号分片。
+//
+// 按账号分片存储（key = AuthID）：模型清单是账号级事实，不同账号的上游可用
+// 模型可能不同（额度、地域、灰度）。共用一份全局缓存会让一个账号的失败
+// 污染全池，进而触发宿主按账号注销模型。
+//
+// 失败时不清空 models：宿主在 model.for_auth 拿到空列表时会注销该账号登记的
+// 全部模型（sdk/cliproxy/service_models.go 的 unregisterModelsForAuthFenced），
+// 表现为 /v1/models 里模型整体消失、客户端报 "unknown provider for model"。
+// 因此此处保留上一次成功的结果作为兜底（stale-while-error）。
 var dynamicModelsCache struct {
 	sync.RWMutex
-	models   []pluginapi.ModelInfo
-	fetched  time.Time
-	failedAt time.Time // 最近一次全量尝试失败的时间；零值表示无失败记录
+	byAccount map[string]*dynamicModelsCacheEntry
 }
+
+// dynamicModelsCacheEntry 保存单个账号最近一次模型发现的结果。
+type dynamicModelsCacheEntry struct {
+	models  []pluginapi.ModelInfo
+	fetched time.Time
+}
+
+// dynamicModelsFails 记录各账号最近一次发现失败的时间，用于负缓存（防风暴）。
+// 分账号存放，避免一个账号失败连带全池放弃发现。
+var dynamicModelsFails struct {
+	sync.RWMutex
+	byAccount map[string]time.Time
+}
+
+// dynamicModelsCacheKey 归一化账号标识，作为模型缓存与负缓存的键。
+// [参数] authID：宿主传入的账号标识
+// [返回] 归一化后的缓存键
+// 最近修改时间 2026-12-03（新增：模型缓存按账号分片）
+func dynamicModelsCacheKey(authID string) string {
+	return strings.ToLower(strings.TrimSpace(authID))
+}
+
+// dynamicModelsAggregateKey 是无账号上下文写入时使用的聚合缓存键。
+const dynamicModelsAggregateKey = "__aggregate__"
 
 var modelAliasCache struct {
 	sync.RWMutex

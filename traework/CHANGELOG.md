@@ -1,5 +1,18 @@
 # TraeWork Plugin Changelog
 
+## 1.0.1 (2026-12-03)
+
+### 修复：模型发现失败不再导致宿主注销该账号全部模型（生产 400 unknown provider）
+
+- 现象: 经 CPA 转发请求 `deepseek-v4.1-flash` 返回 `400 unknown provider for model`。生产 `/v1/models` 实测只剩 2 个模型且均属 qwenwork，traework 的模型目录整体消失。
+- 根因链: 上游模型目录拉取失败 → `handleModelForAuth` 在失败分支**没有使用历史缓存兜底**，直接返回空列表 → 宿主收到空列表即调用 `unregisterModelsForAuthFenced` **注销该账号登记的全部模型** → 全局模型目录丢失该模型 → 路由层返回 `unknown provider`。
+- 改动:
+  - `handleModelForAuth` 动态发现失败时**回退到最近一次成功的模型列表**（stale-while-error），不再返回空列表；
+  - `model.static` 路径的 `fetchDynamicTraeModelsFromAnyAuth` 同样补上缓存兜底，全账号尝试失败时保留上次成功值；
+  - 语义澄清: "本次拉取结果"与"历史缓存"在成功时以本次为准（动态优先），仅在失败时回退——避免动态失败永远命中旧值导致配置兜底语义失效。
+- 影响范围: 仅模型目录解析链路；模型请求、计费、面板其它功能零改动。
+- 验证: `cgo-shim-build.py` build / vet / test 全绿。
+
 ## 0.5.74 (2026-12-01)
 
 ### 变更：上下文字符预算翻倍至 512K token（1,177,600 字符）

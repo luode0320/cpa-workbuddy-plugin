@@ -120,13 +120,30 @@ func workbuddyCandidateModels(sa *storedAuth) []string {
 	// 2. 缓存缺失时尝试调用上游模型接口补齐
 	if len(candidates) == 0 && sa != nil && strings.TrimSpace(sa.Auth.AccessToken) != "" {
 		if dyn, err := callModelsAPI(sa.Auth.AccessToken, sa.Account.EnterpriseID); err == nil && len(dyn) > 0 {
-			storeDynamicModels(dyn)
+			storeDynamicModels(workbuddyAIAccountCacheKey(sa), dyn)
 			for _, m := range dyn {
 				appendModel(m.ID)
 			}
 		}
 	}
 	return candidates
+}
+
+// workbuddyAIAccountCacheKey 返回账号在模型缓存中的键。
+//
+// 优先用账号 UID；UID 缺失时退化为 EnterpriseID。两者皆空时返回空串 ——
+// storeDynamicModels 会把空键写入聚合槽，避免把聚合结果误记为某账号专属清单。
+// [参数] sa: 账号凭据；可为 nil
+// [返回] 归一化后的缓存键
+// 最近修改时间 2026-12-03（新增：探活路径的账号缓存键）
+func workbuddyAIAccountCacheKey(sa *storedAuth) string {
+	if sa == nil {
+		return ""
+	}
+	if uid := strings.TrimSpace(sa.Account.UID); uid != "" {
+		return uid
+	}
+	return strings.TrimSpace(sa.Account.EnterpriseID)
 }
 
 // pickRandomWorkbuddyModel 随机选取单个模型。

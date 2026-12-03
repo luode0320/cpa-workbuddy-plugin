@@ -34,7 +34,7 @@ func TestActivePingTestFailedTag(t *testing.T) {
 	defer func() { sendActivePingWorkbuddyFn = origPingFn }()
 
 	sa := &storedAuth{Account: storedAccount{UID: "test-failed-tag-uid"}}
-	storeDynamicModels(nil)
+	clearAllDynamicModelsCache()
 	accountCache.Store("test-failed-tag-auth", &accountCacheEntry{credits: &creditsSummary{TotalRemain: 5}, fetched: time.Now()})
 	defer accountCache.Delete("test-failed-tag-auth")
 
@@ -65,7 +65,7 @@ func TestActivePingNoTagOnExhaustedCredits(t *testing.T) {
 	defer func() { sendActivePingWorkbuddyFn = origPingFn }()
 
 	sa := &storedAuth{Account: storedAccount{UID: "exhausted-tag-uid"}}
-	storeDynamicModels(nil)
+	clearAllDynamicModelsCache()
 	accountCache.Store("exhausted-tag-auth", &accountCacheEntry{credits: &creditsSummary{TotalRemain: 0, TotalUsed: 10}, fetched: time.Now()})
 	defer accountCache.Delete("exhausted-tag-auth")
 

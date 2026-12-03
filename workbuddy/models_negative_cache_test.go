@@ -1,8 +1,16 @@
 // models_negative_cache_test.go 覆盖周期 P1：模型发现失败负缓存（workbuddy 形态）。
 //
-// 与 qoder 系同一防风暴不变量：全量失败后开窗口，窗口内入口直接返回 nil，
-// 不再向上游发起注定失败的请求；成功即清除窗口。workbuddy 的动态发现是
-// 单账号 token 形态（非逐账号扫描），失败标记点在被拒绝的调用返回处。
+// 与 qoder 系同一防风暴不变量：全量失败后开窗口，窗口内入口不再向上游发起
+// 注定失败的请求；成功即清除窗口。
+//
+// ⚠️ 2026-12-03 语义变更（生产事故修复）：
+//   负缓存与模型缓存均改为**按账号分片**。原实现是全局单例，一个账号 token
+//   过期（上游 401）会让全池账号一起放弃发现；宿主在 model.for_auth 收到空
+//   列表后注销该账号登记的全部模型，最终 /v1/models 里模型整体消失，客户端
+//   报 "unknown provider for model deepseek-v4.1-flash"。
+//
+//   同时新增 stale-while-error 兜底：发现失败时回退该账号上一次成功的列表，
+//   绝不返回空列表。
 package main
 
 import (
@@ -24,9 +32,9 @@ func withFakeCallModelsAPI(t *testing.T, fn func(string) ([]pluginapi.ModelInfo,
 
 // resetDynamicFailCache 清空负缓存时间戳，避免用例间串扰。
 func resetDynamicFailCache() {
-	dynamicModelsCache.Lock()
-	dynamicModelsCache.failedAt = time.Time{}
-	dynamicModelsCache.Unlock()
+	dynamicModelsFails.Lock()
+	dynamicModelsFails.byAccount = nil
+	dynamicModelsFails.Unlock()
 }
 
 // TestNegativeCache_WindowBlocksRescan 验证「失败后窗口内不再重扫」。
@@ -44,7 +52,7 @@ func TestNegativeCache_WindowBlocksRescan(t *testing.T) {
 	})
 
 	storage := []byte(`{"accessToken":"wb-neg-1"}`)
-	if got := fetchDynamicModelsFromStorage(storage); got != nil {
+	if got := fetchDynamicModelsFromStorage("acct-neg-1", storage); got != nil {
 		t.Fatalf("首轮应失败返回 nil，got %d 个模型", len(got))
 	}
 	if calls != 1 {
@@ -52,7 +60,7 @@ func TestNegativeCache_WindowBlocksRescan(t *testing.T) {
 	}
 
 	// 下一个账号的 model.for_auth 事件：必须命中窗口，不再打上游。
-	if got := fetchDynamicModelsFromStorage([]byte(`{"accessToken":"wb-neg-2"}`)); got != nil {
+	if got := fetchDynamicModelsFromStorage("acct-neg-1", []byte(`{"accessToken":"wb-neg-2"}`)); got != nil {
 		t.Fatalf("窗口内应直接返回 nil，got %d 个模型", len(got))
 	}
 	if calls != 1 {
@@ -73,23 +81,23 @@ func TestNegativeCache_WindowExpires(t *testing.T) {
 		return nil, fmt.Errorf("upstream 403")
 	})
 
-	fetchDynamicModelsFromStorage([]byte(`{"accessToken":"wb-neg-expire"}`))
+	fetchDynamicModelsFromStorage("acct-neg-expire", []byte(`{"accessToken":"wb-neg-expire"}`))
 	if calls != 1 {
 		t.Fatalf("首轮应调用 1 次，got %d", calls)
 	}
 
-	dynamicModelsCache.Lock()
-	dynamicModelsCache.failedAt = time.Now().Add(-dynamicModelsFailCacheTTL - time.Minute)
-	dynamicModelsCache.Unlock()
+	dynamicModelsFails.Lock()
+	dynamicModelsFails.byAccount["acct-neg-expire"] = time.Now().Add(-dynamicModelsFailCacheTTL - time.Minute)
+	dynamicModelsFails.Unlock()
 
-	fetchDynamicModelsFromStorage([]byte(`{"accessToken":"wb-neg-expire"}`))
+	fetchDynamicModelsFromStorage("acct-neg-expire", []byte(`{"accessToken":"wb-neg-expire"}`))
 	if calls != 2 {
 		t.Fatalf("窗口过期后应恢复探测，calls = %d, want 2", calls)
 	}
 }
 
 // TestNegativeCache_SuccessClearsWindow 验证成功发现即清除负缓存。
-// 变异对照：storeDynamicModels 不清 failedAt → 成功后的下一轮被误拦 → FAIL。
+// 变异对照：storeDynamicModels 不清失败记录 → 成功后的下一轮被误拦 → FAIL。
 func TestNegativeCache_SuccessClearsWindow(t *testing.T) {
 	resetDynamicModelsCache(t)
 	resetDynamicFailCache()
@@ -106,35 +114,193 @@ func TestNegativeCache_SuccessClearsWindow(t *testing.T) {
 	})
 
 	failNext = true
-	fetchDynamicModelsFromStorage([]byte(`{"accessToken":"wb-neg-clear"}`))
+	fetchDynamicModelsFromStorage("acct-neg-clear", []byte(`{"accessToken":"wb-neg-clear"}`))
 	if calls != 1 {
 		t.Fatalf("失败轮应调用 1 次，got %d", calls)
 	}
 
 	// 模拟窗口过期后恢复并成功
-	dynamicModelsCache.Lock()
-	dynamicModelsCache.failedAt = time.Now().Add(-dynamicModelsFailCacheTTL - time.Minute)
-	dynamicModelsCache.Unlock()
+	dynamicModelsFails.Lock()
+	dynamicModelsFails.byAccount["acct-neg-clear"] = time.Now().Add(-dynamicModelsFailCacheTTL - time.Minute)
+	dynamicModelsFails.Unlock()
 	failNext = false
-	if got := fetchDynamicModelsFromStorage([]byte(`{"accessToken":"wb-neg-clear"}`)); len(got) != 1 {
+	if got := fetchDynamicModelsFromStorage("acct-neg-clear", []byte(`{"accessToken":"wb-neg-clear"}`)); len(got) != 1 {
 		t.Fatalf("成功轮应返回 1 个模型，got %d", len(got))
 	}
-	dynamicModelsCache.RLock()
-	failed := dynamicModelsCache.failedAt
-	dynamicModelsCache.RUnlock()
+	dynamicModelsFails.RLock()
+	failed := dynamicModelsFails.byAccount["acct-neg-clear"]
+	dynamicModelsFails.RUnlock()
 	if !failed.IsZero() {
 		t.Fatalf("成功后应清除负缓存，failedAt = %v", failed)
 	}
 
 	// 清除后再次失败要能重新开窗口。先清空正向缓存：成功后的模型列表本身
 	// 有效，cachedDynamicModels 会直接命中并短路整条链路（生产正确行为）。
-	storeDynamicModels(nil)
+	clearAllDynamicModelsCache()
 	failNext = true
-	fetchDynamicModelsFromStorage([]byte(`{"accessToken":"wb-neg-clear2"}`))
-	dynamicModelsCache.RLock()
-	failed2 := dynamicModelsCache.failedAt
-	dynamicModelsCache.RUnlock()
-	if failed2.IsZero() {
+	fetchDynamicModelsFromStorage("acct-neg-clear2", []byte(`{"accessToken":"wb-neg-clear2"}`))
+	dynamicModelsFails.RLock()
+	_, failed2 := dynamicModelsFails.byAccount["acct-neg-clear2"]
+	dynamicModelsFails.RUnlock()
+	if !failed2 {
 		t.Fatal("二次失败必须重新开启负缓存窗口")
+	}
+}
+
+// TestNegativeCache_FailureIsolatedPerAccount 验证「一个账号失败不牵连其它账号」。
+//
+// 变异对照：把负缓存改回全局单例 → 账号 A 失败后账号 B 也被拦截 → 本用例 FAIL。
+// 这是 2026-12-03 生产事故的核心不变量：单账号 token 过期不得让全池放弃发现。
+func TestNegativeCache_FailureIsolatedPerAccount(t *testing.T) {
+	resetDynamicModelsCache(t)
+	resetDynamicFailCache()
+	t.Cleanup(resetDynamicFailCache)
+
+	calls := 0
+	withFakeCallModelsAPI(t, func(string) ([]pluginapi.ModelInfo, error) {
+		calls++
+		return nil, fmt.Errorf("upstream 401")
+	})
+
+	// 账号 A 失败，开启 A 的负缓存窗口。
+	fetchDynamicModelsFromStorage("acct-A", []byte(`{"accessToken":"tok-A"}`))
+	if calls != 1 {
+		t.Fatalf("账号 A 首轮应调用 1 次，got %d", calls)
+	}
+	if !inDynamicModelsFailWindow("acct-A") {
+		t.Fatal("账号 A 应处于负缓存窗口内")
+	}
+	// 账号 B 未失败，不应被 A 的失败牵连。
+	if inDynamicModelsFailWindow("acct-B") {
+		t.Fatal("账号 B 不应受账号 A 失败影响")
+	}
+	// 账号 B 仍应能真正发起上游请求。
+	fetchDynamicModelsFromStorage("acct-B", []byte(`{"accessToken":"tok-B"}`))
+	if calls != 2 {
+		t.Fatalf("账号 B 应独立发起上游请求，calls = %d, want 2", calls)
+	}
+}
+
+// TestStaleFallback_DiscoveryFailureKeepsLastSuccess 验证「发现失败回退上次成功列表」。
+//
+// 这是事故修复的核心断言：宿主在 model.for_auth 拿到空列表时会注销该账号
+// 登记的全部模型（sdk/cliproxy/service_models.go 的 unregisterModelsForAuthFenced），
+// 表现为 /v1/models 里模型整体消失。动态发现失败必须回退到上一次成功的列表。
+//
+// 变异对照：把 fetchDynamicModelsFromStorage 的失败分支改回 return nil →
+// 本用例 FAIL。
+func TestStaleFallback_DiscoveryFailureKeepsLastSuccess(t *testing.T) {
+	resetDynamicModelsCache(t)
+	resetDynamicFailCache()
+	t.Cleanup(resetDynamicFailCache)
+
+	failNext := false
+	withFakeCallModelsAPI(t, func(string) ([]pluginapi.ModelInfo, error) {
+		if failNext {
+			return nil, fmt.Errorf("upstream 401")
+		}
+		return []pluginapi.ModelInfo{{ID: "deepseek-v4.1-flash", Name: "deepseek-v4.1-flash"}}, nil
+	})
+
+	// 首轮成功，写入该账号的模型缓存。
+	got := fetchDynamicModelsFromStorage("acct-stale", []byte(`{"accessToken":"tok-1"}`))
+	if len(got) != 1 || got[0].ID != "deepseek-v4.1-flash" {
+		t.Fatalf("首轮应返回 1 个模型 deepseek-v4.1-flash，got %+v", got)
+	}
+
+	// 第二轮上游失败：必须回退到上次成功的列表，而不是返回空。
+	failNext = true
+	// 让正向缓存过期，强制走真实的上游调用路径（而非缓存短路）。
+	dynamicModelsCache.Lock()
+	dynamicModelsCache.byAccount["acct-stale"].fetched = time.Now().Add(-dynamicModelsCacheTTL - time.Minute)
+	dynamicModelsCache.Unlock()
+
+	got = fetchDynamicModelsFromStorage("acct-stale", []byte(`{"accessToken":"tok-1"}`))
+	if len(got) != 1 {
+		t.Fatalf("发现失败时应回退上次成功列表（1 个模型），got %d 个", len(got))
+	}
+	if got[0].ID != "deepseek-v4.1-flash" {
+		t.Fatalf("回退列表内容错误，got %q", got[0].ID)
+	}
+}
+
+// TestStaleFallback_FailWindowKeepsLastSuccess 验证负缓存窗口内同样回退。
+//
+// 变异对照：把窗口内分支改回 return nil → 本用例 FAIL。
+func TestStaleFallback_FailWindowKeepsLastSuccess(t *testing.T) {
+	resetDynamicModelsCache(t)
+	resetDynamicFailCache()
+	t.Cleanup(resetDynamicFailCache)
+
+	failNext := false
+	withFakeCallModelsAPI(t, func(string) ([]pluginapi.ModelInfo, error) {
+		if failNext {
+			return nil, fmt.Errorf("upstream 401")
+		}
+		return []pluginapi.ModelInfo{{ID: "deepseek-v4.1-flash"}}, nil
+	})
+
+	fetchDynamicModelsFromStorage("acct-stale-win", []byte(`{"accessToken":"tok-1"}`))
+
+	failNext = true
+	dynamicModelsCache.Lock()
+	dynamicModelsCache.byAccount["acct-stale-win"].fetched = time.Now().Add(-dynamicModelsCacheTTL - time.Minute)
+	dynamicModelsCache.Unlock()
+
+	// 首轮失败 → 开启该账号的负缓存窗口。
+	fetchDynamicModelsFromStorage("acct-stale-win", []byte(`{"accessToken":"tok-1"}`))
+	if !inDynamicModelsFailWindow("acct-stale-win") {
+		t.Fatal("应已开启负缓存窗口")
+	}
+
+	// 窗口内再次调用：不打上游，但仍回退上次成功列表。
+	got := fetchDynamicModelsFromStorage("acct-stale-win", []byte(`{"accessToken":"tok-1"}`))
+	if len(got) != 1 || got[0].ID != "deepseek-v4.1-flash" {
+		t.Fatalf("负缓存窗口内应回退上次成功列表，got %+v", got)
+	}
+}
+
+// TestStaleFallback_NeverSuccessReturnsNil 验证「从未成功过且失败时返回空」。
+//
+// 边界：没有历史结果可回退时只能返回空，这是链路上配置的兜底生效的入口。
+func TestStaleFallback_NeverSuccessReturnsNil(t *testing.T) {
+	resetDynamicModelsCache(t)
+	resetDynamicFailCache()
+	t.Cleanup(resetDynamicFailCache)
+
+	withFakeCallModelsAPI(t, func(string) ([]pluginapi.ModelInfo, error) {
+		return nil, fmt.Errorf("upstream 401")
+	})
+
+	got := fetchDynamicModelsFromStorage("acct-never", []byte(`{"accessToken":"tok-1"}`))
+	if got != nil {
+		t.Fatalf("从未成功过时应返回 nil，got %d 个模型", len(got))
+	}
+}
+
+// TestCache_ShardedByAccount 验证模型缓存按账号分片，互不覆盖。
+//
+// 变异对照：把缓存改回全局单例 → 账号 B 写入后账号 A 的列表被覆盖 → 本用例 FAIL。
+func TestCache_ShardedByAccount(t *testing.T) {
+	resetDynamicModelsCache(t)
+	resetDynamicFailCache()
+	t.Cleanup(resetDynamicFailCache)
+
+	storeDynamicModels("acct-1", []pluginapi.ModelInfo{{ID: "m-1"}, {ID: "m-2"}})
+	storeDynamicModels("acct-2", []pluginapi.ModelInfo{{ID: "m-3"}})
+
+	got1, ok := cachedDynamicModels("acct-1")
+	if !ok || len(got1) != 2 {
+		t.Fatalf("账号 acct-1 应命中 2 个模型，ok=%v got=%+v", ok, got1)
+	}
+	got2, ok := cachedDynamicModels("acct-2")
+	if !ok || len(got2) != 1 || got2[0].ID != "m-3" {
+		t.Fatalf("账号 acct-2 应命中 1 个模型 m-3，ok=%v got=%+v", ok, got2)
+	}
+
+	// 聚合视图应取份数最多的一份（model.static 依赖它构造全局模型表）。
+	widest, ok := widestCachedDynamicModels()
+	if !ok || len(widest) != 2 {
+		t.Fatalf("聚合视图应返回份数最多的 2 个模型，ok=%v got=%+v", ok, widest)
 	}
 }

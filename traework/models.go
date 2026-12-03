@@ -284,10 +284,16 @@ func dynamicTraeModelsFromCacheOrAuth() []pluginapi.ModelInfo {
 
 // fetchDynamicTraeModelsFromAnyAuth 在没有显式传入凭据的场景下（如 model.static），
 // 尝试通过宿主 auth 列表读取任意可用 traework 账号拉取动态模型并写入缓存。
+//
+// 全部账号都失败时回退到缓存中的上次成功值：model.static 返回空列表会让宿主
+// 注销全局模型登记，表现为 /v1/models 里模型整体消失（生产 2026-12-03 事故）。
+// [参数] 无
+// [返回] 动态模型列表；全败时返回上次成功缓存，无缓存时返回 nil
+// 最近修改时间 2026-12-03（失败时回退上次成功缓存）
 func fetchDynamicTraeModelsFromAnyAuth() []pluginapi.ModelInfo {
 	files, err := hostAuthList()
 	if err != nil || len(files) == 0 {
-		return nil
+		return cachedTraeDynamicModels()
 	}
 	// 优先挑选未禁用的账号
 	for _, f := range files {
@@ -319,7 +325,7 @@ func fetchDynamicTraeModelsFromAnyAuth() []pluginapi.ModelInfo {
 			return dyn
 		}
 	}
-	return nil
+	return cachedTraeDynamicModels()
 }
 
 // handleModelForAuth 返回指定 Trae 账号实时可用的模型列表。
@@ -344,12 +350,22 @@ func handleModelForAuth(raw []byte) ([]byte, error) {
 	// 2. 尝试动态发现；成功则刷新缓存并让动态列表整体胜出。
 	// 注意：这里是"本次拉取"的结果，不使用历史缓存——若把缓存当结果，动态
 	// 失败将永远命中上一次成功的值，配置兜底语义就失效了。
+	//
+	// ⚠️ 2026-12-03：本次拉取失败时**回退到缓存中的上次成功值**。宿主在
+	// model.for_auth 拿到空列表时会注销该账号登记的全部模型
+	// （sdk/cliproxy/service_models.go 的 unregisterModelsForAuthFenced），
+	// 表现为 /v1/models 里模型整体消失、客户端报 "unknown provider for model"。
+	// 上游瞬时失败不应让路由能力整体消失；配置与静态列表此时均为空
+	// （defaultTraeModels 已剔除写死模型），没有其它兜底可用。
 	var dynamic []pluginapi.ModelInfo
 	if auth, err := parseTraeAuth(req.StorageJSON); err == nil {
 		if models, fetchErr := fetchTraeModels(auth); fetchErr == nil && len(models) > 0 {
 			storeTraeDynamicModels(models)
 			dynamic = models
 		}
+	}
+	if len(dynamic) == 0 {
+		dynamic = cachedTraeDynamicModels()
 	}
 
 	// 3. 动态不可用时保留 config_yaml 覆盖语义，否则使用内置静态列表。

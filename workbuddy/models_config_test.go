@@ -34,8 +34,21 @@ func resetConfiguredModels(t *testing.T) {
 // 同包内其它用例的执行顺序。
 func resetDynamicModelsCache(t *testing.T) {
 	t.Helper()
-	storeDynamicModels(nil)
-	t.Cleanup(func() { storeDynamicModels(nil) })
+	clearAllDynamicModelsCache()
+	t.Cleanup(func() { clearAllDynamicModelsCache() })
+}
+
+// clearAllDynamicModelsCache 清空全部分片的模型缓存与负缓存。
+//
+// 模型缓存按账号分片（key=AuthID），负缓存也按账号分片；测试需要在用例之间
+// 把两者一并清干净，否则残留状态会让断言互相串扰。
+func clearAllDynamicModelsCache() {
+	dynamicModelsCache.Lock()
+	dynamicModelsCache.byAccount = nil
+	dynamicModelsCache.Unlock()
+	dynamicModelsFails.Lock()
+	dynamicModelsFails.byAccount = nil
+	dynamicModelsFails.Unlock()
 }
 
 // assertModelIDs 按顺序断言模型列表的 ID 集合。
@@ -163,8 +176,8 @@ func TestConfiguredModels_StaticPrefersDynamicCache(t *testing.T) {
 	resetConfiguredModels(t)
 	resetDynamicModelsCache(t)
 	parseModelsConfig([]any{"custom-a"})
-	storeDynamicModels([]pluginapi.ModelInfo{{ID: "upstream-new"}, {ID: "glm-5.2"}})
-	t.Cleanup(func() { storeDynamicModels(nil) })
+	storeDynamicModels("test-account", []pluginapi.ModelInfo{{ID: "upstream-new"}, {ID: "glm-5.2"}})
+	t.Cleanup(func() { clearAllDynamicModelsCache() })
 	raw, err := handleModelStatic([]byte("{}"))
 	if err != nil {
 		t.Fatalf("handleModelStatic: %v", err)
@@ -437,7 +450,7 @@ func TestResolveModels_NoMutation(t *testing.T) {
 func TestConfiguredModels_ForAuthPrefersDynamicCache(t *testing.T) {
 	resetConfiguredModels(t)
 	resetDynamicModelsCache(t)
-	storeDynamicModels([]pluginapi.ModelInfo{
+	storeDynamicModels("test-account", []pluginapi.ModelInfo{
 		{ID: "glm-5.2", Name: "Dyn GLM"},
 		{ID: "hy4-preview", Name: "Hy4 preview"},
 	})
