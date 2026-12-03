@@ -75,7 +75,12 @@ func prepareUpstreamBody(payload, original []byte, sa *storedAuth, upstreamModel
 	// 2. normalizeTools: tool_choice object form → string; "none" suppresses tools.
 	normalizeToolsInPlace(obj)
 
-	// 3. rewriteSystem: strip blocked Claude Code template phrases + force thinking.
+	// 3. normalizeRole: developer → system。上游在角色层直接回 11128，内容风控
+	// 来不及介入；developer 本就是 OpenAI 规范里 system 的别名，改写语义等价。
+	// 见 role_normalize.go 的二分证据。
+	normalizeDeveloperRoleInPlace(obj)
+
+	// 3.1 rewriteSystem: strip blocked Claude Code template phrases + force thinking.
 	rewriteSystemInPlace(obj)
 
 	// 4. ensureSystemMessage: inject minimal system msg for Global only.
