@@ -78,7 +78,43 @@
       ],
       "install": {
         "type": "direct",
-        "artifacts": []
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoderwork-provider-v1.0.0/qoderwork-provider_1.0.0_darwin_amd64.zip",
+            "sha256": "1b8709cb5bd67ee10679aec001d3d1b68370d184fbec9aae7ca60d92b39822b7",
+            "size": 3209277
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoderwork-provider-v1.0.0/qoderwork-provider_1.0.0_linux_amd64.zip",
+            "sha256": "8eb61eaa244c345f413482edd2f3b19dfeb27a07f649534cbc410ec715741c27",
+            "size": 3366593
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoderwork-provider-v1.0.0/qoderwork-provider_1.0.0_linux_arm64.zip",
+            "sha256": "6f5d3abec82b0668d65409e75c8315b9ea8a8b3dff7e21b818a7e56b699113e4",
+            "size": 3064554
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoderwork-provider-v1.0.0/qoderwork-provider_1.0.0_windows_amd64.zip",
+            "sha256": "8b5609fddb4511754816b731a274344c0daa782a77b59fe2e0d731406c1d3a34",
+            "size": 3293567
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoderwork-provider-v1.0.0/qoderwork-provider_1.0.0_windows_arm64.zip",
+            "sha256": "dbe8c8c6f87e8a891bbc6c9ea8bfd421e16288f696ebe19f213874a106f0c8d5",
+            "size": 3049315
+          }
+        ]
       }
     },
     {
@@ -92,7 +128,43 @@
       "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin",
       "install": {
         "type": "direct",
-        "artifacts": []
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-token-usage-v1.0.0/workbuddy-token-usage_1.0.0_darwin_amd64.zip",
+            "sha256": "72ee288a63653d2d26d4358fc489d5307f6facf0a883b6571f2d4797a7c6d179",
+            "size": 2238384
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-token-usage-v1.0.0/workbuddy-token-usage_1.0.0_linux_amd64.zip",
+            "sha256": "bf472d80be5b0a0a4ef29ab2cfd31b3768e3be903d416c8d1dafbc1e47e32578",
+            "size": 2348680
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-token-usage-v1.0.0/workbuddy-token-usage_1.0.0_linux_arm64.zip",
+            "sha256": "fda0689d8f827662e49e3da4da782edf9724ff78ab11e3dff4ea16fc34459fe9",
+            "size": 2156998
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-token-usage-v1.0.0/workbuddy-token-usage_1.0.0_windows_amd64.zip",
+            "sha256": "2e1c54b4e56c6f9671cb3c62e7f36bc91e3033618f211fff8b1975928578ed95",
+            "size": 2308933
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-token-usage-v1.0.0/workbuddy-token-usage_1.0.0_windows_arm64.zip",
+            "sha256": "1f9536d13cf8f59cd3552f7a24fb70246a4f184a9dcf00c748c41cef72c10b63",
+            "size": 2186660
+          }
+        ]
       }
     },
     {
@@ -231,7 +303,43 @@
       ],
       "install": {
         "type": "direct",
-        "artifacts": []
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/cursor-provider-v1.0.0/cursor-provider_1.0.0_darwin_amd64.zip",
+            "sha256": "5c74246d6cc68be7465219ff53f5ba6ab31e6a5ca4caa44ef4cb0b2f9f2eee52",
+            "size": 3745265
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/cursor-provider-v1.0.0/cursor-provider_1.0.0_linux_amd64.zip",
+            "sha256": "c6ac26340809a53ac87b6a19955d383fc3f7b26b6df47e398944c32cf8d24008",
+            "size": 3943094
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/cursor-provider-v1.0.0/cursor-provider_1.0.0_linux_arm64.zip",
+            "sha256": "accda9a30f2344aa11bc7f30884fd6400d34c654075bafa81bdc3328f06e321a",
+            "size": 3598595
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/cursor-provider-v1.0.0/cursor-provider_1.0.0_windows_amd64.zip",
+            "sha256": "5639076a2f7fc00a9856988bb2673674092b751f51ff1e76a829e374b3565e1a",
+            "size": 3826387
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/cursor-provider-v1.0.0/cursor-provider_1.0.0_windows_arm64.zip",
+            "sha256": "3149b535cd8a1bc3a4134bee1a58b7ce7ff2b3b18e4c30efff5f6743a5b0ef66",
+            "size": 3531154
+          }
+        ]
       }
     },
     {
@@ -253,7 +361,43 @@
       ],
       "install": {
         "type": "direct",
-        "artifacts": []
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoder-ai-provider-v1.0.0/qoder-ai-provider_1.0.0_darwin_amd64.zip",
+            "sha256": "94e5871cd573fd73eca3723859dc277bddd33a22832c5a60756d9723127608aa",
+            "size": 3159204
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoder-ai-provider-v1.0.0/qoder-ai-provider_1.0.0_linux_amd64.zip",
+            "sha256": "92e60a658173abc40495dfeac64cc1abe27c81bc6a3d399bc4b124d2a9ab2a77",
+            "size": 3316128
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoder-ai-provider-v1.0.0/qoder-ai-provider_1.0.0_linux_arm64.zip",
+            "sha256": "42cf2e89423b002665b028a588dfbf6ec30e6d2a7b0fa6dee1b4db2ad1f0926c",
+            "size": 3014474
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoder-ai-provider-v1.0.0/qoder-ai-provider_1.0.0_windows_amd64.zip",
+            "sha256": "5c8d5a45bf84baad1ffde25128a904b6c230ebc89611694fc3adbc02ece19926",
+            "size": 3242742
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qoder-ai-provider-v1.0.0/qoder-ai-provider_1.0.0_windows_arm64.zip",
+            "sha256": "bc1d899d185252e3efa5976bb308730394bc24fdd9415aec9dc91497877ec04b",
+            "size": 3001657
+          }
+        ]
       }
     },
     {
@@ -275,7 +419,43 @@
       ],
       "install": {
         "type": "direct",
-        "artifacts": []
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/zcode-provider-v1.0.0/zcode-provider_1.0.0_darwin_amd64.zip",
+            "sha256": "05f08660de8beba8993e3d5db63390c25a139340c52bd91cd1911e3a1bce87bc",
+            "size": 3201242
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/zcode-provider-v1.0.0/zcode-provider_1.0.0_linux_amd64.zip",
+            "sha256": "1f18f0656ea2c18c5c8d16261b91d84b895cbd97423bb5747facfb918130aa75",
+            "size": 3367158
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/zcode-provider-v1.0.0/zcode-provider_1.0.0_linux_arm64.zip",
+            "sha256": "623d4512b184d467bddda47c6ea63d1ac07cba638992534a0861216aee193c65",
+            "size": 3063150
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/zcode-provider-v1.0.0/zcode-provider_1.0.0_windows_amd64.zip",
+            "sha256": "5471ac3d51006b025dcbc25e0e25cd6ad3ac33db21e48dc7f5c9d96128c5d138",
+            "size": 3271957
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/zcode-provider-v1.0.0/zcode-provider_1.0.0_windows_arm64.zip",
+            "sha256": "2b6550085a42c60dc035783eeb9f9e501e3367a0fcd5fbee39946c998f4c5cf1",
+            "size": 3027922
+          }
+        ]
       }
     },
     {
@@ -298,7 +478,43 @@
       ],
       "install": {
         "type": "direct",
-        "artifacts": []
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/copilot-provider-v1.0.0/copilot-provider_1.0.0_darwin_amd64.zip",
+            "sha256": "673944fb1362d67f829e15949c03f590e61eba78fc3558fc4de944a0a658de9c",
+            "size": 3049540
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/copilot-provider-v1.0.0/copilot-provider_1.0.0_linux_amd64.zip",
+            "sha256": "4c63aa77d9b9baa34e0cda78576f9707bd4f9d40b2feb56d8c350742ca3444ff",
+            "size": 3196408
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/copilot-provider-v1.0.0/copilot-provider_1.0.0_linux_arm64.zip",
+            "sha256": "ce6a12e17c4d74a422c41e6b9b85a7fd75d372b203db11033e0569b6adcf6c7c",
+            "size": 2904707
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/copilot-provider-v1.0.0/copilot-provider_1.0.0_windows_amd64.zip",
+            "sha256": "24a3de66d492f990e2dc2f05b5cf888b12ebe578fcece87d1f18ba2c3b547fb9",
+            "size": 3118351
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/copilot-provider-v1.0.0/copilot-provider_1.0.0_windows_arm64.zip",
+            "sha256": "b1f4e511a9ef933defee01cc23ba5843b5bb622efd6d0bdace2c597a61fcc836",
+            "size": 2887051
+          }
+        ]
       }
     },
     {
@@ -319,7 +535,43 @@
       ],
       "install": {
         "type": "direct",
-        "artifacts": []
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v1.0.0/qwenwork-provider_1.0.0_darwin_amd64.zip",
+            "sha256": "92be99295cd9e56d3e4bd86a9c6fbfb3dfff2d3c37d63aa18b40b08668afc087",
+            "size": 3134730
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v1.0.0/qwenwork-provider_1.0.0_linux_amd64.zip",
+            "sha256": "3a23feaa3cb9c782ed2f79f956586eb29629c89025b2d2ee0d27f6ac0ffe53dd",
+            "size": 3298325
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v1.0.0/qwenwork-provider_1.0.0_linux_arm64.zip",
+            "sha256": "c8d34c55c4d3a375cb9abd1b8221441786314fb1477b67355d40444a38c65dbb",
+            "size": 2998885
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v1.0.0/qwenwork-provider_1.0.0_windows_amd64.zip",
+            "sha256": "7f6299d3106dc3130264deb7b88355682ed2a74185bfd4516077f30b90f4dbfd",
+            "size": 3223392
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v1.0.0/qwenwork-provider_1.0.0_windows_arm64.zip",
+            "sha256": "838df2090026a734fff4cb8a2b2a8cfc3ca893d74d997ea11ae528083c8bad9b",
+            "size": 2982782
+          }
+        ]
       }
     },
     {
@@ -340,7 +592,43 @@
       ],
       "install": {
         "type": "direct",
-        "artifacts": []
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/coze-provider-v1.0.0/coze-provider_1.0.0_darwin_amd64.zip",
+            "sha256": "c428e3fb4dd73298415486b3ed96233b0951825b55cb1ca1c338247611052a39",
+            "size": 3325526
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/coze-provider-v1.0.0/coze-provider_1.0.0_linux_amd64.zip",
+            "sha256": "f8c8dfaef5b7bc82c49ccb99115e6e2f517fed2ef542a554efba3a330799247d",
+            "size": 3494418
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/coze-provider-v1.0.0/coze-provider_1.0.0_linux_arm64.zip",
+            "sha256": "ef8dbf1bfe9aa1a84193e6b167e0f393aa7ed0ced9fde2bbb5a7d0f2eef683ad",
+            "size": 3172582
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/coze-provider-v1.0.0/coze-provider_1.0.0_windows_amd64.zip",
+            "sha256": "66d0d64043af8d957a9b625bc4f4d2e40ad98297df0ecb70d1d454e9d62defc8",
+            "size": 3417751
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/coze-provider-v1.0.0/coze-provider_1.0.0_windows_arm64.zip",
+            "sha256": "2ba2e277b2888358496dcbcaedf2717eb52302641f6f1c2fc85a23e71fc3a630",
+            "size": 3149777
+          }
+        ]
       }
     },
     {
@@ -361,7 +649,43 @@
       ],
       "install": {
         "type": "direct",
-        "artifacts": []
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v1.0.0/safeguard-killer_1.0.0_darwin_amd64.zip",
+            "sha256": "55dab336955396ef1c8a3fb60c304945763aa6c6258f1731331a9613a57f5a36",
+            "size": 5126848
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v1.0.0/safeguard-killer_1.0.0_linux_amd64.zip",
+            "sha256": "075211df4bec520220bc8d8c22ec3a29f6ac230b8dd05859b3371ec304b5fbc0",
+            "size": 7194143
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v1.0.0/safeguard-killer_1.0.0_linux_arm64.zip",
+            "sha256": "b48fbc00fe5320d791c3ace6dd37e641df6ffc9015d4dcde03ae0558c43af6b6",
+            "size": 6984776
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v1.0.0/safeguard-killer_1.0.0_windows_amd64.zip",
+            "sha256": "324b4f812677e210bd9ca447c67e0445dda1e503a992e29eca9cfbad5fc12a54",
+            "size": 5179448
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v1.0.0/safeguard-killer_1.0.0_windows_arm64.zip",
+            "sha256": "a4e99f7fd2f11429f1cd21ca63ee7e51f92a1bb6b97d78803b89bed88a7fb003",
+            "size": 5045497
+          }
+        ]
       }
     },
     {
@@ -383,7 +707,43 @@
       ],
       "install": {
         "type": "direct",
-        "artifacts": []
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.0.0/doubao-provider_1.0.0_darwin_amd64.zip",
+            "sha256": "d23ab390bbc23491731d213ebd9ec68287aa0433e0fea9379266ed19b94da7ad",
+            "size": 6410490
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.0.0/doubao-provider_1.0.0_linux_amd64.zip",
+            "sha256": "c4c958a989997738a3a2fcca3d3a24e97278667b056fecf45d8f425290a09708",
+            "size": 6659909
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.0.0/doubao-provider_1.0.0_linux_arm64.zip",
+            "sha256": "9caf63d1c7d4bbdb1cc805670cb5554a1bfa4118519862751dc122cad0657157",
+            "size": 6084039
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.0.0/doubao-provider_1.0.0_windows_amd64.zip",
+            "sha256": "162a2574f6b2a2687d50fb84855a08c8cc207814e241edff2758256bf1086950",
+            "size": 6536073
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.0.0/doubao-provider_1.0.0_windows_arm64.zip",
+            "sha256": "67dad41e2544596fddbade087c4e55509a68ab3ec60be00e778d897385e4f90d",
+            "size": 5967008
+          }
+        ]
       }
     },
     {
@@ -405,7 +765,43 @@
       ],
       "install": {
         "type": "direct",
-        "artifacts": []
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/glm-provider-v1.0.0/glm-provider_1.0.0_darwin_amd64.zip",
+            "sha256": "5a86823b7ff5114fa000f576bbb4c6c6d940259d22b5259ab30215131fae33df",
+            "size": 2980197
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/glm-provider-v1.0.0/glm-provider_1.0.0_linux_amd64.zip",
+            "sha256": "3760615e122436bb597b46119fc0ff7000ada7cc4390645066c1c893a5283b46",
+            "size": 3128214
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/glm-provider-v1.0.0/glm-provider_1.0.0_linux_arm64.zip",
+            "sha256": "76bbb24ee95c652aa3ace9158ec0c58d9d129e8d678ee9b00ab7e77fe708ca30",
+            "size": 2844403
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/glm-provider-v1.0.0/glm-provider_1.0.0_windows_amd64.zip",
+            "sha256": "131c8cefe96516f3071cfa0a61167649908f33237614155f334dc592f6078a0f",
+            "size": 3051954
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/glm-provider-v1.0.0/glm-provider_1.0.0_windows_arm64.zip",
+            "sha256": "0e2e747ad0294e503828bc4e0c0bf2e2c30c137d70195c9422d3402e9c1626e0",
+            "size": 2824652
+          }
+        ]
       }
     }
   ]
