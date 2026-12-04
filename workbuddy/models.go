@@ -328,7 +328,7 @@ func markDynamicModelsFailed(authID string) {
 // [参数] authID：账号标识；空串表示无账号上下文，写入聚合槽
 // [参数] models：上游返回的模型列表
 // [返回] 无
-// 最近修改时间 2026-12-03（改为按账号分片）
+// 最近修改时间 2026-12-05（成功时一并解除聚合负缓存窗口；2026-12-03 改为按账号分片）
 func storeDynamicModels(authID string, models []pluginapi.ModelInfo) {
 	key := dynamicModelsCacheKey(authID)
 	if key == "" {
@@ -340,9 +340,11 @@ func storeDynamicModels(authID string, models []pluginapi.ModelInfo) {
 	}
 	dynamicModelsCache.byAccount[key] = &dynamicModelsCacheEntry{models: models, fetched: time.Now()}
 	dynamicModelsCache.Unlock()
-	// 成功即清除该账号的负缓存窗口。
+	// 成功即清除该账号的负缓存窗口；任一账号成功也意味着聚合扫描
+	// （fetchDynamicModelsFromAnyAuth）不必再被上一轮「全部失败」拦住。
 	dynamicModelsFails.Lock()
 	delete(dynamicModelsFails.byAccount, key)
+	delete(dynamicModelsFails.byAccount, dynamicModelsAggregateKey)
 	dynamicModelsFails.Unlock()
 	refreshUpstreamModelIDCache()
 }
@@ -882,15 +884,20 @@ func dynamicModelsFromCacheOrAuth() []pluginapi.ModelInfo {
 // fetchDynamicModelsFromAnyAuth 在没有显式传入凭据的场景下（如 model.static），
 // 尝试通过宿主 auth 列表读取任意可用 workbuddy 账号的 AccessToken 拉取动态模型并写入缓存。
 // [参数] 无
-// [返回] 动态模型列表；负缓存窗口内或全部失败时返回已有缓存聚合视图
-// 最近修改时间 2026-12-03（失败时回退已有缓存，不再返回空）
+// [返回] 动态模型列表；负缓存窗口内或全部失败时返回 nil，由调用方按 resolveModels 回退配置/静态列表
+// 最近修改时间 2026-12-05（修复：聚合路径补回负缓存窗口，全败后窗口内不再逐账号重扫）
 func fetchDynamicModelsFromAnyAuth() []pluginapi.ModelInfo {
-	// 负缓存窗口内不重扫（OOM 风暴防护），但仍返回已有缓存聚合视图，
-	// 避免 model.static 返回空列表导致宿主注销全局模型。
+	// 有未过期的账号缓存时直接复用最完整的一份，不触发上游请求。
 	if models, ok := widestCachedDynamicModels(); ok {
 		return models
 	}
-	files, err := hostAuthList()
+	// 负缓存窗口内不重扫（OOM 风暴防护）。聚合扫描以 dynamicModelsAggregateKey
+	// 记账：窗口按账号分片后，空串既查不到也记不上窗口，全部账号失败时宿主每次
+	// model.static 都会把全部账号逐个重扫一遍。
+	if inDynamicModelsFailWindow(dynamicModelsAggregateKey) {
+		return nil
+	}
+	files, err := hostAuthListFn()
 	if err != nil || len(files) == 0 {
 		return nil
 	}
@@ -900,7 +907,7 @@ func fetchDynamicModelsFromAnyAuth() []pluginapi.ModelInfo {
 		if f.Disabled {
 			continue
 		}
-		sa, err := hostAuthGet(f.AuthIndex)
+		sa, err := hostAuthGetFn(f.AuthIndex)
 		if err != nil || sa == nil || sa.Auth.AccessToken == "" {
 			continue
 		}
@@ -916,7 +923,7 @@ func fetchDynamicModelsFromAnyAuth() []pluginapi.ModelInfo {
 		if !f.Disabled {
 			continue
 		}
-		sa, err := hostAuthGet(f.AuthIndex)
+		sa, err := hostAuthGetFn(f.AuthIndex)
 		if err != nil || sa == nil || sa.Auth.AccessToken == "" {
 			continue
 		}
@@ -928,7 +935,7 @@ func fetchDynamicModelsFromAnyAuth() []pluginapi.ModelInfo {
 		}
 	}
 	if attempted > 0 {
-		markDynamicModelsFailed("")
+		markDynamicModelsFailed(dynamicModelsAggregateKey)
 	}
 	return nil
 }
