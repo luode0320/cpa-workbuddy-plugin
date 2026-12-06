@@ -803,6 +803,65 @@
           }
         ]
       }
+    },
+    {
+      "id": "opencode-go-provider",
+      "name": "OpenCode Go",
+      "description": "OpenCode Go / Go Plus provider for CLIProxyAPI: OAuth device-code login with automatic token refresh, 44-model catalog merged from live discovery and models.dev metadata, per-model native wire routing (OpenAI chat / OpenAI responses / Anthropic messages / Gemini), allowance telemetry with rolling 5h-weekly-monthly quota buckets, and a management dashboard for plan, quota and catalog.",
+      "author": "luode0320 (cpa-workbuddy-plugin)",
+      "version": "1.0.0",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/OpenCodeGo.png",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/opencode-go",
+      "license": "MIT",
+      "tags": [
+        "Provider",
+        "OpenCode",
+        "OAuth",
+        "DeviceFlow",
+        "Quota",
+        "Management"
+      ],
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/opencode-go-provider-v1.0.0/opencode-go-provider_1.0.0_linux_amd64.zip",
+            "sha256": "",
+            "size": 0
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/opencode-go-provider-v1.0.0/opencode-go-provider_1.0.0_linux_arm64.zip",
+            "sha256": "",
+            "size": 0
+          },
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/opencode-go-provider-v1.0.0/opencode-go-provider_1.0.0_darwin_amd64.zip",
+            "sha256": "",
+            "size": 0
+          },
+          {
+            "goos": "darwin",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/opencode-go-provider-v1.0.0/opencode-go-provider_1.0.0_darwin_arm64.zip",
+            "sha256": "",
+            "size": 0
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/opencode-go-provider-v1.0.0/opencode-go-provider_1.0.0_windows_amd64.zip",
+            "sha256": "",
+            "size": 0
+          }
+        ]
+      }
     }
   ]
 }

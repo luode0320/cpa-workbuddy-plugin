@@ -100,6 +100,7 @@ jobs:
           - dir: safeguard-killer
           - dir: doubao
           - dir: glm
+          - dir: opencode-go
     defaults:
       run:
         working-directory: ${{ matrix.dir }}
@@ -160,6 +161,7 @@ jobs:
               "safeguard-killer": "safeguard-killer",
               "doubao-provider": "doubao",
               "glm-provider": "glm",
+              "opencode-go-provider": "opencode-go",
           }
           NATIVE = [
               ("linux", "amd64", "ubuntu-24.04", "so"),
