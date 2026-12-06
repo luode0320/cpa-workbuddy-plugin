@@ -75,9 +75,9 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
-	_ "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator/builtin"
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginabi"
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+	_ "github.com/router-for-me/CLIProxyAPI/v7/sdk/translator/builtin"
 	"gopkg.in/yaml.v3"
 )
 
@@ -214,19 +214,19 @@ func pluginRegistration() registration {
 			Author:           pluginAuthor,
 			GitHubRepository: pluginRepo,
 			Logo:             pluginLogo,
+			// v7 SDK 的 ConfigField 没有 Default 字段（v8 才引入），默认值由
+			// defaultPluginConfig 兜底，面板只负责展示可配置项。
 			ConfigFields: []pluginapi.ConfigField{
 				{
 					Name:        "session_id",
 					Type:        pluginapi.ConfigFieldTypeString,
-					Default:     defaultSessionHeader,
-					Description: "Default x-opencode-session header sent when downstream request has no session ID.",
+					Description: "Default x-opencode-session header sent when downstream request has no session ID (default: " + defaultSessionHeader + ").",
 				},
 				{
 					Name:        "plan",
 					Type:        pluginapi.ConfigFieldTypeEnum,
-					Default:     "go",
 					EnumValues:  []string{"go", "go-plus"},
-					Description: "Subscription tier selecting each model's published allowance caps when the credential's tier cannot be detected: go ($10/mo) or go-plus ($40/mo).",
+					Description: "Subscription tier selecting each model's published allowance caps when the credential's tier cannot be detected: go ($10/mo) or go-plus ($40/mo). Default: go.",
 				},
 			},
 		},

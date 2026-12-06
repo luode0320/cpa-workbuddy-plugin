@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
 
 // opencodeGoAuthPrefix is the auth-file prefix owned by this plugin. It must be

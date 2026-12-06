@@ -14,9 +14,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
-	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginabi"
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v7/sdk/translator"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -132,10 +132,12 @@ func prepareUpstreamRequest(req rpcExecutorRequest, stream bool) (preparedUpstre
 			Stream: stream,
 			Body:   sourcePayload,
 		})
-		if env.Err != nil {
-			return preparedUpstreamCall{}, env.Err
+		// v7 SDK 的 TranslateRequestEnvelope 不返回 error（v8 才在 RequestEnvelope
+		// 上带 Err 字段），翻译失败表现为 Body 为空，此时保留原始请求体继续转发，
+		// 由上游给出权威报错，避免把翻译层问题伪装成插件内部错误。
+		if len(env.Body) > 0 {
+			translated = env.Body
 		}
-		translated = env.Body
 	}
 
 	translated = finalizeWirePayload(translated, spec, baseModel, suffix, hasSuffix, stream)
