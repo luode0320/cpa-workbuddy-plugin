@@ -16,6 +16,8 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
 
 type managementRoute struct {
@@ -35,18 +37,30 @@ type managementRegistrationResponse struct {
 	Resources []resourceRoute   `json:"resources,omitempty"`
 }
 
-type managementRequest struct {
-	Method  string            `json:"method"`
-	Path    string            `json:"path"`
-	Query   string            `json:"query"`
-	Headers map[string]string `json:"headers"`
-	Body    []byte            `json:"body"`
-}
+// managementRequest and managementResponse are taken straight from the SDK.
+//
+// They used to be hand-rolled here with `Headers map[string]string` and
+// `Query string`, which both disagree with the host's wire format: HTTP headers
+// are multi-valued (map[string][]string / http.Header) and query parameters are
+// url.Values. The hand-rolled version made every management call fail with
+//   json: cannot unmarshal array into Go struct field
+//   managementRequest.headers of type string
+// which the host surfaced as an opaque 502 "plugin management handler failed".
+// Using the SDK type keeps the wire format correct by construction.
+type managementRequest = pluginapi.ManagementRequest
+type managementResponse = pluginapi.ManagementResponse
 
-type managementResponse struct {
-	StatusCode int               `json:"status_code"`
-	Headers    map[string]string `json:"headers,omitempty"`
-	Body       []byte            `json:"body,omitempty"`
+// managementResponseWire is the JSON shape of a management response.
+//
+// The SDK type only describes the in-process Go contract and carries no JSON
+// tags, so serialising it directly yields "StatusCode"/"Headers"/"Body". The
+// host tolerates both spellings; snake_case is kept here for symmetry with the
+// request payload. Body stays []byte because the envelope carries it base64 --
+// panel HTML included.
+type managementResponseWire struct {
+	StatusCode int         `json:"status_code"`
+	Headers    http.Header `json:"headers,omitempty"`
+	Body       []byte      `json:"body,omitempty"`
 }
 
 var (
@@ -101,30 +115,44 @@ func managementRegistration() managementRegistrationResponse {
 	}
 }
 
-func mgmtJSONResponse(status int, v any) managementResponse {
+func mgmtJSONResponse(status int, v any) managementResponseWire {
 	body, _ := marshalJSONNoEscape(v)
-	return managementResponse{
+	return managementResponseWire{
 		StatusCode: status,
-		Headers:    map[string]string{"Content-Type": "application/json; charset=utf-8"},
+		Headers:    http.Header{"Content-Type": []string{"application/json; charset=utf-8"}},
 		Body:       body,
 	}
 }
 
-func mgmtHTMLResponse(body []byte) managementResponse {
-	return managementResponse{
+func mgmtHTMLResponse(body []byte) managementResponseWire {
+	return managementResponseWire{
 		StatusCode: http.StatusOK,
-		Headers:    map[string]string{"Content-Type": "text/html; charset=utf-8"},
+		Headers:    http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
 		Body:       body,
 	}
+}
+
+// decodeManagementRequest unmarshals a management.handle payload.
+//
+// It is a named function rather than an inline json.Unmarshal so the wire
+// contract (multi-valued headers, form-encoded query) can be exercised by tests
+// with the exact shape the host sends.
+func decodeManagementRequest(raw []byte) (managementRequest, error) {
+	var req managementRequest
+	if len(raw) == 0 {
+		return req, nil
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return managementRequest{}, err
+	}
+	return req, nil
 }
 
 // handleManagement is the RPC entry point for management.handle.
 func handleManagement(raw []byte) ([]byte, error) {
-	var req managementRequest
-	if len(raw) > 0 {
-		if errUnmarshal := json.Unmarshal(raw, &req); errUnmarshal != nil {
-			return nil, errUnmarshal
-		}
+	req, errDecode := decodeManagementRequest(raw)
+	if errDecode != nil {
+		return nil, errDecode
 	}
 	if basePath := managementBasePathFrom(req); basePath != "" {
 		setManagementBasePath(basePath)
@@ -177,11 +205,12 @@ func handleManagement(raw []byte) ([]byte, error) {
 // may supply it on the request or embedded in the path itself; both are tried
 // so a custom prefix is picked up without configuration.
 func managementBasePathFrom(req managementRequest) string {
-	if req.Headers != nil {
-		for _, key := range []string{"X-Management-Base-Path", "x-management-base-path"} {
-			if val := strings.TrimSpace(req.Headers[key]); val != "" {
-				return val
-			}
+	// http.Header values are slices; take the first entry of each candidate key.
+	// Get is case-insensitive, so the lowercase variant is redundant -- it is
+	// kept only to document the header name the host actually sends.
+	for _, key := range []string{"X-Management-Base-Path"} {
+		if val := strings.TrimSpace(req.Headers.Get(key)); val != "" {
+			return val
 		}
 	}
 	if idx := strings.Index(req.Path, "/plugins/"); idx > 0 {
@@ -193,13 +222,10 @@ func managementBasePathFrom(req managementRequest) string {
 // queryAuthIndex reads auth_index from the query string or a JSON body. Panels
 // pass it both ways depending on the route.
 func queryAuthIndex(req managementRequest) string {
-	if q := strings.TrimSpace(req.Query); q != "" {
-		for _, pair := range strings.Split(q, "&") {
-			parts := strings.SplitN(pair, "=", 2)
-			if len(parts) == 2 && strings.EqualFold(parts[0], "auth_index") {
-				return strings.TrimSpace(parts[1])
-			}
-		}
+	// Query is url.Values, so Get already handles decoding and the
+	// first-value-wins rule for repeated parameters.
+	if val := strings.TrimSpace(req.Query.Get("auth_index")); val != "" {
+		return val
 	}
 	if len(req.Body) > 0 {
 		var body map[string]any

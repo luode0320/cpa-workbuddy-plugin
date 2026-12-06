@@ -417,11 +417,14 @@ func callHost(method string, payload any) (json.RawMessage, error) {
 }
 
 func okEnvelope(v any) ([]byte, error) {
+	// Marshal the payload first so it becomes a json.RawMessage. Passing a raw
+	// []byte straight to the encoder would base64-encode it, which is how the
+	// plugin store version once came back as "MS4wLjM=" instead of "1.0.3".
 	raw, errMarshal := marshalJSONNoEscape(v)
 	if errMarshal != nil {
 		return nil, errMarshal
 	}
-	return marshalJSONNoEscape(envelope{OK: true, Result: raw})
+	return marshalJSONNoEscape(envelope{OK: true, Result: json.RawMessage(raw)})
 }
 
 func errorEnvelope(code, message string, httpStatus int) []byte {
