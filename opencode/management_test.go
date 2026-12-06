@@ -56,7 +56,11 @@ func TestManagementRegistrationRoutes(t *testing.T) {
 	}
 
 	wantSuffix := []string{
-		"/accounts", "/quota", "/usage", "/models", "/status",
+		// /quota itself is deliberately absent: the host registers
+		// GET/POST/DELETE /v0/management/plugins/:id/quota before plugin routes,
+		// so declaring it here only produced dead routes. The plugin exposes
+		// /quota/overview for the aggregate view instead.
+		"/accounts", "/quota/overview", "/usage", "/models", "/status",
 		"/refresh", "/plan", "/import", "/test-active", "/reset-usage",
 	}
 	declared := make(map[string]bool, len(reg.Routes))

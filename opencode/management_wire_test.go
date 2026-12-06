@@ -131,12 +131,17 @@ func TestManagementTypesComeFromSDK(t *testing.T) {
 }
 
 // TestQuotaRouteAcceptsMissingAuthIndex covers the panel's first paint, which
-// calls /quota before any account is selected. A 400 here left the dashboard
-// empty even though buildQuotaView already knows how to aggregate.
+// asks for the aggregate quota before any account is selected. A 400 here left
+// the dashboard empty even though buildQuotaView already knows how to aggregate.
+//
+// Note the path: the host owns /plugins/:id/quota (GetPluginQuota) and 400s on a
+// missing auth_index before plugin routes run -- verified in production against
+// workbuddy-provider, qoderwork-provider and glm-provider alike. Only
+// /quota/overview actually reaches this plugin.
 func TestQuotaRouteAcceptsMissingAuthIndex(t *testing.T) {
 	setManagementBasePath("/v0/management")
 	for _, path := range []string{
-		"/v0/management/plugins/" + providerID + "/quota",
+		"/v0/management/plugins/" + providerID + "/quota/overview",
 		"/v0/management/plugins/" + providerID + "/usage",
 		"/v0/management/plugins/" + providerID + "/accounts",
 	} {

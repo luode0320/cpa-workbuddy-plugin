@@ -99,7 +99,7 @@ func managementRegistration() managementRegistrationResponse {
 	return managementRegistrationResponse{
 		Routes: []managementRoute{
 			{Method: http.MethodGet, Path: base + "/accounts", Description: "List OpenCode Go credentials with plan, quota and usage summary."},
-			{Method: http.MethodGet, Path: base + "/quota", Description: "Quota buckets (5h / weekly / monthly) for one account or all accounts."},
+			{Method: http.MethodGet, Path: base + "/quota/overview", Description: "Quota buckets (5h / weekly / monthly) across all accounts, for the first paint. Per-account quota uses the host-owned GET /quota?auth_index=."},
 			{Method: http.MethodGet, Path: base + "/usage", Description: "Token and allowance totals per model for one account or all accounts."},
 			{Method: http.MethodGet, Path: base + "/models", Description: "Model catalog with protocol, context limits and thinking levels."},
 			{Method: http.MethodGet, Path: base + "/status", Description: "Plugin config, catalog freshness and tracked event counters."},
@@ -179,9 +179,23 @@ func handleManagement(raw []byte) ([]byte, error) {
 	case method == http.MethodGet && path == base+"/accounts":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, buildAccountsView()))
 	case method == http.MethodGet && path == base+"/quota":
-		// 无 auth_index 是合法调用：面板首屏还没选中账号时会拿它渲染全局视图。
-		// buildQuotaView 对空 auth_index 已经走 enabledModelsForAuth 的全量目录回退，
-		// 这里不能先卡一道 400，否则面板首屏就是空白。
+		// NOT the quota endpoint.
+		//
+		// The host already owns GET /v0/management/plugins/<id>/quota
+		// (server_management.go -> GetPluginQuota), and its router wins: it
+		// demands auth_index and 400s before the request ever reaches this
+		// plugin. Verified in production -- the identical 400 "auth_index is
+		// required" comes back for workbuddy-provider, qoderwork-provider and
+		// glm-provider too, so this behaviour is the host's, not ours.
+		//
+		// /quota/overview is a distinct path the host does not claim, so the
+		// panel's unselected-account aggregate actually reaches this code.
+		return okEnvelope(mgmtJSONResponse(http.StatusNotFound, map[string]any{
+			"error": "use /quota/overview; /quota is served by the host router and requires auth_index",
+		}))
+	case method == http.MethodGet && path == base+"/quota/overview":
+		// 无 auth_index 是合法调用：面板首屏还没选中账号时用它渲染全局视图。
+		// buildQuotaView 对空 auth_index 已经走 enabledModelsForAuth 的全量目录回退。
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, buildQuotaView(queryAuthIndex(req))))
 	case method == http.MethodGet && path == base+"/usage":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, usageSnapshot(queryAuthIndex(req))))
