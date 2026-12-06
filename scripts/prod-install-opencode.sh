@@ -7,7 +7,7 @@
 set -uo pipefail
 
 PLUGIN_ID="opencode-provider"
-VERSION="1.0.1"
+VERSION="1.0.2"
 BASE="http://127.0.0.1:8317"
 CONTAINER="cli-proxy-api"
 
@@ -20,12 +20,22 @@ fi
 echo "management key length: ${#KEY}"
 
 echo "--- 1) install ---"
+# 不要带 ?version=：宿主在带版本号时会去已安装版本映射里查找，找不到即报
+# plugin_not_found（实测 opencode-provider?version=1.0.1 返回 404，而不带
+# 版本返回 200）。版本以 registry 中的最新条目为准。
 CODE=$(curl -s -o /tmp/ocg_install.json -w '%{http_code}' -X POST \
   -H "Authorization: Bearer ${KEY}" \
   -H 'Content-Type: application/json' \
-  "${BASE}/v0/management/plugin-store/${PLUGIN_ID}/install?version=${VERSION}")
+  "${BASE}/v0/management/plugin-store/${PLUGIN_ID}/install")
 echo "install http=${CODE}"
 head -c 600 /tmp/ocg_install.json; echo
+
+echo "--- 1b) 安装是否触发了加载（关键判据）---"
+# 宿主 install 只落盘不加载，registered 必须重启容器后才为 true。
+# 这一行决定是否还需要一步 docker restart。
+docker logs --since 3m "$CONTAINER" 2>&1 \
+  | grep -iE "plugin loaded|plugin registered" | grep -i "${PLUGIN_ID}" | tail -3
+echo "(空 = 未加载，需要重启容器)"
 
 echo "--- 2) plugin list (按 path 判定已加载) ---"
 curl -s -H "Authorization: Bearer ${KEY}" "${BASE}/v0/management/plugins" \

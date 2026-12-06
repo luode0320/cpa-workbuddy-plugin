@@ -29,10 +29,40 @@ provider。支持 OAuth 设备码登录、44 模型目录、四协议原生路�
 因此改用 `opencode-provider`。**不要改回**，也不要与宿主已有的 `opencode-go-*`
 系列插件共用 id。
 
+## 为什么 SDK 锁在 v7.3.20
+
+插件编译时声明的 `pluginabi.SchemaVersion` 必须 ≤ 宿主支持的版本，否则
+`plugin.register` 直接被拒：
+
+```
+plugin.register failed: plugin schema version 12 is not supported
+plugin returned invalid metadata or no capabilities
+```
+
+各版本的 schema 号：
+
+| SDK | SchemaVersion | 生产可用 |
+|---|---|---|
+| v7.2.30 | 1 | 是 |
+| v7.2.129 | 3 | 是（本仓库多数插件） |
+| **v7.3.20** | **6** | **是（本插件锁定）** |
+| v8.1.17 | 12 | 否（宿主拒绝） |
+
+v8.1.17 是 `go mod tidy` 会解析到的版本，看起来最新，但生产镜像构建于
+2026-11-27，只接受到 6。**升级前必须先确认生产宿主的 schema 上限**，
+否则表现为「安装成功、重启后注册失败、面板全 404」。
+
+v7 与 v8 的 API 差异（已在本插件内适配）：
+
+- `pluginapi.ConfigField` 无 `Default` 字段 → 默认值由 `defaultPluginConfig`
+  兜底，并在 `Description` 里写明
+- `sdktranslator.RequestEnvelope` 无 `Err` 字段、`TranslateRequestEnvelope`
+  不返回 error → 翻译失败表现为 `Body` 为空，此时保留原始请求体继续转发
+
 ## 构建
 
 ```bash
-make            # 产出 build/opencode-provider-v1.0.1-debug.{so,dylib,dll}
+make            # 产出 build/opencode-provider-v1.0.2-debug.{so,dylib,dll}
 make test       # go test ./...
 ```
 
