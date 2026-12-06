@@ -179,6 +179,9 @@ func handleManagement(raw []byte) ([]byte, error) {
 	case method == http.MethodGet && path == base+"/accounts":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, buildAccountsView()))
 	case method == http.MethodGet && path == base+"/quota":
+		// 无 auth_index 是合法调用：面板首屏还没选中账号时会拿它渲染全局视图。
+		// buildQuotaView 对空 auth_index 已经走 enabledModelsForAuth 的全量目录回退，
+		// 这里不能先卡一道 400，否则面板首屏就是空白。
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, buildQuotaView(queryAuthIndex(req))))
 	case method == http.MethodGet && path == base+"/usage":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, usageSnapshot(queryAuthIndex(req))))

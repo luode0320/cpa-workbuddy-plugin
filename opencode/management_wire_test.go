@@ -129,3 +129,41 @@ func TestManagementTypesComeFromSDK(t *testing.T) {
 	var _ pluginapi.ManagementRequest = managementRequest{}
 	var _ pluginapi.ManagementResponse = managementResponse{}
 }
+
+// TestQuotaRouteAcceptsMissingAuthIndex covers the panel's first paint, which
+// calls /quota before any account is selected. A 400 here left the dashboard
+// empty even though buildQuotaView already knows how to aggregate.
+func TestQuotaRouteAcceptsMissingAuthIndex(t *testing.T) {
+	setManagementBasePath("/v0/management")
+	for _, path := range []string{
+		"/v0/management/plugins/" + providerID + "/quota",
+		"/v0/management/plugins/" + providerID + "/usage",
+		"/v0/management/plugins/" + providerID + "/accounts",
+	} {
+		payload, err := json.Marshal(map[string]any{
+			"method":  "GET",
+			"path":    path,
+			"query":   map[string][]string{},
+			"headers": map[string][]string{"X-Management-Base-Path": {"/v0/management"}},
+		})
+		if err != nil {
+			t.Fatalf("marshal payload: %v", err)
+		}
+		raw, err := handleManagement(payload)
+		if err != nil {
+			t.Fatalf("%s: handleManagement error: %v", path, err)
+		}
+		var env struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				StatusCode int `json:"status_code"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatalf("%s: envelope decode: %v", path, err)
+		}
+		if !env.OK || env.Result.StatusCode != http.StatusOK {
+			t.Errorf("%s: ok=%v status=%d, want ok=true status=200", path, env.OK, env.Result.StatusCode)
+		}
+	}
+}
