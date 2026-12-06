@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 验收 opencode-go-provider 1.0.0 在生产的行为：热重载日志、模型注册、
+# 验收 opencode-provider 1.0.1 在生产的行为：热重载日志、模型注册、
 # 管理面板路由、宿主健康基线（11148 / panic）。
 #
 # 注意：management key 必须先落到临时文件再读取。把 docker exec + awk 的
@@ -7,7 +7,7 @@
 # 结果 key 被截断成 5~9 字符并产生假 401。
 set -uo pipefail
 
-PLUGIN_ID="opencode-go-provider"
+PLUGIN_ID="opencode-provider"
 BASE="http://127.0.0.1:8317"
 CONTAINER="cli-proxy-api"
 KEY_FILE=/tmp/ocg_key.txt
@@ -19,7 +19,7 @@ echo "management key length: ${#KEY}"
 
 echo "--- A) 热重载 / 注册日志（排除 usage 噪声）---"
 docker logs --since 40m "$CONTAINER" 2>&1 \
-  | grep -E "opencode-go-provider" \
+  | grep -E "opencode-provider" \
   | grep -vE "token-usage-tracker|usage.handle" \
   | tail -12
 
@@ -32,7 +32,7 @@ items = d.get('plugins') if isinstance(d, dict) else d
 if isinstance(items, dict):
     items = items.get('plugins', [])
 for p in items:
-    if 'opencode-go-provider' in str(p.get('id', '')):
+    if 'opencode-provider' in str(p.get('id', '')):
         print(json.dumps({k: p.get(k) for k in ('id', 'name', 'version', 'path', 'enabled')},
                          ensure_ascii=False))
 PY

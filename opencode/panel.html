@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenCode Go 面板</title>
+<style>
+/* Theme tokens aligned with the CPA management panel and the WorkBuddy
+   dashboard so both plugin pages look like one product:
+   default :root = light (paper); data-theme=white | dark; embedded iframe syncs parent. */
+:root{
+  --bg:#faf9f5;--card:#ffffff;--border:#e3e1db;--fg:#2d2a26;--mut:#6d6760;
+  --acc:#4c8dff;--on-acc:#ffffff;--ok:#10b981;--warn:#e0aa14;--err:#c65746;
+  --surface:#f0eee8;--surface-muted:#e9e6df;--btn-sec:#eef1f6;--btn-sec-hover:#e4e8ef;
+  --input-bg:#ffffff;--code-bg:#f3f4f6;--code-fg:#374151;--placeholder:rgba(109,103,96,.55);
+  --ok-soft:rgba(16,185,129,.10);--ok-border:rgba(16,185,129,.30);
+  --warn-soft:rgba(224,170,20,.12);--warn-border:rgba(224,170,20,.32);
+  --err-soft:rgba(198,87,70,.10);--err-border:rgba(198,87,70,.30);
+  --mut-soft:rgba(109,103,96,.12);--mut-border:rgba(109,103,96,.28);
+  --toast-shadow:0 10px 28px rgba(0,0,0,.12),0 0 0 1px rgba(0,0,0,.04);
+  --acc-ring:rgba(76,141,255,.18);--radius-md:12px;
+  color-scheme:light
+}
+:root[data-theme="white"]{
+  --bg:#f5f5f5;--card:#ffffff;--border:#e6e6e6;--fg:#1f1f1f;--mut:#707070;
+  --surface:#fafafa;--surface-muted:#efefef;--btn-sec:#f0f0f0;--btn-sec-hover:#e8e8e8;
+  --input-bg:#ffffff;--code-bg:#f3f4f6;--code-fg:#374151;--placeholder:rgba(112,112,112,.55);
+  color-scheme:light
+}
+:root[data-theme="dark"]{
+  --bg:#1e1d1b;--card:#26241f;--border:#3a3833;--fg:#ede9e3;--mut:#9a948c;
+  --acc:#4c8dff;--on-acc:#ffffff;--ok:#34d399;--warn:#f0c050;--err:#e07a6a;
+  --surface:#2f2d28;--surface-muted:#35332e;--btn-sec:#35332e;--btn-sec-hover:#3f3c36;
+  --input-bg:#1e1d1b;--code-bg:#35332e;--code-fg:#d6d1c9;--placeholder:rgba(154,148,140,.55);
+  --ok-soft:rgba(52,211,153,.12);--ok-border:rgba(52,211,153,.38);
+  --warn-soft:rgba(240,192,80,.14);--warn-border:rgba(240,192,80,.38);
+  --err-soft:rgba(224,122,106,.12);--err-border:rgba(224,122,106,.38);
+  --mut-soft:rgba(154,148,140,.16);--mut-border:rgba(154,148,140,.32);
+  --toast-shadow:0 10px 28px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.03);
+  color-scheme:dark
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);
+  font:14px/1.5 -apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:1400px;margin:0 auto;padding:24px 20px}
+h1{font-size:20px;margin:0 0 4px}
+.sub{color:var(--mut);font-size:13px;margin-bottom:20px}
+h1 .ver{font-size:12px;color:var(--mut);font-weight:400;margin-left:8px}
+.bar{display:flex;gap:8px;align-items:center;margin-bottom:16px;flex-wrap:wrap}
+button{background:var(--acc);color:var(--on-acc);border:0;border-radius:8px;
+  padding:8px 14px;cursor:pointer;font-size:13px}
+button.sec{background:var(--btn-sec);color:var(--fg)}
+button.sec:hover{background:var(--btn-sec-hover)}
+button:disabled{opacity:.5;cursor:default}
+.warn{color:var(--warn)}.err{color:var(--err)}.ok{color:var(--ok)}
+.mut{color:var(--mut)}
+
+/* summary tiles */
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:20px}
+.tile{background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);padding:14px 16px}
+.tile .k{font-size:12px;color:var(--mut);margin-bottom:6px}
+.tile .v{font-size:22px;font-weight:600;line-height:1.2}
+.tile .x{font-size:12px;color:var(--mut);margin-top:4px}
+
+/* section */
+.sec-title{font-size:15px;font-weight:600;margin:24px 0 12px;display:flex;
+  justify-content:space-between;align-items:baseline}
+.sec-title .hint{font-size:12px;color:var(--mut);font-weight:400}
+
+/* account list */
+.accounts{display:flex;flex-direction:column;gap:12px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);
+  padding:16px;transition:border-color .15s}
+.card:hover{border-color:var(--acc)}
+.card.pick{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc-ring)}
+.card .head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.card .who{min-width:0}
+.card .name{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;max-width:520px}
+.card .meta{font-size:12px;color:var(--mut);margin-top:3px;word-break:break-all}
+.card .acts{display:flex;gap:6px;flex-shrink:0}
+.card .acts button{padding:5px 10px;font-size:12px}
+
+/* badges */
+.badge{display:inline-block;font-size:11px;line-height:1;padding:4px 8px;border-radius:999px;
+  border:1px solid transparent;white-space:nowrap}
+.badge.ok{background:var(--ok-soft);color:var(--ok);border-color:var(--ok-border)}
+.badge.warn{background:var(--warn-soft);color:var(--warn);border-color:var(--warn-border)}
+.badge.err{background:var(--err-soft);color:var(--err);border-color:var(--err-border)}
+.badge.mut{background:var(--mut-soft);color:var(--mut);border-color:var(--mut-border)}
+.badge.plan{background:var(--acc-ring);color:var(--acc);border-color:rgba(76,141,255,.35)}
+
+/* meters */
+.meters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+  gap:12px;margin-top:14px}
+.meter .lab{display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px}
+.meter .lab b{font-weight:600}
+.track{height:6px;border-radius:3px;background:var(--surface-muted);overflow:hidden}
+.fill{height:100%;border-radius:3px;background:var(--ok);transition:width .3s}
+.fill.warn{background:var(--warn)}.fill.err{background:var(--err)}
+
+/* table */
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border)}
+th{font-size:12px;color:var(--mut);font-weight:500;background:var(--surface);
+  position:sticky;top:0;z-index:1}
+tbody tr:hover{background:var(--surface)}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+.scroll{max-height:520px;overflow:auto;border:1px solid var(--border);
+  border-radius:var(--radius-md);background:var(--card)}
+code{background:var(--code-bg);color:var(--code-fg);padding:1px 5px;border-radius:4px;
+  font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+
+.empty{color:var(--mut);text-align:center;padding:36px;border:1px dashed var(--border);
+  border-radius:var(--radius-md);font-size:13px}
+#toast{position:fixed;right:20px;bottom:20px;display:flex;flex-direction:column;gap:8px;z-index:99}
+.toast{background:var(--card);border:1px solid var(--border);box-shadow:var(--toast-shadow);
+  border-radius:10px;padding:10px 14px;font-size:13px;max-width:420px}
+.toast.ok{border-color:var(--ok-border)}.toast.err{border-color:var(--err-border)}
+.tabs{display:flex;gap:4px;margin-bottom:12px;border-bottom:1px solid var(--border)}
+.tab{padding:8px 14px;font-size:13px;color:var(--mut);cursor:pointer;border-bottom:2px solid transparent}
+.tab.on{color:var(--acc);border-bottom-color:var(--acc);font-weight:600}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>OpenCode Go<span class="ver" id="ver"></span></h1>
+  <div class="sub">OAuth 凭据、滚动配额（5 小时 / 每周 / 每月）与四协议模型目录</div>
+
+  <div class="bar">
+    <button onclick="loadAll(true)">刷新数据</button>
+    <button class="sec" onclick="testSelected()" id="btnTest" disabled>测试选中账号</button>
+    <button class="sec" onclick="resetUsage()">清零用量计数</button>
+    <span class="mut" id="stamp"></span>
+  </div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <div class="tabs">
+    <div class="tab on" data-tab="accounts" onclick="switchTab('accounts')">账号与配额</div>
+    <div class="tab" data-tab="models" onclick="switchTab('models')">模型目录</div>
+  </div>
+
+  <div id="pane-accounts">
+    <div class="sec-title">账号
+      <span class="hint">点击卡片选中，可对其测试或改档位</span>
+    </div>
+    <div class="accounts" id="accounts"><div class="empty">加载中…</div></div>
+  </div>
+
+  <div id="pane-models" class="hidden">
+    <div class="sec-title">模型目录
+      <span class="hint" id="modelHint"></span>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr>
+          <th>模型</th><th>协议</th><th class="num">上下文</th><th class="num">最大输出</th>
+          <th>思考档位</th><th>配额</th>
+        </tr></thead>
+        <tbody id="models"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+// API base is derived from the panel's own URL so a custom management prefix
+// keeps working without configuration. resource path looks like
+//   /v0/resource/plugins/opencode-provider/panel
+// and the JSON API lives at
+//   /v0/management/plugins/opencode-provider/*
+var PROVIDER = 'opencode-provider';
+var BASE = (function () {
+  var p = location.pathname;
+  var i = p.indexOf('/resource/plugins/');
+  if (i > 0) { return p.slice(0, i) + '/management/plugins/' + PROVIDER; }
+  return '/v0/management/plugins/' + PROVIDER;
+})();
+
+var state = { accounts: [], selected: null, models: [] };
+
+function toast(msg, kind) {
+  var d = document.createElement('div');
+  d.className = 'toast ' + (kind || '');
+  d.textContent = msg;
+  document.getElementById('toast').appendChild(d);
+  setTimeout(function () { d.remove(); }, kind === 'err' ? 6000 : 3000);
+}
+
+// api() reads the body once and then branches on status, so an error body is
+// never lost to a second read.
+function api(path, opts) {
+  opts = opts || {};
+  return fetch(BASE + path, opts).then(function (r) {
+    return r.text().then(function (txt) {
+      var body = null;
+      try { body = txt ? JSON.parse(txt) : null; } catch (e) { body = txt; }
+      if (!r.ok) {
+        var msg = (body && (body.error || body.message)) || (r.status + ' ' + r.statusText);
+        throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+      }
+      return body;
+    });
+  });
+}
+
+function fmtNum(n) {
+  if (n === null || n === undefined) { return '-'; }
+  if (n >= 1e9) { return (n / 1e9).toFixed(2) + 'B'; }
+  if (n >= 1e6) { return (n / 1e6).toFixed(1) + 'M'; }
+  if (n >= 1e3) { return (n / 1e3).toFixed(1) + 'k'; }
+  return String(n);
+}
+function fmtUsd(n) { return '$' + (Number(n) || 0).toFixed(4); }
+function pct(f) { return (Number(f) * 100).toFixed(1) + '%'; }
+function esc(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function loadAll(showToast) {
+  Promise.all([
+    api('/accounts'),
+    api('/models')
+  ]).then(function (res) {
+    var acc = res[0] || {};
+    if (acc.error) { throw new Error(acc.error); }
+    state.accounts = acc.accounts || [];
+    state.models = (res[1] || {}).models || [];
+    render(acc);
+    document.getElementById('stamp').textContent = '更新于 ' + new Date().toLocaleTimeString();
+    if (showToast) { toast('数据已刷新', 'ok'); }
+  }).catch(function (e) {
+    toast('加载失败：' + e.message, 'err');
+    document.getElementById('accounts').innerHTML =
+      '<div class="empty err">' + esc(e.message) + '</div>';
+  });
+}
+
+function render(acc) {
+  document.getElementById('ver').textContent = 'v' + ((acc.config && acc.version) || '');
+
+  var totalSpent = 0, totalCeiling = 0, active = 0;
+  state.accounts.forEach(function (a) {
+    totalSpent += Number(a.spent_monthly) || 0;
+    totalCeiling += Number(a.monthly_ceiling) || 0;
+    if (!a.disabled) { active++; }
+  });
+  var cat = acc.catalog || {};
+
+  document.getElementById('tiles').innerHTML = [
+    tile('账号', state.accounts.length, active + ' 个启用'),
+    tile('模型', cat.models || 0, '目录 ' + (cat.last_fetch ? '已同步' : '未同步')),
+    tile('本月已用', fmtUsd(totalSpent), '上限 ' + fmtUsd(totalCeiling)),
+    tile('剩余比例', totalCeiling > 0 ? pct(Math.max(0, 1 - totalSpent / totalCeiling)) : '-',
+         '按已发布上限估算')
+  ].join('');
+
+  renderAccounts();
+  renderModels();
+}
+
+function tile(k, v, x) {
+  return '<div class="tile"><div class="k">' + esc(k) + '</div>' +
+         '<div class="v">' + esc(v) + '</div>' +
+         '<div class="x">' + esc(x) + '</div></div>';
+}
+
+function renderAccounts() {
+  var host = document.getElementById('accounts');
+  if (!state.accounts.length) {
+    host.innerHTML = '<div class="empty">尚无 OpenCode Go 账号。在宿主「认证文件」中通过设备码登录添加。</div>';
+    return;
+  }
+  host.innerHTML = state.accounts.map(function (a, i) {
+    var pick = state.selected === a.auth_index ? ' pick' : '';
+    var badges = [];
+    badges.push('<span class="badge plan">' + esc(a.plan_label || a.plan) + '</span>');
+    badges.push(a.disabled
+      ? '<span class="badge err">已停用</span>'
+      : '<span class="badge ok">' + esc(a.status || '启用') + '</span>');
+    if (!a.has_refresh && a.has_api_key) { badges.push('<span class="badge mut">API Key</span>'); }
+    if (a.expires_at) { badges.push('<span class="badge mut">到期 ' + esc(a.expires_at.slice(0, 10)) + '</span>'); }
+
+    return '<div class="card' + pick + '" data-i="' + i + '" onclick="pick(' + i + ')">' +
+      '<div class="head"><div class="who">' +
+        '<div class="name">' + esc(a.name || a.label || a.auth_id) + '</div>' +
+        '<div class="meta">' + esc(a.email || '') +
+          (a.org_name ? ' · ' + esc(a.org_name) : '') +
+          ' · <code>' + esc(a.auth_index) + '</code></div>' +
+        '<div class="meta" style="margin-top:6px">' + badges.join(' ') + '</div>' +
+      '</div><div class="acts">' +
+        '<button class="sec" onclick="event.stopPropagation();setPlan(\'' + esc(a.auth_index) + '\')">改档位</button>' +
+      '</div></div>' +
+      '<div class="meters">' +
+        meter('5 小时', a.spent_5h, a) +
+        meter('本周', a.spent_weekly, a) +
+        meter('本月', a.spent_monthly, a) +
+      '</div>' +
+      '<div class="meta" style="margin-top:10px">' +
+        '请求 ' + fmtNum(a.requests) + ' · 输入 ' + fmtNum(a.input_tokens) +
+        ' · 输出 ' + fmtNum(a.output_tokens) + ' · 计费模型 ' + (a.models || 0) + ' 个' +
+      '</div>' +
+    '</div>';
+  }).join('');
+}
+
+// meter renders one rolling window. The window cap is the monthly ceiling times
+// the published share, so the bar is comparable across windows.
+function meter(label, spent, a) {
+  var ceiling = Number(a.monthly_ceiling) || 0;
+  var share = label === '5 小时' ? 0.2 : (label === '本周' ? 0.5 : 1.0);
+  var cap = ceiling * share;
+  var used = Number(spent) || 0;
+  var ratio = cap > 0 ? Math.min(1, used / cap) : 0;
+  var cls = ratio >= 1 ? 'err' : (ratio >= 0.8 ? 'warn' : '');
+  return '<div class="meter">' +
+    '<div class="lab"><span>' + esc(label) + '</span>' +
+      '<b>' + fmtUsd(used) + (cap > 0 ? ' / ' + fmtUsd(cap) : '') + '</b></div>' +
+    '<div class="track"><div class="fill ' + cls + '" style="width:' +
+      (ratio * 100).toFixed(1) + '%"></div></div>' +
+  '</div>';
+}
+
+function renderModels() {
+  var body = document.getElementById('models');
+  document.getElementById('modelHint').textContent = state.models.length + ' 个模型';
+  body.innerHTML = state.models.map(function (m) {
+    var lv = (m.levels && m.levels.length) ? m.levels.join(' / ') : '-';
+    return '<tr>' +
+      '<td><code>' + esc(m.id) + '</code><div class="mut" style="font-size:12px">' +
+        esc(m.display_name) + '</div></td>' +
+      '<td><span class="badge mut">' + esc(m.protocol) + '</span></td>' +
+      '<td class="num">' + fmtNum(m.context) + '</td>' +
+      '<td class="num">' + fmtNum(m.max_output) + '</td>' +
+      '<td class="mut">' + esc(lv) + '</td>' +
+      '<td>' + (m.has_quota_cap ? '<span class="badge ok">有上限</span>'
+                                 : '<span class="badge mut">无</span>') + '</td>' +
+    '</tr>';
+  }).join('');
+}
+
+function pick(i) {
+  state.selected = state.accounts[i].auth_index;
+  renderAccounts();
+  document.getElementById('btnTest').disabled = false;
+}
+
+function testSelected() {
+  if (!state.selected) { return; }
+  var btn = document.getElementById('btnTest');
+  btn.disabled = true;
+  btn.textContent = '测试中…';
+  api('/test-active', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ auth_index: state.selected })
+  }).then(function (r) {
+    if (r && r.success) { toast('测试通过，档位 ' + (r.plan_label || r.plan), 'ok'); }
+    else { toast('测试失败：' + ((r && r.error) || '未知原因'), 'err'); }
+    loadAll(false);
+  }).catch(function (e) { toast('测试失败：' + e.message, 'err'); })
+    .then(function () { btn.disabled = false; btn.textContent = '测试选中账号'; });
+}
+
+function setPlan(authIndex) {
+  var cur = (state.accounts.filter(function (a) { return a.auth_index === authIndex; })[0] || {}).plan;
+  var next = cur === 'go-plus' ? 'go' : 'go-plus';
+  var label = next === 'go-plus' ? 'Go Plus ($40/mo)' : 'Go ($10/mo)';
+  if (!confirm('将该账号档位切换为 ' + label + '？\n\n仅影响本面板的配额上限估算，不改写凭据文件。')) { return; }
+  api('/plan', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ auth_index: authIndex, plan: next })
+  }).then(function () { toast('档位已切换为 ' + label, 'ok'); loadAll(false); })
+    .catch(function (e) { toast('切换失败：' + e.message, 'err'); });
+}
+
+function resetUsage() {
+  if (!confirm('清零插件内存中的用量计数？\n\n这只会重置本面板的滚动配额显示，不影响上游真实账单。')) { return; }
+  api('/reset-usage', { method: 'POST' })
+    .then(function () { toast('用量计数已清零', 'ok'); loadAll(false); })
+    .catch(function (e) { toast('清零失败：' + e.message, 'err'); });
+}
+
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach(function (t) {
+    t.classList.toggle('on', t.dataset.tab === name);
+  });
+  document.getElementById('pane-accounts').classList.toggle('hidden', name !== 'accounts');
+  document.getElementById('pane-models').classList.toggle('hidden', name !== 'models');
+}
+
+// Theme follows the embedding console: same-origin parents are read directly,
+// otherwise we honour prefers-color-scheme.
+(function syncTheme() {
+  try {
+    var t = window.parent && window.parent.document.documentElement.getAttribute('data-theme');
+    if (t) { document.documentElement.setAttribute('data-theme', t); }
+  } catch (e) { /* cross-origin parent: keep default */ }
+  if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+    if (!document.documentElement.getAttribute('data-theme')) {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    }
+  }
+})();
+
+loadAll(false);
+setInterval(function () { loadAll(false); }, 60000);
+</script>
+</body>
+</html>

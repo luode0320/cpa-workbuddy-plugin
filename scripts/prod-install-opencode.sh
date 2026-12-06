@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# 在生产宿主上通过插件商店安装 opencode-go-provider 并验证热重载。
+# 在生产宿主上通过插件商店安装 opencode-provider 并验证热重载。
 #
 # 为什么走脚本：远程执行会经历 ssh -> 远端 bash 两层引号剥落，
 # management key 与路径里的特殊字符会被吃掉，导致假 401 / 假 404。
 # 因此固定为「本地写脚本 -> 上传 -> 服务器执行 -> 验收后删除」。
 set -uo pipefail
 
-PLUGIN_ID="opencode-go-provider"
-VERSION="1.0.0"
+PLUGIN_ID="opencode-provider"
+VERSION="1.0.1"
 BASE="http://127.0.0.1:8317"
 CONTAINER="cli-proxy-api"
 

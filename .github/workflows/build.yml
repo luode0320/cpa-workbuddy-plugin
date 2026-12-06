@@ -51,14 +51,14 @@ on:
       # 2026-12-01 统一发 1.0.0 时 glm-provider-v1.0.0 因此未被派发。
       # 新增插件时务必同步登记本清单，否则 <plugin>-v<version> 的 tag 不会被派发。
       - "glm-provider-v*"
-      - "opencode-go-provider-v*"
+      - "opencode-provider-v*"
   workflow_dispatch:
     inputs:
       plugin:
         description: "Plugin to release"
         required: true
         type: choice
-        options: [workbuddy-provider, qoderwork-provider, workbuddy-token-usage, traework-provider, workbuddy-ai-provider, cursor-provider, qoder-ai-provider, zcode-provider, copilot-provider, coze-provider, qwenwork-provider, safeguard-killer, doubao-provider, glm-provider, opencode-go-provider]
+        options: [workbuddy-provider, qoderwork-provider, workbuddy-token-usage, traework-provider, workbuddy-ai-provider, cursor-provider, qoder-ai-provider, zcode-provider, copilot-provider, coze-provider, qwenwork-provider, safeguard-killer, doubao-provider, glm-provider, opencode-provider]
       version:
         description: "Version without v (empty = plugin's VERSION file)"
         required: false
@@ -102,7 +102,7 @@ jobs:
           - dir: safeguard-killer
           - dir: doubao
           - dir: glm
-          - dir: opencode-go
+          - dir: opencode
     defaults:
       run:
         working-directory: ${{ matrix.dir }}
@@ -163,7 +163,7 @@ jobs:
               "safeguard-killer": "safeguard-killer",
               "doubao-provider": "doubao",
               "glm-provider": "glm",
-              "opencode-go-provider": "opencode-go",
+              "opencode-provider": "opencode",
           }
           NATIVE = [
               ("linux", "amd64", "ubuntu-24.04", "so"),

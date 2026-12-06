@@ -1,23 +1,29 @@
-"""用已下载的 release 资产回填 registry.json 中的 opencode-go-provider 条目。
+"""用已下载的 release 资产回填 registry.json 中的 opencode-provider 条目。
 
 工作流：
   1. 等 CI Release 完成；
-  2. curl 下载 5 个平台的 zip 到 release-assets/opencode-go-provider-<version>/；
+  2. 下载平台 zip 到 release-assets/opencode-provider-<version>/；
   3. 运行本脚本，计算 sha256 + size 并写回 registry.json；
   4. python scripts/validate-registry.py registry.json 必须 OK。
 
-之所以要单独回填：registry 的 artifacts.sha256 必须是 64 位十六进制，而取值
-只能来自真实构建产物；此前把空 sha256 直接写进 registry 会让全仓 CI 校验失败。
+为什么不能直接把空 sha256 写进 registry：宿主的 ValidateRegistry 是全量校验，
+任一 install.type=direct 条目 artifacts 不合格会整源丢弃（症状 plugin_not_found），
+CI 的 validate-registry.py 也会直接失败。sha256 只能来自真实产物，故分两步。
+
+命名注意：插件 id 曾定为 opencode-go-provider，与宿主已有的同名第三方插件
+（xspeed1989/opencode-go-cliproxyapi）冲突导致 reconfigure 失败、注册被丢弃，
+因此改名为 opencode-provider。不要改回。
 """
 import hashlib
 import io
 import json
+import os
 import sys
 from pathlib import Path
 
 PATH = "registry.json"
-PLUGIN_ID = "opencode-go-provider"
-VERSION = "1.0.0"
+PLUGIN_ID = "opencode-provider"
+VERSION = os.environ.get("OPENCODE_VERSION", "1.0.1")
 ASSET_DIR = Path("release-assets") / "{}-{}".format(PLUGIN_ID, VERSION)
 
 DESCRIPTION = (
@@ -33,12 +39,11 @@ TARGETS = [
     ("linux", "arm64"),
     ("darwin", "amd64"),
     # darwin/arm64 的 GitHub runner 常态拿不到机位（job 直接 cancelled），
-    # allow_partial 发布下该平台会被丢弃；此处按实际资产回填，不做硬性要求。
+    # allow_partial 发布下会被丢弃；存在则收录，缺失不阻断。
     ("darwin", "arm64"),
     ("windows", "amd64"),
 ]
 
-# REQUIRED_TARGETS 是必须存在的平台；其余平台存在则收录，缺失只提示不阻断。
 REQUIRED_TARGETS = {("linux", "amd64"), ("linux", "arm64"), ("windows", "amd64")}
 
 
@@ -84,7 +89,7 @@ def build_entry() -> dict:
         "version": VERSION,
         "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
         "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/OpenCodeGo.png",
-        "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/opencode-go",
+        "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/opencode",
         "license": "MIT",
         "tags": ["Provider", "OpenCode", "OAuth", "DeviceFlow", "Quota", "Management"],
         "install": {"type": "direct", "artifacts": artifacts},
@@ -94,7 +99,9 @@ def build_entry() -> dict:
 def main() -> int:
     entry = build_entry()
     doc = json.load(io.open(PATH, encoding="utf-8"))
-    doc["plugins"] = [p for p in doc["plugins"] if p.get("id") != PLUGIN_ID]
+    # 一并清掉历史 id，避免同一插件以两个 id 出现。
+    doc["plugins"] = [p for p in doc["plugins"]
+                      if p.get("id") not in (PLUGIN_ID, "opencode-go-provider")]
     doc["plugins"].append(entry)
     io.open(PATH, "w", encoding="utf-8").write(
         json.dumps(doc, ensure_ascii=False, indent=2) + "\n")
