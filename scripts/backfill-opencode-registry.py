@@ -23,7 +23,7 @@ from pathlib import Path
 
 PATH = "registry.json"
 PLUGIN_ID = "opencode-provider"
-VERSION = os.environ.get("OPENCODE_VERSION", "1.0.1")
+VERSION = os.environ.get("OPENCODE_VERSION", "1.0.3")
 ASSET_DIR = Path("release-assets") / "{}-{}".format(PLUGIN_ID, VERSION)
 
 DESCRIPTION = (

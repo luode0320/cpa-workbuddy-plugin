@@ -59,10 +59,31 @@ v7 与 v8 的 API 差异（已在本插件内适配）：
 - `sdktranslator.RequestEnvelope` 无 `Err` 字段、`TranslateRequestEnvelope`
   不返回 error → 翻译失败表现为 `Body` 为空，此时保留原始请求体继续转发
 
+## 注册契约：能力字段的 JSON 名不可臆造
+
+`plugin.register` 返回的 `capabilities` 由**宿主**反序列化，字段名必须与宿主
+读取的键逐字符一致。本插件曾把管理能力写成：
+
+```go
+Management bool `json:"management"`   // 错：宿主忽略这个键
+```
+
+结果是插件 `registered=true`、作为模型提供方完全正常，但面板资源与全部
+management 路由返回 404，`menus` 为空数组。宿主真正读取的键是：
+
+```go
+ManagementAPI bool `json:"management_api"`   // 对
+```
+
+`management_test.go` 里的 `TestRegistrationCapabilitiesWireTags` 断言序列化后
+必须出现 `"management_api":true` 且不得出现裸 `"management":`，改错即测试失败。
+同类风险字段还有 `quota_provider`、`executor_model_scope`——凡宿主消费的键，
+都以生产插件列表接口（`GET /v0/management/plugins`）里的实际字段名为准。
+
 ## 构建
 
 ```bash
-make            # 产出 build/opencode-provider-v1.0.2-debug.{so,dylib,dll}
+make            # 产出 build/opencode-provider-v<version>-debug.{so,dylib,dll}
 make test       # go test ./...
 ```
 

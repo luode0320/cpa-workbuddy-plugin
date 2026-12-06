@@ -155,7 +155,10 @@ type registrationCapability struct {
 	ExecutorInputFormats  []string                     `json:"executor_input_formats"`
 	ExecutorOutputFormats []string                     `json:"executor_output_formats"`
 	QuotaProvider         bool                         `json:"quota_provider"`
-	Management            bool                         `json:"management"`
+	// ManagementAPI must keep the exact tag the host decodes. The host reads
+	// "management_api"; a plain "management" tag is silently ignored and the
+	// plugin's menu and management routes never get mounted (panel 404).
+	ManagementAPI         bool                         `json:"management_api"`
 }
 
 var activeConfig atomic.Value
@@ -238,7 +241,7 @@ func pluginRegistration() registration {
 			ExecutorInputFormats:  []string{"openai", "claude", "codex", "openai-response", "gemini"},
 			ExecutorOutputFormats: []string{"openai", "claude", "codex", "openai-response", "gemini"},
 			QuotaProvider:         true,
-			Management:            true,
+			ManagementAPI:         true,
 		},
 	}
 }

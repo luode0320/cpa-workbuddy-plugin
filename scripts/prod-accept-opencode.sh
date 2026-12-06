@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 验收 opencode-provider 1.0.1 在生产的行为：热重载日志、模型注册、
-# 管理面板路由、宿主健康基线（11148 / panic）。
+# 验收 opencode-provider 在生产的行为：注册状态、模型注册、管理面板路由、
+# 宿主健康基线（11148 / panic）。
 #
 # 注意：management key 必须先落到临时文件再读取。把 docker exec + awk 的
 # 命令替换直接内嵌在变量赋值里，会与 ssh -> 远端 bash 的引号处理叠加，
@@ -17,13 +17,14 @@ docker exec "$CONTAINER" awk '/cpa_management_key/{print $2}' /CLIProxyAPI/confi
 KEY="$(cat "$KEY_FILE")"
 echo "management key length: ${#KEY}"
 
-echo "--- A) 热重载 / 注册日志（排除 usage 噪声）---"
-docker logs --since 40m "$CONTAINER" 2>&1 \
+echo "--- A) 注册日志（排除 usage 噪声）---"
+docker logs --since 20m "$CONTAINER" 2>&1 \
   | grep -E "opencode-provider" \
   | grep -vE "token-usage-tracker|usage.handle" \
-  | tail -12
+  | grep -E "registered|loaded|schema version|reconfigure failed|invalid metadata" \
+  | tail -10
 
-echo "--- B) 插件列表版本与 path ---"
+echo "--- B) 插件列表注册状态与 path ---"
 curl -s -H "Authorization: Bearer ${KEY}" "${BASE}/v0/management/plugins" -o /tmp/l.json -w 'http=%{http_code}\n'
 python3 - <<'PY'
 import json
@@ -33,8 +34,11 @@ if isinstance(items, dict):
     items = items.get('plugins', [])
 for p in items:
     if 'opencode-provider' in str(p.get('id', '')):
-        print(json.dumps({k: p.get(k) for k in ('id', 'name', 'version', 'path', 'enabled')},
-                         ensure_ascii=False))
+        fields = {k: p.get(k) for k in
+                  ('id', 'name', 'version', 'path', 'registered', 'effective_enabled')}
+        print(json.dumps(fields, ensure_ascii=False))
+        ok = bool(p.get('registered')) and bool(p.get('effective_enabled'))
+        print('RESULT:', 'PASS' if ok else 'FAIL')
 PY
 
 echo "--- C) /v1/models 中 opencode-go 模型 ---"
