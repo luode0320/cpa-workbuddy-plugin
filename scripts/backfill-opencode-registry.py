@@ -23,8 +23,15 @@ from pathlib import Path
 
 PATH = "registry.json"
 PLUGIN_ID = "opencode-provider"
-VERSION = os.environ.get("OPENCODE_VERSION", "1.0.3")
+# 版本必须显式给出：曾经默认写成 "1.0.3"，于是每次发版都静默读回 1.0.3 的旧资产、
+# 把 registry 从新版本"回填"成 1.0.3（URL 回退、sha256 取旧产物），且校验照样 OK。
+# argv 优先，其次 OPENCODE_VERSION；两者都没有就报错退出，绝不猜。
+VERSION = (sys.argv[1] if len(sys.argv) > 1 else os.environ.get("OPENCODE_VERSION", "")).strip()
+if not VERSION:
+    raise SystemExit("用法: backfill-opencode-registry.py <version>  (或设 OPENCODE_VERSION)")
 ASSET_DIR = Path("release-assets") / "{}-{}".format(PLUGIN_ID, VERSION)
+if not ASSET_DIR.is_dir():
+    raise SystemExit("资产目录不存在: {}（先跑 fetch-opencode-assets.sh {}）".format(ASSET_DIR, VERSION))
 
 DESCRIPTION = (
     "OpenCode Go / Go Plus provider for CLIProxyAPI: OAuth device-code login with automatic "
