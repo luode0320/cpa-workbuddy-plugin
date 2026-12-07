@@ -151,19 +151,20 @@ func TestBuildAccountWindowsMatchesOfficialShape(t *testing.T) {
 	if len(windows) != 3 {
 		t.Fatalf("windows = %d, want 3", len(windows))
 	}
-	wantShares := []float64{0.2, 0.5, 1.0}
 	wantLabels := []string{"5 小时窗口", "每周窗口", "每月窗口"}
 	for i, w := range windows {
 		if w["label"] != wantLabels[i] {
 			t.Errorf("window %d label = %v, want %v", i, w["label"], wantLabels[i])
 		}
-		wantCap := 100 * wantShares[i]
-		if got := w["cap"].(float64); got != round4(wantCap) {
-			t.Errorf("window %d cap = %v, want %v", i, got, wantCap)
+		if _, hasCap := w["cap"]; hasCap {
+			t.Errorf("window %d still reports a dollar cap; the allowance is shared across models", i)
 		}
 		usedPct := w["used_pct"].(float64)
 		if usedPct < 0 || usedPct > 100 {
 			t.Errorf("window %d used_pct = %v out of range", i, usedPct)
+		}
+		if w["source"] != "local" {
+			t.Errorf("window %d source = %v, want local without official meters", i, w["source"])
 		}
 	}
 	// $0.26 against the 5h share of a $100 model cap ($20) is 1.3%.

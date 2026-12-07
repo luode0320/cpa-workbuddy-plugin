@@ -294,11 +294,11 @@ func buildAccountsView() map[string]any {
 			requests += u.Requests
 		}
 		totalEvents += requests
-		// Ceiling is the sum of the caps of the models that actually served this
-		// account, not the whole price list: adding 30 idle models to a $10 plan
-		// produced $1110 and made every percentage meaningless. Caps stay per
-		// model (see buildModelQuotaGroups); this figure only sizes the account.
-		ceiling := ceilingForModels(tierID, perModel)
+		// The allowance is shared by every paid model (see buildAccountWindows),
+		// so there is no account-wide dollar ceiling to report: a percentage of
+		// the shared pool is the only honest total.
+		official := officialUsageFor(entry)
+		windows := applyOfficialWindows(buildAccountWindows(perModel, tierID, now), official)
 		rows = append(rows, map[string]any{
 			"usage_key":        usageAuthKey(entry),
 			"quota_groups":     buildModelQuotaGroups(perModel, tierID, now),
@@ -323,9 +323,9 @@ func buildAccountsView() map[string]any {
 			"spent_5h":        round4(spent5h),
 			"spent_weekly":    round4(spentWeekly),
 			"spent_monthly":   round4(spentMonthly),
-			"monthly_ceiling": round4(ceiling),
-			"remaining_ratio": ratioRemaining(spentMonthly, ceiling),
-			"windows":         buildAccountWindows(perModel, tierID, now),
+			"official_usage":  official.view(),
+			"official_error":  official.Err,
+			"windows":         windows,
 		})
 	}
 	return map[string]any{
@@ -341,25 +341,26 @@ func buildAccountsView() map[string]any {
 	}
 }
 
-// buildAccountWindows condenses the per-model usage map into the three rolling
+// buildAccountWindows condenses per-model usage into the three account-level
 // windows the panel draws.
 //
-// Caps are per model, exactly as the OpenCode console reports them, so one row
-// of the panel reads "$0.05 / $20.00" rather than a percentage of a fictional
-// account-wide sum of every model's allowance. The row's percentage is the
-// largest share any single model consumed, because that is the model that will
-// actually hit its limit first.
+// Go's paid models share ONE allowance: a model's published monthly cap means
+// "this much usage if you used only this model". So the account's consumption
+// is the sum of each model's share of its own cap, not a sum of dollar caps
+// (which produced a fictional $1110 ceiling on a $10 plan). The panel now shows
+// that single number per window; per-model breakdowns live in the auth file
+// page, which is where an operator looks for them.
 //
 // reset_at follows the rolling semantics used by quota.fetch: a window frees up
 // when its oldest still-counted event ages out, so an idle account reports the
-// full window ahead instead of a meaningless epoch.
+// full window ahead instead of a meaningless epoch. When upstream /v1/usage is
+// reachable, applyOfficialWindows overwrites both percentage and reset instant
+// with the authoritative values.
 func buildAccountWindows(perModel map[string]modelWindowUsage, tierID string, now time.Time) []map[string]any {
 	out := make([]map[string]any, 0, len(rollingWindows))
 	for i, w := range rollingWindows {
-		var used, capTotal, maxPct float64
+		var used, usedPct float64
 		var oldest time.Time
-		bounded := 0
-		unbounded := 0
 		models := 0
 		for model, u := range perModel {
 			used += u.Allowance[i]
@@ -368,57 +369,90 @@ func buildAccountWindows(perModel map[string]modelWindowUsage, tierID string, no
 				oldest = u.Oldest[i]
 			}
 			caps, ok := capsForModel(tierID, model)
-			if !ok {
+			if !ok || caps.Unbounded {
 				continue
 			}
-			if caps.Unbounded {
-				unbounded++
-				continue
-			}
-			bounded++
-			capTotal += caps.Caps[i]
-			if pct := u.Allowance[i] / caps.Caps[i] * 100; pct > maxPct {
-				maxPct = pct
-			}
+			// Share of the shared allowance: $1.50 against a $15 model is 10%,
+			// exactly like the docs example.
+			usedPct += u.Allowance[i] / caps.Caps[i] * 100
 		}
-		usedPct := math.Min(math.Max(maxPct, 0), 100)
+		usedPct = math.Min(math.Max(usedPct, 0), 100)
 		resetAt := now.Add(w.dur)
 		if !oldest.IsZero() {
 			resetAt = oldest.Add(w.dur)
+		}
+		if w.name == "weekly" {
+			// The weekly meter resets Monday 00:00 UTC, not seven days after
+			// first use; using the documented boundary keeps the local estimate
+			// from drifting by up to six days.
+			resetAt = nextMondayUTC(now)
 		}
 		out = append(out, map[string]any{
 			"id":            w.name,
 			"label":         windowLabel(w.name),
 			"used":          round4(used),
-			"cap":           round4(capTotal),
 			"used_pct":      round1(usedPct),
 			"remaining_pct": round1(100 - usedPct),
+			"status":        meterStatus(usedPct),
+			"source":        "local",
 			"reset_at":      resetAt.UTC().Format(time.RFC3339),
 			"reset_in_sec":  int64(resetAt.Sub(now).Seconds()),
-			"capped":        bounded > 0,
 			"models":        models,
-			"bounded":       bounded,
-			"unbounded":     unbounded,
 		})
 	}
 	return out
 }
 
-// ceilingForModels sums the published monthly caps of the models that saw usage.
-// Free models contribute nothing (they have no cap to exhaust).
-func ceilingForModels(tierID string, perModel map[string]modelWindowUsage) float64 {
-	var total float64
-	for model, u := range perModel {
-		if u.Requests == 0 {
-			continue
-		}
-		caps, ok := capsForModel(tierID, model)
-		if !ok || caps.Unbounded {
-			continue
-		}
-		total += caps.Caps[2]
+// nextMondayUTC returns the next Monday 00:00 UTC strictly after now.
+func nextMondayUTC(now time.Time) time.Time {
+	t := now.UTC()
+	days := (8 - int(t.Weekday())) % 7
+	if days == 0 {
+		days = 7
 	}
-	return total
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, days)
+}
+
+// meterStatus mirrors the upstream vocabulary so the panel renders official and
+// estimated rows the same way.
+func meterStatus(percent float64) string {
+	if percent >= 100 {
+		return "rate-limited"
+	}
+	return "ok"
+}
+
+// applyOfficialWindows overwrites the estimates with upstream /v1/usage meters
+// when they are available. Missing meters leave the local estimate in place, so
+// an expired token degrades to "approximate" instead of blanking the card.
+func applyOfficialWindows(windows []map[string]any, usage officialUsage) []map[string]any {
+	if !usage.available() {
+		return windows
+	}
+	byID := map[string]officialMeter{
+		"5h":      usage.Rolling,
+		"weekly":  usage.Weekly,
+		"monthly": usage.Monthly,
+	}
+	for _, row := range windows {
+		id, _ := row["id"].(string)
+		meter, ok := byID[id]
+		if !ok || meter.Status == "" {
+			continue
+		}
+		percent := math.Min(math.Max(meter.Percent, 0), 100)
+		row["used_pct"] = round1(percent)
+		row["remaining_pct"] = round1(100 - percent)
+		row["status"] = meter.Status
+		row["source"] = "official"
+		if meter.ResetsAt != "" {
+			row["reset_at"] = meter.ResetsAt
+			if at, errParse := time.Parse(time.RFC3339, meter.ResetsAt); errParse == nil {
+				row["reset_in_sec"] = int64(at.Sub(timeNow()).Seconds())
+			}
+		}
+	}
+	return windows
 }
 
 // buildModelQuotaGroups renders the per-model rows the panel expands under an
@@ -871,20 +905,6 @@ func hasPublishedCap(modelID string) bool {
 		}
 	}
 	return false
-}
-
-func ratioRemaining(spent, ceiling float64) float64 {
-	if ceiling <= 0 {
-		return 1
-	}
-	rem := 1 - spent/ceiling
-	if rem < 0 {
-		rem = 0
-	}
-	if rem > 1 {
-		rem = 1
-	}
-	return round4(rem)
 }
 
 func round4(v float64) float64 {

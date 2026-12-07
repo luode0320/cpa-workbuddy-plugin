@@ -106,13 +106,14 @@ func TestQuotaGroupsUsePerModelCaps(t *testing.T) {
 			t.Errorf("window %d cap = %v, want %v", i, got, want)
 		}
 	}
-	// account-level rollup must aggregate the same per-model caps
+	// Account level: the allowance is shared, so the panel reports one
+	// percentage per window and no dollar ceiling.
 	accountWindows := buildAccountWindows(perModel, "go", now)
-	if got := accountWindows[0]["cap"].(float64); got != 20 {
-		t.Errorf("account 5h cap = %v, want 20 (per-model cap, not the $1110 sum)", got)
+	if _, hasCap := accountWindows[0]["cap"]; hasCap {
+		t.Errorf("account window still reports a dollar cap; the allowance is shared across models")
 	}
 	if got := accountWindows[0]["used_pct"].(float64); got != 1.3 {
-		t.Errorf("account 5h used_pct = %v, want 1.3", got)
+		t.Errorf("account 5h used_pct = %v, want 1.3 ($0.26 / $20 share)", got)
 	}
 }
 

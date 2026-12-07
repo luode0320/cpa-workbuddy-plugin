@@ -135,12 +135,6 @@ button:disabled{opacity:.5;cursor:default}
 .pb-bar.err{background:var(--err)}
 .pb-bar.none{background:var(--mut);opacity:.35}
 .pb-meta{font-size:11px;color:var(--mut);margin-top:6px;font-variant-numeric:tabular-nums}
-/* one block per model: caps are per model upstream, so groups need a divider */
-.qgroup{margin-top:12px;padding-top:10px;border-top:1px dashed var(--border)}
-.qgroup:first-child{margin-top:0;padding-top:0;border-top:0}
-.qghead{display:flex;align-items:baseline;gap:8px;margin-bottom:2px}
-.qgname{font-size:12px;font-weight:600;letter-spacing:.02em;color:var(--fg)}
-.qgtag{margin-left:auto;font-size:11px;color:var(--mut)}
 
 /* inline notice: explains an empty list while the host still holds an
    OpenCode credential minted by another plugin */
@@ -534,7 +528,7 @@ function render(acc) {
   state.accounts.forEach(function (a) {
     totalSpent += Number(a.spent_monthly) || 0;
     (a.windows || []).forEach(function (w) {
-      if (w.capped) { peakPct = Math.max(peakPct, Number(w.used_pct) || 0); }
+      peakPct = Math.max(peakPct, Number(w.used_pct) || 0);
     });
     if (!a.disabled) { active++; }
   });
@@ -648,7 +642,10 @@ function resetHint(w) {
   return Math.ceil(s / 86400) + ' 天后释放';
 }
 
-// quotaBar renders one rolling window with the shared progress-bar shell.
+// quotaBar renders one account-level window. The percentage is the share of the
+// plan's single shared allowance, which is the only total that means anything
+// on Go: per-model caps are just "usage if you only used this model" and live
+// in the auth file page instead.
 function quotaBar(w) {
   var usedPct = Math.max(0, Math.min(100, Number(w.used_pct) || 0));
   var fillCls = usedPct >= 100 ? 'err' : (usedPct >= 80 ? 'warn' : '');
@@ -656,19 +653,15 @@ function quotaBar(w) {
   var title = resetAt
     ? '重置时间 ' + esc(resetAt.replace('T', ' ').slice(0, 16)) + ' UTC'
     : '滚动窗口，最早一笔用量过期后释放';
-  var meta;
-  if (w.capped === false) {
-    fillCls = 'none';
-    meta = '该档位未公开上限，仅统计已观测用量 ' + fmtUsd(w.used);
-  } else {
-    meta = fmtUsdShort(w.used) + ' / ' + fmtUsd2(w.cap) +
-      ' · 剩余 ' + esc(String(w.remaining_pct)) + '%';
-  }
+  var source = w.source === 'official' ? '官方表计' : '本地估算';
+  var meta = '已用 ' + usedPct.toFixed(0) + '% · 剩余 ' +
+    esc(String(w.remaining_pct)) + '% · 计入 ' + fmtUsdShort(w.used) +
+    ' · <span class="mut">' + source + '</span>';
+  var state = w.status === 'rate-limited' ? '<span class="pb-segment err">已达上限</span>' : '';
   return '<div class="pb">' +
     '<div class="pb-label">' +
       '<div class="pb-primary">' +
-        '<span class="pb-segment">' + esc(w.label) + '</span>' +
-        '<span class="pb-segment">已用 ' + usedPct.toFixed(0) + '%</span>' +
+        '<span class="pb-segment">' + esc(w.label) + '</span>' + state +
       '</div>' +
       '<span class="pb-used" title="' + title + '">' + CLOCK_SVG + ' ' +
         esc(resetHint(w)) + '</span>' +
@@ -679,23 +672,21 @@ function quotaBar(w) {
   '</div>';
 }
 
-// The upstream console groups allowance by model, because each model has its
-// own published cap: "$0.05 / $20.00" is meaningful, "$0.05 / $1110.00" is not.
-// Render the same grouping so the two consoles read alike.
+// quotaRows renders the three account-level meters. Per-model breakdowns stay
+// out of this card on purpose: the auth file management page already lists
+// them, and repeating them here buried the total.
 function quotaRows(a) {
-  var groups = a.quota_groups || [];
-  if (!groups.length) {
-    return '<div class="pb-meta" style="margin-top:8px">该账号暂无用量记录。' +
-      '产生第一笔请求后，这里按模型显示 5 小时 / 每周 / 每月额度。</div>';
+  var windows = a.windows || [];
+  if (!windows.length) {
+    return '<div class="pb-meta" style="margin-top:8px">该账号暂无额度数据。' +
+      '产生第一笔请求后，这里显示 5 小时 / 每周 / 每月总量。</div>';
   }
-  return groups.map(function (g) {
-    var tag = g.unbounded
-      ? '<span class="qgtag">不限量</span>'
-      : '<span class="qgtag">' + fmtNum(g.requests) + ' 次请求</span>';
-    return '<div class="qgroup"><div class="qghead">' +
-        '<span class="qgname">' + esc(g.model) + '</span>' + tag + '</div>' +
-        (g.windows || []).map(quotaBar).join('') + '</div>';
-  }).join('');
+  var html = windows.map(quotaBar).join('');
+  if (a.official_error) {
+    html += '<div class="pb-meta mut" style="margin-top:6px">官方表计不可用（' +
+      esc(a.official_error) + '），以上为本插件本地估算。</div>';
+  }
+  return html;
 }
 
 // renderNotice explains an empty account list when the host already holds an
