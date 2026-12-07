@@ -17,6 +17,7 @@ provider。支持 OAuth 设备码登录、44 模型目录、四协议原生路�
 | 插件显示名改为 `OpenCode Provider` | 与第三方 `opencode-go-oauth`（显示名 `OpenCode Go`）同名时，宿主 OAuth 页会出现两个一模一样的「OpenCode Go」卡片，点谁都像进了对方 |
 | 拒绝 `type: opencode-go` 的凭据 | 那是第三方插件的凭据类型，接受它等于抢别人的账号归属 |
 | `model.for_auth` 不再写入空分片 | 宿主收到空列表会注销该账号全部模型 |
+| 面板自取管理密钥（`deobfuscate` + 三级回退） | `/v0/management/*` 全部要求 `Authorization: Bearer <management key>`；面板不带密钥时每个请求 401，界面渲染正常但账号列表恒为空 —— 这是「插件识别不到授权账号」的头号假象 |
 | 抽取 `thinking.go` / `quota_caps.go` / `catalog_fetch.go` | 单文件内聚，配额上限表变更成为单文件 diff |
 
 ### 为什么 id 是 `opencode-provider` 而不是 `opencode-go-provider`

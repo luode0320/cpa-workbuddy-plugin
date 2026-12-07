@@ -139,6 +139,19 @@ code{background:var(--code-bg);color:var(--code-fg);padding:1px 5px;border-radiu
 .tab{padding:8px 14px;font-size:13px;color:var(--mut);cursor:pointer;border-bottom:2px solid transparent}
 .tab.on{color:var(--acc);border-bottom-color:var(--acc);font-weight:600}
 .hidden{display:none}
+
+/* management-key prompt: only shown when the key cannot be recovered from the
+   console's localStorage (iframe隔离 / 父页清理) or after a 401 */
+.authbox{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);
+  align-items:center;justify-content:center;z-index:100}
+.authbox.on{display:flex}
+.authcard{background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);
+  padding:20px;width:min(440px,92vw);box-shadow:var(--toast-shadow)}
+.authcard h3{margin:0 0 6px;font-size:15px}
+.authcard p{margin:0 0 14px;font-size:12.5px;line-height:1.6;color:var(--mut)}
+.authcard input{width:100%;padding:9px 11px;border-radius:8px;border:1px solid var(--border);
+  background:var(--input-bg);color:var(--fg);font-size:13px;font-family:ui-monospace,monospace}
+.authft{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
 </style>
 </head>
 <body>
@@ -186,6 +199,20 @@ code{background:var(--code-bg);color:var(--code-fg);padding:1px 5px;border-radiu
 </div>
 <div id="toast"></div>
 
+<div id="authBox" class="authbox">
+  <div class="authcard">
+    <h3>需要管理密钥</h3>
+    <p>面板需要 management key 才能读取 /accounts 与 /quota/overview。正常情况下会从控制台的
+      localStorage 自动读取；这里显示说明自动读取失败（例如以独立标签页打开或父页已清理）。
+      密钥只保存在本标签页的 sessionStorage，不会落盘。</p>
+    <input id="keyInput" type="password" placeholder="粘贴 management key" autocomplete="off">
+    <div class="authft">
+      <button class="sec" onclick="hideAuth()">取消</button>
+      <button onclick="saveKey()">确定</button>
+    </div>
+  </div>
+</div>
+
 <script>
 // API base is derived from the panel's own URL so a custom management prefix
 // keeps working without configuration. resource path looks like
@@ -200,6 +227,113 @@ var BASE = (function () {
   return '/v0/management/plugins/' + PROVIDER;
 })();
 
+// --- management key acquisition -------------------------------------------
+// Every /v0/management call needs the management key. The console stores it in
+// localStorage as XOR+base64 ("enc::v1::" / "enc::v2::"), and the panel is
+// embedded as a same-origin iframe, so the key can be read without asking.
+// Three fallbacks, in order: parent localStorage -> ?key= param -> manual input.
+// Dropping this was a silent failure mode: the panel rendered, every JSON call
+// returned 401, and the account list looked empty even when credentials existed.
+var ENC_PREFIX = 'enc::v1::';
+var ENC_PREFIX_V2 = 'enc::v2::';
+var SECRET_SALT = 'cli-proxy-api-webui::secure-storage';
+var PANEL_STORE = 'cli-proxy-auth';
+var SS_KEY = 'opencode-provider-mgmt-key';
+
+function _enc(t) { return new TextEncoder().encode(t); }
+function _dec(b) { return new TextDecoder().decode(b); }
+function _keyBytes(v2) {
+  try {
+    return _enc(v2
+      ? SECRET_SALT + '|' + window.location.host
+      : SECRET_SALT + '|' + window.location.host + '|' + navigator.userAgent);
+  } catch (e) { return _enc(SECRET_SALT); }
+}
+function _xor(d, k) {
+  var r = new Uint8Array(d.length);
+  for (var i = 0; i < d.length; i++) { r[i] = d[i] ^ k[i % k.length]; }
+  return r;
+}
+function _b64d(s) {
+  var bin = atob(s), b = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) { b[i] = bin.charCodeAt(i); }
+  return b;
+}
+function deobfuscate(p) {
+  if (!p) { return p; }
+  if (p.indexOf(ENC_PREFIX_V2) === 0) {
+    try { return _dec(_xor(_b64d(p.slice(ENC_PREFIX_V2.length)), _keyBytes(true))); } catch (e) { return p; }
+  }
+  if (p.indexOf(ENC_PREFIX) === 0) {
+    try { return _dec(_xor(_b64d(p.slice(ENC_PREFIX.length)), _keyBytes(false))); } catch (e) { return p; }
+  }
+  return p;
+}
+function isEmbedded() { try { return window.self !== window.top; } catch (e) { return false; } }
+
+function readPanelKey() {
+  if (!isEmbedded()) { return null; }
+  var raw;
+  try { raw = localStorage.getItem(PANEL_STORE); } catch (e) { return null; }
+  if (!raw) { return null; }
+  try {
+    var parsed = JSON.parse(deobfuscate(raw));
+    var st = (parsed && parsed.state) || parsed || {};
+    return typeof st.managementKey === 'string' && st.managementKey ? st.managementKey : null;
+  } catch (e) { return null; }
+}
+function readUrlKey() {
+  var m = new URLSearchParams(window.location.search).get('key');
+  if (m) {
+    // Strip only the key param so theme/other context survives.
+    try {
+      var u = new URL(window.location.href);
+      u.searchParams.delete('key');
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+    } catch (e) { /* history unavailable: the key is already in sessionStorage */ }
+  }
+  return m;
+}
+function persistKey(k) {
+  if (!k) { return k; }
+  try { sessionStorage.setItem(SS_KEY, k); } catch (e) { /* private mode */ }
+  return k;
+}
+// A cached copy that is still ciphertext is not a usable key; keeping it makes
+// every request 401 and the panel never recovers.
+function readSessionKey() {
+  var v = null;
+  try { v = sessionStorage.getItem(SS_KEY); } catch (e) { return null; }
+  if (v && (v.indexOf(ENC_PREFIX) === 0 || v.indexOf(ENC_PREFIX_V2) === 0)) {
+    try { sessionStorage.removeItem(SS_KEY); } catch (e) { /* ignore */ }
+    return null;
+  }
+  return v;
+}
+function getKey() {
+  return readSessionKey() || persistKey(readPanelKey()) || persistKey(readUrlKey());
+}
+function showAuth() {
+  var box = document.getElementById('authBox');
+  if (box) { box.classList.add('on'); }
+  var i = document.getElementById('keyInput');
+  if (i) { i.focus(); }
+}
+function hideAuth() {
+  var box = document.getElementById('authBox');
+  if (box) { box.classList.remove('on'); }
+}
+function saveKey() {
+  var el = document.getElementById('keyInput');
+  var v = el ? el.value.trim() : '';
+  if (!v) { return; }
+  try { sessionStorage.setItem(SS_KEY, v); } catch (e) { /* ignore */ }
+  hideAuth();
+  loadAll(true);
+}
+function authHeaders(k) { return k ? { Authorization: 'Bearer ' + k } : {}; }
+// --------------------------------------------------------------------------
+
 var state = { accounts: [], selected: null, models: [] };
 
 function toast(msg, kind) {
@@ -211,13 +345,24 @@ function toast(msg, kind) {
 }
 
 // api() reads the body once and then branches on status, so an error body is
-// never lost to a second read.
+// never lost to a second read. The bearer is attached here, not at call sites,
+// so no endpoint can forget it.
 function api(path, opts) {
   opts = opts || {};
-  return fetch(BASE + path, opts).then(function (r) {
+  var k = getKey();
+  if (!k) {
+    showAuth();
+    return Promise.reject(new Error('需要管理密钥'));
+  }
+  var init = {};
+  for (var key in opts) { if (Object.prototype.hasOwnProperty.call(opts, key)) { init[key] = opts[key]; } }
+  init.credentials = 'omit';
+  init.headers = Object.assign({}, opts.headers || {}, authHeaders(k));
+  return fetch(BASE + path, init).then(function (r) {
     return r.text().then(function (txt) {
       var body = null;
       try { body = txt ? JSON.parse(txt) : null; } catch (e) { body = txt; }
+      if (r.status === 401) { showAuth(); }
       if (!r.ok) {
         var msg = (body && (body.error || body.message)) || (r.status + ' ' + r.statusText);
         throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
