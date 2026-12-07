@@ -91,8 +91,8 @@ func TestBuildAuthDataCarriesTokenAndSession(t *testing.T) {
 	if auth.Provider != providerID {
 		t.Fatalf("provider mismatch: %q", auth.Provider)
 	}
-	if !strings.HasPrefix(auth.FileName, opencodeGoAuthPrefix) {
-		t.Fatalf("file name %q must use the %q prefix", auth.FileName, opencodeGoAuthPrefix)
+	if !strings.HasPrefix(auth.FileName, opencodeAuthPrefix) {
+		t.Fatalf("file name %q must use the %q prefix", auth.FileName, opencodeAuthPrefix)
 	}
 }
 

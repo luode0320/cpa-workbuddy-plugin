@@ -4,7 +4,7 @@
 // plugin is host.auth.list plus host.auth.get.
 //
 // Ownership rule: a credential belongs to this plugin when its parsed type
-// resolves to our provider AND its file name carries opencodeGoAuthPrefix. Both
+// resolves to our provider AND its file name carries opencodeAuthPrefix. Both
 // checks are required — the type alone would claim credentials an operator
 // pasted under a different file name, and the prefix alone would claim files an
 // older build wrote.
@@ -64,23 +64,44 @@ func hostAuthList() ([]hostAuthEntry, error) {
 	return resp.Auths, nil
 }
 
-// opencodeGoAuths filters the host list down to this plugin's credentials.
-func opencodeGoAuths() ([]hostAuthEntry, error) {
-	all, err := hostAuthList()
-	if err != nil {
-		return nil, err
+// siblingOpenCodeProvider is the provider id used by the third-party
+// opencode-go-oauth plugin (esauvisky/CLIProxyAPI-OpenCode-Go-Plugin).
+//
+// Its credentials are not ours and cannot be: the host routes auth.parse and
+// model.for_auth by the credential's own provider, so an account authorised
+// through that plugin's tile never reaches this one. The panel counts them
+// separately so "0 accounts" comes with an explanation instead of a mystery.
+const siblingOpenCodeProvider = "opencode-go"
+
+// authListSnapshot returns this plugin's credentials plus the number of
+// sibling-plugin OpenCode credentials the host holds. One host round-trip
+// serves both counts.
+func authListSnapshot() (ours []hostAuthEntry, foreign int, err error) {
+	all, errList := hostAuthList()
+	if errList != nil {
+		return nil, 0, errList
 	}
-	out := make([]hostAuthEntry, 0, len(all))
+	ours = make([]hostAuthEntry, 0, len(all))
 	for _, entry := range all {
+		if strings.EqualFold(strings.TrimSpace(entry.Provider), siblingOpenCodeProvider) {
+			foreign++
+			continue
+		}
 		if ownsAuthEntry(entry) {
-			out = append(out, entry)
+			ours = append(ours, entry)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return strings.ToLower(firstNonEmpty(out[i].Label, out[i].Name, out[i].ID)) <
-			strings.ToLower(firstNonEmpty(out[j].Label, out[j].Name, out[j].ID))
+	sort.Slice(ours, func(i, j int) bool {
+		return strings.ToLower(firstNonEmpty(ours[i].Label, ours[i].Name, ours[i].ID)) <
+			strings.ToLower(firstNonEmpty(ours[j].Label, ours[j].Name, ours[j].ID))
 	})
-	return out, nil
+	return ours, foreign, nil
+}
+
+// opencodeGoAuths filters the host list down to this plugin's credentials.
+func opencodeGoAuths() ([]hostAuthEntry, error) {
+	ours, _, err := authListSnapshot()
+	return ours, err
 }
 
 // ownsAuthEntry is the single ownership predicate used by every panel path, so
@@ -94,7 +115,7 @@ func ownsAuthEntry(entry hostAuthEntry) bool {
 	}
 	name := strings.ToLower(firstNonEmpty(entry.Name, entry.Path))
 	name = baseName(name)
-	return strings.HasPrefix(name, opencodeGoAuthPrefix)
+	return strings.HasPrefix(name, opencodeAuthPrefix)
 }
 
 func baseName(p string) string {

@@ -88,8 +88,14 @@ const (
 	// providerID is the cliproxy provider name: it prefixes model routing,
 	// auth file identity and the management panel path. It must be spelled
 	// character-for-character here and in management.go.
-	providerID   = "opencode-provider"
-	pluginName   = "OpenCode Go"
+	providerID = "opencode-provider"
+	// pluginName must stay unique across installed plugins: the management
+	// console labels each plugin-provided OAuth tile with this string (it has
+	// no per-entry display name on schema <= 6). It used to be "OpenCode Go",
+	// which is exactly what the third-party opencode-go-oauth plugin calls
+	// itself -- two identical tiles, and operators could not tell which one
+	// minted the credential they were authorising.
+	pluginName   = "OpenCode Provider"
 	pluginAuthor = "luode0320"
 	pluginRepo   = "https://github.com/luode0320/cpa-workbuddy-plugin"
 	pluginLogo   = "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/OpenCodeGo.png"
@@ -314,7 +320,7 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 		return okEnvelope(struct{}{})
 
 	case pluginabi.MethodAuthIdentifier:
-		return okEnvelope(map[string]string{"identifier": providerID})
+		return okEnvelope(authIdentifierPayload())
 	case pluginabi.MethodAuthParse:
 		return handleAuthParse(request)
 	case pluginabi.MethodAuthLoginStart:
@@ -356,6 +362,21 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 
 	default:
 		return errorEnvelope("unknown_method", "unknown method: "+method, 0), nil
+	}
+}
+
+// authIdentifierPayload advertises the provider id together with a display
+// entry.
+//
+// Newer hosts decode "entries" and use entry.Name as the OAuth tile label;
+// older ones only read "identifier" and fall back to the plugin name. Both are
+// kept in sync with pluginName so the console cannot show a stale brand.
+func authIdentifierPayload() map[string]any {
+	return map[string]any{
+		"identifier": providerID,
+		"entries": []map[string]string{
+			{"identifier": providerID, "name": pluginName, "logo": pluginLogo},
+		},
 	}
 }
 

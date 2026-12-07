@@ -83,7 +83,9 @@ def build_entry() -> dict:
         print("跳过缺失的可选平台（allow_partial）：" + ", ".join(skipped_optional))
     return {
         "id": PLUGIN_ID,
-        "name": "OpenCode Go",
+        # 不能叫 "OpenCode Go"：宿主 OAuth 页用显示名渲染插件卡片，与第三方
+        # opencode-go-oauth 同名会出现两张一模一样的卡片，用户点谁都像进了对方。
+        "name": "OpenCode Provider",
         "description": DESCRIPTION,
         "author": "luode0320 (cpa-workbuddy-plugin)",
         "version": VERSION,

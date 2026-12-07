@@ -13,9 +13,11 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
@@ -256,7 +258,7 @@ func queryAuthIndex(req managementRequest) string {
 // buildAccountsView renders one row per credential with its resolved plan and
 // the aggregate spend across the three rolling windows.
 func buildAccountsView() map[string]any {
-	entries, err := opencodeGoAuths()
+	entries, foreignCount, err := authListSnapshot()
 	if err != nil {
 		return map[string]any{"error": err.Error(), "accounts": []any{}}
 	}
@@ -315,14 +317,77 @@ func buildAccountsView() map[string]any {
 			"spent_monthly":   round4(spentMonthly),
 			"monthly_ceiling": round4(ceiling),
 			"remaining_ratio": ratioRemaining(spentMonthly, ceiling),
+			"windows":         buildAccountWindows(perModel, ceiling, now),
 		})
 	}
 	return map[string]any{
-		"accounts":     rows,
-		"count":        len(rows),
-		"total_events": totalEvents,
-		"catalog":      catalogStatus(),
-		"config":       configView(),
+		"accounts":         rows,
+		"count":            len(rows),
+		"total_events":     totalEvents,
+		"foreign_accounts": foreignCount,
+		"foreign_provider": siblingOpenCodeProvider,
+		"version":          pluginVersion(),
+		"auth_prefix":      opencodeAuthPrefix,
+		"catalog":          catalogStatus(),
+		"config":           configView(),
+	}
+}
+
+// buildAccountWindows condenses the per-model usage map into the three rolling
+// windows the panel draws. Each window cap is the published monthly ceiling
+// times its share, so the percentages stay comparable across accounts.
+//
+// reset_at follows the rolling semantics used by quota.fetch: a window frees up
+// when its oldest still-counted event ages out, so an idle account reports the
+// full window ahead instead of a meaningless epoch.
+func buildAccountWindows(perModel map[string]modelWindowUsage, monthlyCeiling float64, now time.Time) []map[string]any {
+	out := make([]map[string]any, 0, len(rollingWindows))
+	for i, w := range rollingWindows {
+		var used float64
+		var oldest time.Time
+		for _, u := range perModel {
+			used += u.Allowance[i]
+			if !u.Oldest[i].IsZero() && (oldest.IsZero() || u.Oldest[i].Before(oldest)) {
+				oldest = u.Oldest[i]
+			}
+		}
+		capVal := monthlyCeiling * windowShareOfMonthly[i]
+		usedPct := 0.0
+		if capVal > 0 {
+			usedPct = math.Min(math.Max(used/capVal*100, 0), 100)
+		}
+		resetAt := now.Add(w.dur)
+		if !oldest.IsZero() {
+			resetAt = oldest.Add(w.dur)
+		}
+		out = append(out, map[string]any{
+			"id":            w.name,
+			"label":         windowLabel(w.name),
+			"used":          round4(used),
+			"cap":           round4(capVal),
+			"used_pct":      round1(usedPct),
+			"remaining_pct": round1(100 - usedPct),
+			"reset_at":      resetAt.UTC().Format(time.RFC3339),
+			"reset_in_sec":  int64(resetAt.Sub(now).Seconds()),
+			"capped":        capVal > 0,
+		})
+	}
+	return out
+}
+
+// windowLabel is the operator-facing name of each rolling window. The official
+// console calls them 5-hour / weekly / monthly; the Chinese panel mirrors that
+// wording so the two screenshots line up.
+func windowLabel(id string) string {
+	switch id {
+	case "5h":
+		return "5 小时窗口"
+	case "weekly":
+		return "每周窗口"
+	case "monthly":
+		return "每月窗口"
+	default:
+		return id
 	}
 }
 
@@ -416,7 +481,7 @@ func buildStatusView() map[string]any {
 		"catalog":       catalogStatus(),
 		"usage_events":  events,
 		"plans_tracked": plans,
-		"auth_prefix":   opencodeGoAuthPrefix,
+		"auth_prefix":   opencodeAuthPrefix,
 	}
 }
 
@@ -597,6 +662,12 @@ func ratioRemaining(spent, ceiling float64) float64 {
 
 func round4(v float64) float64 {
 	return float64(int64(v*10000+0.5)) / 10000
+}
+
+// round1 keeps percentages at one decimal, matching the official console's
+// "13% used" / "45% used" presentation.
+func round1(v float64) float64 {
+	return math.Round(v*10) / 10
 }
 
 func formatExpiry(ms int64) string {

@@ -13,7 +13,9 @@ provider。支持 OAuth 设备码登录、44 模型目录、四协议原生路�
 |---|---|
 | 新增 `management.go` / `panel.go` / `panel.html` / `panel_accounts.go` | 上游无面板；本仓库其余插件均有管理面板 |
 | `enabledModelsForAuth` 在无分片时回退到完整目录 | 上游直接返回 error，导致 `quota.fetch` 400、配额面板空白 |
-| auth 文件名前缀改为独立常量 `opencodeGoAuthPrefix` | 禁止由 `providerID` 派生，否则凭据会被静默过滤 |
+| auth 文件名前缀改为独立常量 `opencodeAuthPrefix`（`opencode-provider-`） | 禁止由 `providerID` 派生；也不能复用上游的 `opencode-go-`，否则两个插件为同一账号算出同一个文件名，后登录的会覆盖前一个插件的凭据 |
+| 插件显示名改为 `OpenCode Provider` | 与第三方 `opencode-go-oauth`（显示名 `OpenCode Go`）同名时，宿主 OAuth 页会出现两个一模一样的「OpenCode Go」卡片，点谁都像进了对方 |
+| 拒绝 `type: opencode-go` 的凭据 | 那是第三方插件的凭据类型，接受它等于抢别人的账号归属 |
 | `model.for_auth` 不再写入空分片 | 宿主收到空列表会注销该账号全部模型 |
 | 抽取 `thinking.go` / `quota_caps.go` / `catalog_fetch.go` | 单文件内聚，配额上限表变更成为单文件 diff |
 

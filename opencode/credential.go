@@ -18,11 +18,17 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
 
-// opencodeGoAuthPrefix is the auth-file prefix owned by this plugin. It must be
+// opencodeAuthPrefix is the auth-file prefix owned by this plugin. It must be
 // an independent constant: deriving it from providerID couples two unrelated
 // identities, and any mismatch silently filters every credential out of the
 // host auth list.
-const opencodeGoAuthPrefix = "opencode-go-"
+//
+// It must also differ from every other installed OpenCode plugin. The
+// third-party opencode-go-oauth plugin writes "opencode-go-<email>.json"; an
+// earlier build of this plugin used the same prefix, so both plugins derived
+// the same file name for the same account and the second login overwrote the
+// first plugin's credential.
+const opencodeAuthPrefix = "opencode-provider-"
 
 // storedCredential is the on-disk auth JSON shape.
 type storedCredential struct {
@@ -57,7 +63,7 @@ func handleAuthParse(raw []byte) ([]byte, error) {
 }
 
 // parseStoredCredential accepts three shapes:
-//  1. our canonical credential (type = pluginID / providerID / opencode-go),
+//  1. our canonical credential (type = pluginID / providerID / opencode / opencode_go),
 //  2. OpenCode CLI's native shape (metadata.server contains opencode.ai + access),
 //  3. any object carrying an access token or API key plus a recognisable type.
 func parseStoredCredential(rawJSON []byte) (storedCredential, bool) {
@@ -70,8 +76,12 @@ func parseStoredCredential(rawJSON []byte) (storedCredential, bool) {
 		return storedCredential{}, false
 	}
 	rawType := strings.ToLower(strings.TrimSpace(stringFromMap(raw, "type", "provider")))
+	// "opencode-go" is deliberately NOT accepted: that is the type written by
+	// the third-party opencode-go-oauth plugin. Accepting it made auth.parse
+	// claim another plugin's credentials, which then showed up under whichever
+	// plugin happened to be asked first.
 	isOpenCodeType := rawType == pluginID || rawType == providerID ||
-		rawType == "opencode-go" || rawType == "opencode_go" || rawType == "opencode"
+		rawType == "opencode" || rawType == "opencode_go"
 	if !isOpenCodeType {
 		// OpenCode CLI's native credential shape.
 		if meta, ok := raw["metadata"].(map[string]any); ok {
@@ -135,14 +145,14 @@ func buildAuthDataFromCredential(cred storedCredential, fileName, path string) p
 	}
 	if strings.TrimSpace(fileName) == "" {
 		slug := sanitizeFileNamePart(firstNonEmpty(cred.Email, cred.OrgID, "account"))
-		fileName = fmt.Sprintf("%s%s.json", opencodeGoAuthPrefix, slug)
+		fileName = fmt.Sprintf("%s%s.json", opencodeAuthPrefix, slug)
 	}
 	id := strings.TrimSpace(fileName)
 	if id == "" {
 		id = strings.TrimSpace(path)
 	}
 	if id == "" {
-		id = opencodeGoAuthPrefix + "account.json"
+		id = opencodeAuthPrefix + "account.json"
 	}
 
 	storageMap := map[string]any{
