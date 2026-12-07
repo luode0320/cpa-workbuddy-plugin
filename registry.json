@@ -809,7 +809,7 @@
       "name": "OpenCode Provider",
       "description": "OpenCode Go / Go Plus provider for CLIProxyAPI: OAuth device-code login with automatic token refresh, 44-model catalog merged from live discovery and models.dev metadata, per-model native wire routing (OpenAI chat / OpenAI responses / Anthropic messages / Gemini), allowance telemetry with rolling 5h-weekly-monthly quota buckets, and a management dashboard for plan, quota and catalog.",
       "author": "luode0320 (cpa-workbuddy-plugin)",
-      "version": "1.0.12",
+      "version": "1.0.13",
       "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
       "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/OpenCodeGo.png",
       "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/opencode",
@@ -828,30 +828,30 @@
           {
             "goos": "linux",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/opencode-provider-v1.0.12/opencode-provider_1.0.12_linux_amd64.zip",
-            "sha256": "cbb8359990016a53d641d334f0414b440a2f7f9ed0c50147706c893f7ed55497",
-            "size": 5680133
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/opencode-provider-v1.0.13/opencode-provider_1.0.13_linux_amd64.zip",
+            "sha256": "72390d2f3c22e4c3a273d7e422d4bd0f32eeff16ec1eaa1159b25a1d134a8638",
+            "size": 5680635
           },
           {
             "goos": "linux",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/opencode-provider-v1.0.12/opencode-provider_1.0.12_linux_arm64.zip",
-            "sha256": "eb7ad53c3942b4de977f02fa16cc104056d90d260ce9b1028dbdaee84f206583",
-            "size": 5152549
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/opencode-provider-v1.0.13/opencode-provider_1.0.13_linux_arm64.zip",
+            "sha256": "4973afbff6bba455e56bebf0362b595b2a411666bfe177d18ec0ee53b1c5a776",
+            "size": 5152832
           },
           {
             "goos": "darwin",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/opencode-provider-v1.0.12/opencode-provider_1.0.12_darwin_amd64.zip",
-            "sha256": "11e821f976d56af15c0cc7468f9ad5c5d0a95319940c44841fac880fb0483ef2",
-            "size": 5441103
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/opencode-provider-v1.0.13/opencode-provider_1.0.13_darwin_amd64.zip",
+            "sha256": "66a74aa1d9e4bc0abae07e0ccc8c4d08b98396ac54147df67cde5d54a7086250",
+            "size": 5441481
           },
           {
             "goos": "windows",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/opencode-provider-v1.0.12/opencode-provider_1.0.12_windows_amd64.zip",
-            "sha256": "9a2a6ac2aa35a6c40c16b8209a57633a60309778a14be55af5a1ea1add6d0193",
-            "size": 5543625
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/opencode-provider-v1.0.13/opencode-provider_1.0.13_windows_amd64.zip",
+            "sha256": "268bcfa67d9b017fbae932a60bc7f87021fe3ffe38da29866880c1596b15a880",
+            "size": 5544611
           }
         ]
       }
