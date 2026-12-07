@@ -23,16 +23,19 @@ for a in d['assets']:
 while read -r id name; do
   echo "downloading $name"
   # Git Bash on Windows rewrites a bare "/x/y" curl argument into "C:/Program Files/Git/x/y",
-  # which silently turns the output name into "<name>_" (or fails outright).
-  # MSYS_NO_PATHCONV=1 is supposed to keep the API path verbatim but is not
-  # honoured in every Git-for-Windows build, so the trailing underscore is
-  # stripped afterwards rather than trusted.
+  # which silently turns the output name into "<name>_". MSYS_NO_PATHCONV=1 is
+  # honoured by some Git-for-Windows builds only, so the suffix is stripped in a
+  # separate pass below instead of relying on it.
   MSYS_NO_PATHCONV=1 curl -sL -H "Authorization: Bearer $TOK" -H "Accept: application/octet-stream" \
     "$API/releases/assets/$id" -o "$DEST/$name"
-  if [ -f "$DEST/${name}_" ]; then
-    mv "$DEST/${name}_" "$DEST/$name"
-  fi
 done < /tmp/ocg_assets.txt
+
+# Strip the trailing underscore the path rewrite leaves behind.
+shopt -s nullglob
+for f in "$DEST"/*_; do
+  mv -- "$f" "${f%_}"
+done
+shopt -u nullglob
 
 cd "$DEST"
 sha256sum -c checksums.txt
