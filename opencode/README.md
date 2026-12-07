@@ -146,6 +146,20 @@ plugins:
 上限表见 `quota_caps.go`，来源是 OpenCode 官方 Usage limits 文档。表中没有的模型
 不产生配额分组；免费模型显示为无限。
 
+**上限是「每模型」的，不能相加。** 把整张表求和当账号上限会得到 $1110 这种数字
+（$10/月 套餐），任何进度条都贴近 0%，看起来像"额度没统计"。控制台与面板都按
+模型分组展示，每条一行 5h / weekly / monthly。
+
+**用量与账号的关联键有两套拼写。** 执行器拿到的 `AuthID` 是凭据**文件名**
+（`opencode-provider-me@example.com.json`），而管理视图按下发的 `auth_index`
+（`7ee9d09062d15b19`）查询。只按后者匹配会永不为 0 —— 事件确实在累加，面板却全是
+0。`usageKeysForAuth` 用 30 秒 TTL 的 `host.auth.list` 缓存把两套拼写展开成别名集，
+查询任一侧都能命中；缓存让请求路径不必做宿主往返。
+
+用量计数落盘到 `/CLIProxyAPI/plugins/.opencode-provider-usage.json`（可用
+`OPENCODE_PROVIDER_STATE_FILE` 覆盖），否则每次热重载都会把面板清零。不要写进
+auth 目录：宿主会把那里的 `*.json` 当凭据扫出来。
+
 ## 许可
 
 MIT，随本仓库。上游版权归 esauvisky。

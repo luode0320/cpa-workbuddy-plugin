@@ -130,14 +130,15 @@ func TestBuildAccountWindowsMatchesOfficialShape(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	oldest := now.Add(-1 * time.Hour)
 	perModel := map[string]modelWindowUsage{
-		"grok-code": {
+		"deepseek-v4.1-flash": {
 			Allowance: [3]float64{0.26, 0.9, 2.2},
 			Oldest:    [3]time.Time{oldest, oldest, oldest},
+			Requests:  3,
 		},
 	}
-	// $10/month plan: each model has its own cap, so the account ceiling here is
-	// passed explicitly to keep the arithmetic obvious.
-	windows := buildAccountWindows(perModel, 20, now)
+	// deepseek-v4.1-flash is published at $100/month on the go plan, so the 5h
+	// window is $20 — the same number the upstream console prints.
+	windows := buildAccountWindows(perModel, "go", now)
 	if len(windows) != 3 {
 		t.Fatalf("windows = %d, want 3", len(windows))
 	}
@@ -147,7 +148,7 @@ func TestBuildAccountWindowsMatchesOfficialShape(t *testing.T) {
 		if w["label"] != wantLabels[i] {
 			t.Errorf("window %d label = %v, want %v", i, w["label"], wantLabels[i])
 		}
-		wantCap := 20 * wantShares[i]
+		wantCap := 100 * wantShares[i]
 		if got := w["cap"].(float64); got != round4(wantCap) {
 			t.Errorf("window %d cap = %v, want %v", i, got, wantCap)
 		}
@@ -156,9 +157,9 @@ func TestBuildAccountWindowsMatchesOfficialShape(t *testing.T) {
 			t.Errorf("window %d used_pct = %v out of range", i, usedPct)
 		}
 	}
-	// 0.26 against a 4.00 cap is 6.5%.
-	if got := windows[0]["used_pct"].(float64); got != 6.5 {
-		t.Errorf("5h used_pct = %v, want 6.5", got)
+	// $0.26 against the 5h share of a $100 model cap ($20) is 1.3%.
+	if got := windows[0]["used_pct"].(float64); got != 1.3 {
+		t.Errorf("5h used_pct = %v, want 1.3", got)
 	}
 	if got := windows[0]["reset_in_sec"].(int64); got != int64(4*time.Hour/time.Second) {
 		t.Errorf("5h reset_in_sec = %d, want 14400 (oldest event + 5h)", got)

@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -63,6 +65,142 @@ var (
 	usageEvents  []allowanceEvent
 	planByAuthID = make(map[string]string)
 )
+
+// Usage telemetry lives in memory, so every plugin reload started the panel at
+// $0 even though the account had been serving requests for hours — and a reload
+// happens on every deploy. The snapshot below makes the counters survive
+// `plugin hot reload`, which is the only restart this deployment performs.
+const (
+	usageStateVersion  = 1
+	usageStateFileName = ".opencode-provider-usage.json"
+	usageSaveInterval  = 5 * time.Second
+)
+
+type usageStateFile struct {
+	Version int              `json:"version"`
+	SavedAt time.Time        `json:"saved_at"`
+	Events  []allowanceEvent `json:"events"`
+}
+
+var (
+	usageStateOnce sync.Once
+	usageSaveMu    sync.Mutex
+	usageSavedAt   time.Time
+
+	// usageStatePathOverride points the snapshot at an explicit file; tests use
+	// it so a run never reads counters left behind by a previous one.
+	usageStatePathOverride string
+	// usagePersistenceEnabled is switched off by the unit-test reset helper:
+	// quota arithmetic is deterministic only with an empty accumulator.
+	usagePersistenceEnabled = true
+)
+
+// usageStatePath prefers an explicit override, then the bind-mounted plugins
+// directory (survives container recreation), then the container's writable
+// layer. The auth directory is deliberately never used: the host scans it for
+// *.json credentials and would surface this file as a phantom account.
+func usageStatePath() string {
+	if usageStatePathOverride != "" {
+		return usageStatePathOverride
+	}
+	if p := strings.TrimSpace(os.Getenv("OPENCODE_PROVIDER_STATE_FILE")); p != "" {
+		return p
+	}
+	for _, dir := range []string{"/CLIProxyAPI/plugins", "/root", os.TempDir()} {
+		if dir == "" {
+			continue
+		}
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			return filepath.Join(dir, usageStateFileName)
+		}
+	}
+	return filepath.Join(os.TempDir(), usageStateFileName)
+}
+
+// ensureUsageLoaded merges the persisted snapshot into memory exactly once.
+// Events older than the widest rolling window are dropped: they cannot
+// contribute to any of the three windows and would only grow the file.
+func ensureUsageLoaded() {
+	if !usagePersistenceEnabled {
+		return
+	}
+	usageStateOnce.Do(func() {
+		raw, errRead := os.ReadFile(usageStatePath())
+		if errRead != nil {
+			return
+		}
+		var state usageStateFile
+		if errUnmarshal := json.Unmarshal(raw, &state); errUnmarshal != nil {
+			logHost("warn", fmt.Sprintf("usage state: %s is unreadable (%v); starting empty", usageStatePath(), errUnmarshal))
+			return
+		}
+		cutoff := time.Now().UTC().Add(-rollingMonthWindow)
+		kept := make([]allowanceEvent, 0, len(state.Events))
+		for _, ev := range state.Events {
+			if ev.Timestamp.Before(cutoff) {
+				continue
+			}
+			kept = append(kept, ev)
+		}
+		if len(kept) > maxRecordedEvents {
+			kept = kept[len(kept)-maxRecordedEvents:]
+		}
+		if len(kept) == 0 {
+			return
+		}
+		usageMu.Lock()
+		usageEvents = append(kept, usageEvents...)
+		for _, ev := range kept {
+			if tier := normalizePlanTier(ev.BillingSource); tier != "" && ev.AuthID != "" {
+				planByAuthID[ev.AuthID] = tier
+			}
+		}
+		usageMu.Unlock()
+	})
+}
+
+// persistUsage snapshots the counters and writes them out, throttled so a burst
+// of streaming responses cannot turn into a burst of disk writes.
+func persistUsage(force bool) {
+	if !usagePersistenceEnabled {
+		return
+	}
+	usageMu.RLock()
+	events := append([]allowanceEvent(nil), usageEvents...)
+	usageMu.RUnlock()
+
+	usageSaveMu.Lock()
+	if !force && time.Since(usageSavedAt) < usageSaveInterval {
+		usageSaveMu.Unlock()
+		return
+	}
+	usageSavedAt = time.Now()
+	usageSaveMu.Unlock()
+
+	payload, errMarshal := json.Marshal(usageStateFile{
+		Version: usageStateVersion,
+		SavedAt: time.Now().UTC(),
+		Events:  events,
+	})
+	if errMarshal != nil {
+		logHost("warn", fmt.Sprintf("usage state: marshal failed: %v", errMarshal))
+		return
+	}
+	path := usageStatePath()
+	if errDir := os.MkdirAll(filepath.Dir(path), 0o755); errDir != nil {
+		logHost("warn", fmt.Sprintf("usage state: mkdir %s failed: %v", filepath.Dir(path), errDir))
+		return
+	}
+	tmp := path + ".tmp"
+	if errWrite := os.WriteFile(tmp, payload, 0o600); errWrite != nil {
+		logHost("warn", fmt.Sprintf("usage state: write %s failed: %v", tmp, errWrite))
+		return
+	}
+	if errRename := os.Rename(tmp, path); errRename != nil {
+		logHost("warn", fmt.Sprintf("usage state: rename to %s failed: %v", path, errRename))
+		_ = os.Remove(tmp)
+	}
+}
 
 type rpcQuotaFetchRequest struct {
 	pluginapi.QuotaFetchRequest
@@ -185,19 +323,29 @@ func commitUsage(authID, model string, sample openCodeUsageSample) {
 	if !sample.Recorded {
 		return
 	}
+	// Load before appending: persistence overwrites the file with the in-memory
+	// slice, so committing first would erase the restored history.
+	ensureUsageLoaded()
 	now := time.Now().UTC()
 	model = strings.TrimSpace(model)
 	if model == "" {
 		model = "unknown"
 	}
 
-	usageMu.Lock()
-	defer usageMu.Unlock()
-
 	if tier := normalizePlanTier(sample.BillingSource); tier != "" && strings.TrimSpace(authID) != "" {
-		planByAuthID[strings.TrimSpace(authID)] = tier
+		// Store the spelling telemetry actually uses. No host round-trip here:
+		// this runs on the request path, and reads resolve auth_index aliases
+		// through the cached list instead.
+		key := strings.TrimSpace(authID)
+		usageMu.Lock()
+		planByAuthID[key] = tier
+		planByAuthID[strings.TrimSuffix(key, ".json")] = tier
+		usageMu.Unlock()
 	}
 
+	// Persist outside the lock: the snapshot helper takes a read lock, and taking
+	// one while this goroutine still holds the write lock deadlocks.
+	usageMu.Lock()
 	usageEvents = append(usageEvents, allowanceEvent{
 		Timestamp:     now,
 		AuthID:        strings.TrimSpace(authID),
@@ -213,6 +361,8 @@ func commitUsage(authID, model string, sample openCodeUsageSample) {
 	if len(usageEvents) > maxRecordedEvents {
 		usageEvents = append([]allowanceEvent(nil), usageEvents[len(usageEvents)-maxRecordedEvents:]...)
 	}
+	usageMu.Unlock()
+	persistUsage(false)
 }
 
 var rollingWindows = [3]struct {
@@ -234,15 +384,80 @@ type modelWindowUsage struct {
 	OutTokens int64
 }
 
+// usageAuthKeyForRequest resolves the telemetry key of the credential a request
+// landed on, so quota.fetch reports precisely the windows for that account.
+func usageAuthKeyForRequest(req rpcQuotaFetchRequest) string {
+	if req.AuthID == "" {
+		return ""
+	}
+	entries, _, err := authListSnapshot()
+	if err != nil {
+		return req.AuthID
+	}
+	for _, entry := range entries {
+		if entry.AuthIndex == req.AuthID {
+			return usageAuthKey(entry)
+		}
+	}
+	return req.AuthID
+}
+
+// modelCap returns one model's published monthly allowance on a plan. Caps are
+// PER MODEL: summing them into a single account ceiling produced a number no
+// OpenCode console ever shows ($1110 for a $10/月 plan) and made every progress
+// bar read as ~0% however much was actually spent.
+func modelCap(tierID, model string) (float64, bool) {
+	if unlimitedModels[model] {
+		return 0, true
+	}
+	capVal, ok := monthlyCapByPlan[tierID][model]
+	return capVal, ok
+}
+
+// windowCaps describes the three rolling windows for one model. unbounded is
+// true for free models (no published cap, never quota-blocked).
+type windowCaps struct {
+	Caps      [3]float64
+	Unbounded bool
+}
+
+func capsForModel(tierID, model string) (windowCaps, bool) {
+	capVal, ok := modelCap(tierID, model)
+	if !ok {
+		return windowCaps{}, false
+	}
+	if unlimitedModels[model] {
+		return windowCaps{Unbounded: true}, true
+	}
+	var out windowCaps
+	for i := range rollingWindows {
+		out.Caps[i] = capVal * windowShareOfMonthly[i]
+	}
+	return out, true
+}
+
+// computeModelWindowTotals aggregates telemetry per model, scoped to authID.
+//
+// Telemetry keys credentials by file name while the panel addresses them by
+// auth_index, so a non-empty authID is expanded through usageKeysForAuth into
+// every accepted spelling. An empty authID means "unattributed" and keeps the
+// event visible in the global view.
 func computeModelWindowTotals(authID string, now time.Time) map[string]modelWindowUsage {
+	ensureUsageLoaded()
+	var accept map[string]bool
+	if strings.TrimSpace(authID) != "" {
+		accept = make(map[string]bool, 3)
+		for _, key := range usageKeysForAuth(authID) {
+			accept[key] = true
+		}
+	}
+
 	usageMu.RLock()
 	defer usageMu.RUnlock()
 
 	out := make(map[string]modelWindowUsage)
 	for _, ev := range usageEvents {
-		// An empty authID on either side means "unattributed": keep it visible in
-		// the global view instead of filtering it away.
-		if authID != "" && ev.AuthID != "" && ev.AuthID != authID {
+		if accept != nil && ev.AuthID != "" && !accept[ev.AuthID] {
 			continue
 		}
 		usage := out[ev.Model]
@@ -289,7 +504,7 @@ func handleQuotaFetch(raw []byte) ([]byte, error) {
 		return nil, errEnabled
 	}
 
-	perModel := computeModelWindowTotals(req.AuthID, now)
+	perModel := computeModelWindowTotals(usageAuthKeyForRequest(req), now)
 	groups := make([]pluginapi.QuotaGroup, 0, len(enabled))
 	for _, id := range enabled {
 		buckets, ok := buildModelBuckets(id, monthlyCaps, perModel[id], now)
@@ -350,9 +565,12 @@ func buildModelBuckets(id string, monthlyCaps map[string]float64, usage modelWin
 }
 
 func handleQuotaReset(_ []byte) ([]byte, error) {
+	ensureUsageLoaded()
 	usageMu.Lock()
 	usageEvents = nil
+	planByAuthID = make(map[string]string)
 	usageMu.Unlock()
+	persistUsage(true)
 	return okEnvelope(pluginapi.QuotaResetResponse{
 		Success: true,
 		Message: "Cleared tracked OpenCode Go usage counters",

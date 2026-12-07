@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -273,9 +274,7 @@ func buildAccountsView() map[string]any {
 		cred, _ := parseStoredCredential([]byte(entry.JSON))
 		tier := firstNonEmpty(normalizePlanTier(cred.Note), cred.Plan)
 		if tier == "" {
-			usageMu.RLock()
-			tier = planByAuthID[entry.AuthIndex]
-			usageMu.RUnlock()
+			tier = planForEntry(entry)
 		}
 		if tier == "" {
 			tier = currentConfig().Plan
@@ -294,10 +293,13 @@ func buildAccountsView() map[string]any {
 			requests += u.Requests
 		}
 		totalEvents += requests
-		// Monthly allowance is the sum of published caps, i.e. the account's
-		// theoretical ceiling on this plan.
+		// Monthly allowance is the sum of published caps. It is NOT a quota: the
+		// upstream counts each model against its own cap, so this number only
+		// feeds the pie chart that sizes the plan against everything in use.
 		ceiling := sumMonthlyCaps(monthlyCapByPlan[tierID])
 		rows = append(rows, map[string]any{
+			"usage_key":        usageAuthKey(entry),
+			"quota_groups":     buildModelQuotaGroups(perModel, tierID, now),
 			"auth_index":      entry.AuthIndex,
 			"auth_id":         entry.ID,
 			"name":            firstNonEmpty(cred.Email, entry.Label, entry.Name),
@@ -321,7 +323,7 @@ func buildAccountsView() map[string]any {
 			"spent_monthly":   round4(spentMonthly),
 			"monthly_ceiling": round4(ceiling),
 			"remaining_ratio": ratioRemaining(spentMonthly, ceiling),
-			"windows":         buildAccountWindows(perModel, ceiling, now),
+			"windows":         buildAccountWindows(perModel, tierID, now),
 		})
 	}
 	return map[string]any{
@@ -338,28 +340,46 @@ func buildAccountsView() map[string]any {
 }
 
 // buildAccountWindows condenses the per-model usage map into the three rolling
-// windows the panel draws. Each window cap is the published monthly ceiling
-// times its share, so the percentages stay comparable across accounts.
+// windows the panel draws.
+//
+// Caps are per model, exactly as the OpenCode console reports them, so one row
+// of the panel reads "$0.05 / $20.00" rather than a percentage of a fictional
+// account-wide sum of every model's allowance. The row's percentage is the
+// largest share any single model consumed, because that is the model that will
+// actually hit its limit first.
 //
 // reset_at follows the rolling semantics used by quota.fetch: a window frees up
 // when its oldest still-counted event ages out, so an idle account reports the
 // full window ahead instead of a meaningless epoch.
-func buildAccountWindows(perModel map[string]modelWindowUsage, monthlyCeiling float64, now time.Time) []map[string]any {
+func buildAccountWindows(perModel map[string]modelWindowUsage, tierID string, now time.Time) []map[string]any {
 	out := make([]map[string]any, 0, len(rollingWindows))
 	for i, w := range rollingWindows {
-		var used float64
+		var used, capTotal, maxPct float64
 		var oldest time.Time
-		for _, u := range perModel {
+		bounded := 0
+		unbounded := 0
+		models := 0
+		for model, u := range perModel {
 			used += u.Allowance[i]
+			models++
 			if !u.Oldest[i].IsZero() && (oldest.IsZero() || u.Oldest[i].Before(oldest)) {
 				oldest = u.Oldest[i]
 			}
+			caps, ok := capsForModel(tierID, model)
+			if !ok {
+				continue
+			}
+			if caps.Unbounded {
+				unbounded++
+				continue
+			}
+			bounded++
+			capTotal += caps.Caps[i]
+			if pct := u.Allowance[i] / caps.Caps[i] * 100; pct > maxPct {
+				maxPct = pct
+			}
 		}
-		capVal := monthlyCeiling * windowShareOfMonthly[i]
-		usedPct := 0.0
-		if capVal > 0 {
-			usedPct = math.Min(math.Max(used/capVal*100, 0), 100)
-		}
+		usedPct := math.Min(math.Max(maxPct, 0), 100)
 		resetAt := now.Add(w.dur)
 		if !oldest.IsZero() {
 			resetAt = oldest.Add(w.dur)
@@ -368,15 +388,93 @@ func buildAccountWindows(perModel map[string]modelWindowUsage, monthlyCeiling fl
 			"id":            w.name,
 			"label":         windowLabel(w.name),
 			"used":          round4(used),
-			"cap":           round4(capVal),
+			"cap":           round4(capTotal),
 			"used_pct":      round1(usedPct),
 			"remaining_pct": round1(100 - usedPct),
 			"reset_at":      resetAt.UTC().Format(time.RFC3339),
 			"reset_in_sec":  int64(resetAt.Sub(now).Seconds()),
-			"capped":        capVal > 0,
+			"capped":        bounded > 0,
+			"models":        models,
+			"bounded":       bounded,
+			"unbounded":     unbounded,
 		})
 	}
 	return out
+}
+
+// buildModelQuotaGroups renders the per-model rows the panel expands under an
+// account: one group per model with the three rolling windows, matching the
+// granularity of the upstream console ("DeepSeek V4.1 Flash  5h $0.05/$20.00").
+// Only models with observed spend are listed, plus free models that consumed
+// something; an account with 40 idle models would otherwise bury the live ones.
+func buildModelQuotaGroups(perModel map[string]modelWindowUsage, tierID string, now time.Time) []map[string]any {
+	models := make([]string, 0, len(perModel))
+	for model, u := range perModel {
+		if u.Requests == 0 {
+			continue
+		}
+		if _, ok := capsForModel(tierID, model); !ok {
+			continue
+		}
+		models = append(models, model)
+	}
+	sort.Strings(models)
+
+	groups := make([]map[string]any, 0, len(models))
+	for _, model := range models {
+		u := perModel[model]
+		caps, _ := capsForModel(tierID, model)
+		windows := make([]map[string]any, 0, len(rollingWindows))
+		for i, w := range rollingWindows {
+			capVal := caps.Caps[i]
+			usedPct := 0.0
+			if !caps.Unbounded && capVal > 0 {
+				usedPct = math.Min(math.Max(u.Allowance[i]/capVal*100, 0), 100)
+			}
+			resetAt := now.Add(w.dur)
+			if !u.Oldest[i].IsZero() {
+				resetAt = u.Oldest[i].Add(w.dur)
+			}
+			windows = append(windows, map[string]any{
+				"id":            w.name,
+				"label":         windowLabel(w.name),
+				"used":          round4(u.Allowance[i]),
+				"cap":           round4(capVal),
+				"used_pct":      round1(usedPct),
+				"remaining_pct": round1(100 - usedPct),
+				"reset_at":      resetAt.UTC().Format(time.RFC3339),
+				"reset_in_sec":  int64(resetAt.Sub(now).Seconds()),
+				"capped":        !caps.Unbounded && capVal > 0,
+				"unbounded":     caps.Unbounded,
+			})
+		}
+		groups = append(groups, map[string]any{
+			"model":    model,
+			"requests": u.Requests,
+			"peak_pct": round1(peakWindowUsage(caps, u)),
+			"unbounded": caps.Unbounded,
+			"windows":  windows,
+		})
+	}
+	return groups
+}
+
+// peakWindowUsage returns the most consumed share across the three windows for
+// one model, which is the honest headline number for that model.
+func peakWindowUsage(caps windowCaps, u modelWindowUsage) float64 {
+	if caps.Unbounded {
+		return 0
+	}
+	peak := 0.0
+	for i := range rollingWindows {
+		if caps.Caps[i] <= 0 {
+			continue
+		}
+		if pct := u.Allowance[i] / caps.Caps[i] * 100; pct > peak {
+			peak = pct
+		}
+	}
+	return peak
 }
 
 // windowLabel is the operator-facing name of each rolling window. The official
@@ -625,9 +723,15 @@ func handlePanelImport(req managementRequest) map[string]any {
 // -----------------------------------------------------------------------------
 
 func currentPlanForAuth(authIndex string) string {
+	keys := usageKeysForAuth(authIndex)
 	usageMu.RLock()
 	defer usageMu.RUnlock()
-	return planByAuthID[authIndex]
+	for _, key := range keys {
+		if tier := planByAuthID[key]; tier != "" {
+			return tier
+		}
+	}
+	return ""
 }
 
 func sumMonthlyCaps(caps map[string]float64) float64 {

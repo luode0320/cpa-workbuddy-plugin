@@ -4,6 +4,7 @@
 package main
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,11 @@ func resetUsageForTest() {
 	usageEvents = nil
 	planByAuthID = make(map[string]string)
 	usageMu.Unlock()
+	// Counter arithmetic is only reproducible with an empty accumulator, so the
+	// on-disk snapshot stays out of the way unless a test asks for it.
+	usagePersistenceEnabled = false
+	usageStatePathOverride = ""
+	usageStateOnce = sync.Once{}
 }
 
 func TestNormalizePlanTierSpellings(t *testing.T) {

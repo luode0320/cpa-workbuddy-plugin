@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginabi"
 )
@@ -133,6 +135,114 @@ func hostAuthGetJSON(authIndex string) (json.RawMessage, error) {
 // through that plugin's tile never reaches this one. The panel counts them
 // separately so "0 accounts" comes with an explanation instead of a mystery.
 const siblingOpenCodeProvider = "opencode-go"
+
+// usageAuthKey returns the key this credential is addressed by in usage
+// telemetry.
+//
+// The host reports UsageRecord.AuthID (and the pluginapi request AuthID) as the
+// credential FILE name, e.g. "opencode-provider-me@example.com.json". The
+// management views address the same credential by its opaque auth_index
+// ("7ee9d09062d15b19"). Querying an auth_index against telemetry therefore
+// matched nothing and every panel window rendered as $0 while the console showed
+// real spend. Both spellings are accepted so a host that switches to auth_index
+// keeps working.
+func usageAuthKey(entry hostAuthEntry) string {
+	name := baseName(firstNonEmpty(entry.Path, entry.Name))
+	name = strings.TrimSuffix(name, ".json")
+	if name == "" {
+		return entry.AuthIndex
+	}
+	// host.auth.list exposes the bare account name ("me@example.com"); the
+	// executor is handed the file name ("opencode-provider-me@example.com.json").
+	if !strings.HasPrefix(name, opencodeAuthPrefix) {
+		name = opencodeAuthPrefix + name
+	}
+	return name + ".json"
+}
+
+// cachedAuthEntries memoises host.auth.list for a few seconds.
+//
+// Usage reads happen on every panel refresh and on every quota.fetch, and a
+// commit path that called the host per request would put an RPC in front of
+// every inference call. The alias set changes only when a credential is added or
+// removed, so a short TTL is enough to keep the join correct.
+var (
+	authEntriesMu     sync.Mutex
+	authEntriesCached []hostAuthEntry
+	authEntriesAt     time.Time
+)
+
+const authEntriesTTL = 30 * time.Second
+
+func cachedAuthEntries() []hostAuthEntry {
+	authEntriesMu.Lock()
+	defer authEntriesMu.Unlock()
+	if time.Since(authEntriesAt) < authEntriesTTL {
+		return authEntriesCached
+	}
+	entries, err := hostAuthList()
+	if err != nil {
+		// Keep the previous snapshot: a transient host error must not silently
+		// collapse every account's usage to zero.
+		return authEntriesCached
+	}
+	authEntriesCached = entries
+	authEntriesAt = time.Now()
+	return entries
+}
+
+// planForEntry resolves the tier telemetry recorded for a credential. The map is
+// written with the auth file name, so an auth_index lookup has to go through the
+// alias set.
+func planForEntry(entry hostAuthEntry) string {
+	// Resolve aliases before locking: that path may talk to the host, and the
+	// usage lock must never be held across an RPC.
+	keys := usageKeysForAuth(entry.AuthIndex)
+	usageMu.RLock()
+	defer usageMu.RUnlock()
+	for _, key := range keys {
+		if tier := strings.TrimSpace(planByAuthID[key]); tier != "" {
+			return tier
+		}
+	}
+	return ""
+}
+
+// usageKeysForAuth lists every spelling an auth selector may arrive as, so a
+// lookup by auth_index or by file name both land on the same events.
+func usageKeysForAuth(authIndex string) []string {
+	authIndex = strings.TrimSpace(authIndex)
+	if authIndex == "" {
+		return nil
+	}
+	seen := map[string]bool{authIndex: true}
+	keys := []string{authIndex}
+	add := func(v string) {
+		v = strings.TrimSpace(v)
+		if v == "" || seen[v] {
+			return
+		}
+		seen[v] = true
+		keys = append(keys, v)
+	}
+	for _, entry := range cachedAuthEntries() {
+		if entry.AuthIndex != authIndex && entry.ID != authIndex && entry.Name != authIndex {
+			continue
+		}
+		add(entry.ID)
+		add(entry.Name)
+		add(usageAuthKey(entry))
+		if stem := strings.TrimSuffix(baseName(entry.Name), ".json"); stem != "" {
+			add(stem)
+			add(stem + ".json")
+			if !strings.HasPrefix(stem, opencodeAuthPrefix) {
+				add(opencodeAuthPrefix + stem)
+				add(opencodeAuthPrefix + stem + ".json")
+			}
+		}
+	}
+	return keys
+}
 
 // authListSnapshot returns this plugin's credentials plus the number of
 // sibling-plugin OpenCode credentials the host holds. One host round-trip

@@ -108,6 +108,14 @@ button:disabled{opacity:.5;cursor:default}
 .qbar i.err{background:var(--err)}
 .qbar i.none{background:var(--mut);opacity:.35}
 .qfoot{margin-top:6px;font-size:11px;color:var(--mut);font-variant-numeric:tabular-nums}
+/* one block per model: the upstream console groups caps by model, so the
+   panel needs a visible divider between groups, not just between windows */
+.qgroup{margin-top:14px;padding-top:12px;border-top:1px dashed var(--border)}
+.qgroup:first-child{margin-top:0;padding-top:0;border-top:0}
+.qghead{display:flex;align-items:baseline;gap:8px;margin-bottom:6px}
+.qgname{font-size:12px;font-weight:600;letter-spacing:.02em;color:var(--fg)}
+.qgtag{margin-left:auto;font-size:11px;color:var(--mut)}
+.qgroup .qrow{padding:10px 0}
 
 /* inline notice: explains why the account list can be empty even though the
    host already holds an OpenCode credential */
@@ -409,10 +417,16 @@ function loadAll(showToast) {
 function render(acc) {
   document.getElementById('ver').textContent = 'v' + (acc.version || (acc.config && acc.version) || '');
 
-  var totalSpent = 0, totalCeiling = 0, active = 0;
+  // Caps are per model, so an account-wide "remaining %" cannot be derived by
+  // dividing spend by the sum of every model's allowance — that produced a
+  // $1110 ceiling on a $10/month plan and a bar that never moved. The headline
+  // is therefore the tightest real window across the account's models.
+  var totalSpent = 0, peakPct = 0, active = 0;
   state.accounts.forEach(function (a) {
     totalSpent += Number(a.spent_monthly) || 0;
-    totalCeiling += Number(a.monthly_ceiling) || 0;
+    (a.windows || []).forEach(function (w) {
+      if (w.capped) { peakPct = Math.max(peakPct, Number(w.used_pct) || 0); }
+    });
     if (!a.disabled) { active++; }
   });
   var cat = acc.catalog || {};
@@ -420,9 +434,9 @@ function render(acc) {
   document.getElementById('tiles').innerHTML = [
     tile('账号', state.accounts.length, active + ' 个启用'),
     tile('模型', cat.models || 0, '目录 ' + (cat.last_fetch ? '已同步' : '未同步')),
-    tile('本月已用', fmtUsd(totalSpent), '上限 ' + fmtUsd(totalCeiling)),
-    tile('剩余比例', totalCeiling > 0 ? pct(Math.max(0, 1 - totalSpent / totalCeiling)) : '-',
-         '按已发布上限估算')
+    tile('本月已用', fmtUsd(totalSpent), '按各模型 allowance 累计'),
+    tile('最紧窗口', state.accounts.length ? peakPct.toFixed(0) + '%' : '-',
+         '5 小时 / 周 / 月 中占用最高者')
   ].join('');
 
   renderNotice(acc.foreign_accounts);
@@ -491,27 +505,6 @@ function fmtUsdShort(n) {
   return '$' + v.toFixed(2);
 }
 
-// windowList prefers the backend's pre-computed windows and falls back to
-// deriving them, so the panel keeps working against a host still running a
-// pre-1.0.7 build.
-function windowList(a) {
-  if (a.windows && a.windows.length) { return a.windows; }
-  var ceiling = Number(a.monthly_ceiling) || 0;
-  var specs = [
-    { id: '5h', label: '5 小时窗口', share: 0.2, spent: a.spent_5h },
-    { id: 'weekly', label: '每周窗口', share: 0.5, spent: a.spent_weekly },
-    { id: 'monthly', label: '每月窗口', share: 1.0, spent: a.spent_monthly }
-  ];
-  return specs.map(function (s) {
-    var cap = ceiling * s.share;
-    var used = Number(s.spent) || 0;
-    var pct = cap > 0 ? Math.min(100, used / cap * 100) : 0;
-    return {
-      id: s.id, label: s.label, used: used, cap: cap, capped: cap > 0,
-      used_pct: pct, remaining_pct: 100 - pct, reset_in_sec: null, reset_at: ''
-    };
-  });
-}
 
 function resetHint(w) {
   var raw = w.reset_in_sec;
@@ -552,8 +545,23 @@ function quotaRow(w) {
     '</div>' + body + '</div>';
 }
 
+// The upstream console groups allowance by model, because each model has its
+// own published cap: "$0.05 / $20.00" is meaningful, "$0.05 / $1110.00" is not.
+// Render the same grouping so the two consoles read alike.
 function quotaRows(a) {
-  return windowList(a).map(quotaRow).join('');
+  var groups = a.quota_groups || [];
+  if (!groups.length) {
+    return '<div class="qfoot" style="padding:8px 0 2px">该账号暂无用量记录。' +
+      '产生第一笔请求后，这里按模型显示 5 小时 / 每周 / 每月额度。</div>';
+  }
+  return groups.map(function (g) {
+    var tag = g.unbounded
+      ? '<span class="qgtag">不限量</span>'
+      : '<span class="qgtag">' + fmtNum(g.requests) + ' 次请求</span>';
+    return '<div class="qgroup"><div class="qghead">' +
+        '<span class="qgname">' + esc(g.model) + '</span>' + tag + '</div>' +
+        (g.windows || []).map(quotaRow).join('') + '</div>';
+  }).join('');
 }
 
 // renderNotice explains an empty account list when the host already holds an
