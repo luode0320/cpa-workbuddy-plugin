@@ -78,6 +78,12 @@ func TestPluginNameIsDistinctFromSibling(t *testing.T) {
 // TestPanelMenuIsDistinctFromSibling pins the sidebar label. The OAuth tile and
 // the sidebar entry are rendered by different code paths upstream, so fixing
 // the tile alone still left an "OpenCode Go" menu item pointing at this panel.
+//
+// The two labels are deliberately different strings: the sidebar is the short
+// product name an operator scans for, while the OAuth tile uses the provider id
+// so an authorising user can tell this implementation from the third-party
+// opencode-go-oauth plugin. Uniqueness against the sibling is the invariant that
+// actually prevents two indistinguishable entries.
 func TestPanelMenuIsDistinctFromSibling(t *testing.T) {
 	reg := managementRegistration()
 	if len(reg.Resources) != 1 {
@@ -87,8 +93,11 @@ func TestPanelMenuIsDistinctFromSibling(t *testing.T) {
 	if strings.EqualFold(menu, siblingPluginName) {
 		t.Errorf("menu label %q collides with the third-party plugin; the sidebar would show two OpenCode entries", menu)
 	}
-	if menu != pluginName {
-		t.Errorf("menu label %q should match pluginName %q so the console reads consistently", menu, pluginName)
+	if strings.Contains(strings.ToLower(menu), "provider") {
+		t.Errorf("menu label %q should read as the product name (%q), not the provider id", menu, "OpenCode")
+	}
+	if menu != "OpenCode" {
+		t.Errorf("menu label = %q, want %q", menu, "OpenCode")
 	}
 }
 

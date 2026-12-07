@@ -7,7 +7,7 @@
 set -uo pipefail
 
 PLUGIN_ID="opencode-provider"
-VERSION="1.0.11"
+VERSION="1.0.12"
 BASE="http://127.0.0.1:8317"
 CONTAINER="cli-proxy-api"
 

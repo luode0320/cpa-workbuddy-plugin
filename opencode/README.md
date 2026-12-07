@@ -14,7 +14,9 @@ provider。支持 OAuth 设备码登录、44 模型目录、四协议原生路�
 | 新增 `management.go` / `panel.go` / `panel.html` / `panel_accounts.go` | 上游无面板；本仓库其余插件均有管理面板 |
 | `enabledModelsForAuth` 在无分片时回退到完整目录 | 上游直接返回 error，导致 `quota.fetch` 400、配额面板空白 |
 | auth 文件名前缀改为独立常量 `opencodeAuthPrefix`（`opencode-provider-`） | 禁止由 `providerID` 派生；也不能复用上游的 `opencode-go-`，否则两个插件为同一账号算出同一个文件名，后登录的会覆盖前一个插件的凭据 |
-| 插件显示名改为 `OpenCode Provider` | 与第三方 `opencode-go-oauth`（显示名 `OpenCode Go`）同名时，宿主 OAuth 页会出现两个一模一样的「OpenCode Go」卡片，点谁都像进了对方。侧边栏菜单名同步改为 `OpenCode Provider`：OAuth 卡片与菜单由宿主两条不同渲染路径生成，只改一处仍会剩一个同名入口 |
+| 插件显示名改为 `opencode-provider` | 与第三方 `opencode-go-oauth`（显示名 `OpenCode Go`）同名时，宿主 OAuth 页会出现两个一模一样的「OpenCode Go」卡片，点谁都像进了对方。用 provider id 作显示名可彻底区分；侧边栏菜单单独叫 `OpenCode`（短名便于扫读）。OAuth 卡片与菜单由宿主两条不同渲染路径生成，**两处都要改**，只改一处仍会剩一个同名入口 |
+| 面板按 WorkBuddy 的版式词汇重写 | 两个插件同属一个产品：共用同一套主题 token、`.summary` 概览卡、`.grid` 账号卡、`.badge` 药丸、`.modal` 弹窗与右上角滑入 toast。早期版本自成一套 `.tiles/.tabs/.card .head`，视觉上与 WorkBuddy 明显割裂 |
+| 新增「测试模型」：按账号列模型并发一次真实推理 | 只看凭据能否解析不足以证明可用。测试走与客户端完全相同的执行器链路（`executeNonStream`），因此会计入真实用量；`/models?auth_index=` 只列该账号已启用的模型，避免测到未开通模型而误判为插件故障 |
 | 拒绝 `type: opencode-go` 的凭据 | 那是第三方插件的凭据类型，接受它等于抢别人的账号归属 |
 | `model.for_auth` 不再写入空分片 | 宿主收到空列表会注销该账号全部模型 |
 | 面板自取管理密钥（`deobfuscate` + 三级回退） | `/v0/management/*` 全部要求 `Authorization: Bearer <management key>`；面板不带密钥时每个请求 401，界面渲染正常但账号列表恒为空 —— 这是「插件识别不到授权账号」的头号假象 |
@@ -118,11 +120,11 @@ plugins:
 | `GET  /v0/management/plugins/opencode-provider/accounts` | 账号 + 配额摘要 |
 | `GET  /v0/management/plugins/opencode-provider/quota` | 三窗口配额明细 |
 | `GET  /v0/management/plugins/opencode-provider/usage` | 按模型的 token / 金额汇总 |
-| `GET  /v0/management/plugins/opencode-provider/models` | 模型目录 |
+| `GET  /v0/management/plugins/opencode-provider/models` | 模型目录；`?auth_index=` 只返回该账号已启用的模型（`auth_scoped` 标明是否真的收窄） |
 | `GET  /v0/management/plugins/opencode-provider/status` | 配置与目录新鲜度 |
 | `POST /v0/management/plugins/opencode-provider/refresh` | 强制刷新目录 |
 | `POST /v0/management/plugins/opencode-provider/plan` | 覆盖单账号档位 |
-| `POST /v0/management/plugins/opencode-provider/test-active` | 免费模型探活 |
+| `POST /v0/management/plugins/opencode-provider/test-active` | 传 `{auth_index, model}` 走执行器发一次真实推理（计入用量，返回 `success/elapsed/message`）；不传 `model` 时退化为免费模型探活并刷新档位 |
 | `POST /v0/management/plugins/opencode-provider/reset-usage` | 清零计数 |
 | `GET  /v0/resource/plugins/opencode-provider/panel` | 面板页面 |
 

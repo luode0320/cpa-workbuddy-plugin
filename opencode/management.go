@@ -11,6 +11,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -117,7 +118,7 @@ func managementRegistration() managementRegistrationResponse {
 			// read as this plugin, not as the upstream service: a console that
 			// also hosts the third-party opencode-go-oauth plugin would otherwise
 			// show two OpenCode entries and nobody can tell which one this is.
-			{Path: "/panel", Menu: "OpenCode Provider", Description: "OpenCode Provider dashboard: plan, rolling quota, model catalog."},
+			{Path: "/panel", Menu: "OpenCode", Description: "OpenCode dashboard: plan, rolling quota, model catalog, model test."},
 		},
 	}
 }
@@ -207,7 +208,7 @@ func handleManagement(raw []byte) ([]byte, error) {
 	case method == http.MethodGet && path == base+"/usage":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, usageSnapshot(queryAuthIndex(req))))
 	case method == http.MethodGet && path == base+"/models":
-		return okEnvelope(mgmtJSONResponse(http.StatusOK, buildModelsView()))
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, buildModelsView(queryAuthIndex(req))))
 	case method == http.MethodGet && path == base+"/status":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, buildStatusView()))
 	case method == http.MethodPost && path == base+"/refresh":
@@ -293,10 +294,11 @@ func buildAccountsView() map[string]any {
 			requests += u.Requests
 		}
 		totalEvents += requests
-		// Monthly allowance is the sum of published caps. It is NOT a quota: the
-		// upstream counts each model against its own cap, so this number only
-		// feeds the pie chart that sizes the plan against everything in use.
-		ceiling := sumMonthlyCaps(monthlyCapByPlan[tierID])
+		// Ceiling is the sum of the caps of the models that actually served this
+		// account, not the whole price list: adding 30 idle models to a $10 plan
+		// produced $1110 and made every percentage meaningless. Caps stay per
+		// model (see buildModelQuotaGroups); this figure only sizes the account.
+		ceiling := ceilingForModels(tierID, perModel)
 		rows = append(rows, map[string]any{
 			"usage_key":        usageAuthKey(entry),
 			"quota_groups":     buildModelQuotaGroups(perModel, tierID, now),
@@ -400,6 +402,23 @@ func buildAccountWindows(perModel map[string]modelWindowUsage, tierID string, no
 		})
 	}
 	return out
+}
+
+// ceilingForModels sums the published monthly caps of the models that saw usage.
+// Free models contribute nothing (they have no cap to exhaust).
+func ceilingForModels(tierID string, perModel map[string]modelWindowUsage) float64 {
+	var total float64
+	for model, u := range perModel {
+		if u.Requests == 0 {
+			continue
+		}
+		caps, ok := capsForModel(tierID, model)
+		if !ok || caps.Unbounded {
+			continue
+		}
+		total += caps.Caps[2]
+	}
+	return total
 }
 
 // buildModelQuotaGroups renders the per-model rows the panel expands under an
@@ -543,11 +562,27 @@ func buildQuotaView(authIndex string) map[string]any {
 	}
 }
 
-// buildModelsView flattens the catalog for the panel table.
-func buildModelsView() map[string]any {
+// buildModelsView flattens the catalog for the panel table. With authIndex it
+// narrows the list to the models the host enabled for that credential, which is
+// what the model-test dialog must offer: running a model the account does not
+// serve only produces "unknown provider for model ..." from upstream.
+func buildModelsView(authIndex string) map[string]any {
 	infos := currentCatalogModelInfos()
+	allowed := map[string]bool{}
+	scoped := false
+	if strings.TrimSpace(authIndex) != "" {
+		if ids, errEnabled := enabledModelsForAuth(authIndex); errEnabled == nil && len(ids) > 0 && len(ids) < len(infos) {
+			for _, id := range ids {
+				allowed[id] = true
+			}
+			scoped = true
+		}
+	}
 	rows := make([]map[string]any, 0, len(infos))
 	for _, info := range infos {
+		if scoped && !allowed[info.ID] {
+			continue
+		}
 		levels := []string{}
 		maxBudget := 0
 		if info.Thinking != nil {
@@ -566,8 +601,9 @@ func buildModelsView() map[string]any {
 		})
 	}
 	return map[string]any{
-		"models": rows,
-		"count":  len(rows),
+		"models":      rows,
+		"count":       len(rows),
+		"auth_scoped": scoped,
 	}
 }
 
@@ -640,15 +676,22 @@ func handlePanelPlan(req managementRequest) map[string]any {
 	return map[string]any{"success": true, "auth_index": authIndex, "plan": tier, "plan_label": planLabel}
 }
 
-// handlePanelTestActive verifies a credential with one minimal free-model call,
-// which also refreshes the detected tier. It reports the outcome instead of an
-// error so the panel can render a red row rather than a failed request.
+// handlePanelTestActive sends one real completion through the executor path for
+// the chosen model (body: {auth_index, model}). The request runs exactly like a
+// client call, so it is billed and recorded in usage like any other request.
+// Without a model it falls back to the tier probe, which also refreshes the
+// detected plan. Outcomes are reported as data, never as a transport error, so
+// the panel can render a failed row instead of a broken request.
 func handlePanelTestActive(req managementRequest) map[string]any {
 	var body map[string]any
 	if errUnmarshal := json.Unmarshal(req.Body, &body); errUnmarshal != nil {
 		return map[string]any{"success": false, "error": errUnmarshal.Error()}
 	}
 	authIndex := stringFromMap(body, "auth_index", "auth_id")
+	model := strings.TrimSpace(stringFromMap(body, "model"))
+	if model != "" {
+		return handleTestModelCall(authIndex, model, stringFromMap(body, "host_callback_id"))
+	}
 	entry, errFind := findAuthByIndex(authIndex)
 	if errFind != nil {
 		return map[string]any{"success": false, "error": errFind.Error()}
@@ -676,6 +719,58 @@ func handlePanelTestActive(req managementRequest) map[string]any {
 		"auth_index": entry.AuthIndex,
 		"plan":       tier,
 		"plan_label": planLabel,
+	}
+}
+
+// handleTestModelCall runs one minimal chat turn on model through the same
+// executor path a client request takes, so the result also lands in usage.
+// It reports the outcome as data: ok, elapsed and the model echo on success,
+// error on failure.
+func handleTestModelCall(authIndex, model, hostCallbackID string) map[string]any {
+	entry, errFind := findAuthByIndex(authIndex)
+	if errFind != nil {
+		return map[string]any{"success": false, "error": errFind.Error(), "model": model}
+	}
+	start := time.Now()
+	// Marshal instead of concatenating: model comes from the request body, and a
+	// quote in it would otherwise turn the probe into a malformed payload.
+	payload, errPayload := json.Marshal(map[string]any{
+		"model":      model,
+		"messages":   []map[string]any{{"role": "user", "content": "hi"}},
+		"max_tokens": 8,
+		"stream":     false,
+	})
+	if errPayload != nil {
+		return map[string]any{"success": false, "model": model, "error": errPayload.Error()}
+	}
+	call := rpcExecutorRequest{
+		ExecutorRequest: pluginapi.ExecutorRequest{
+			// The executor is handed the credential file name, while
+			// host.auth.list exposes the bare account name; usageAuthKey is the
+			// one place that reconciles the two, so a test call is recorded
+			// under the same key real traffic uses.
+			AuthID:          usageAuthKey(*entry),
+			AuthProvider:    providerID,
+			Model:           model,
+			Format:          "openai",
+			Payload:         payload,
+			OriginalRequest: payload,
+		},
+		HostCallbackID: hostCallbackID,
+	}
+	if _, errExec := executeNonStream(context.Background(), call); errExec != nil {
+		return map[string]any{
+			"success": false,
+			"model":   model,
+			"error":   fmt.Sprintf("测试失败 (模型: %s): %v", model, errExec),
+		}
+	}
+	elapsed := time.Since(start).Round(time.Millisecond)
+	return map[string]any{
+		"success": true,
+		"model":   model,
+		"elapsed": elapsed.String(),
+		"message": fmt.Sprintf("测试成功 (模型: %s, 耗时: %v)", model, elapsed),
 	}
 }
 

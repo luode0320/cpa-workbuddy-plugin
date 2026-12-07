@@ -89,13 +89,13 @@ const (
 	// auth file identity and the management panel path. It must be spelled
 	// character-for-character here and in management.go.
 	providerID = "opencode-provider"
-	// pluginName must stay unique across installed plugins: the management
-	// console labels each plugin-provided OAuth tile with this string (it has
-	// no per-entry display name on schema <= 6). It used to be "OpenCode Go",
-	// which is exactly what the third-party opencode-go-oauth plugin calls
-	// itself -- two identical tiles, and operators could not tell which one
-	// minted the credential they were authorising.
-	pluginName   = "OpenCode Provider"
+	// pluginName labels the OAuth tile on the console (schema <= 6 has no
+	// per-entry display name) and is also the sidebar brand, so it must stay
+	// unique across installed plugins and identical in both places. It used to
+	// be "OpenCode Go", which is what the third-party opencode-go-oauth plugin
+	// calls itself: two identical tiles and no way to tell which one minted the
+	// credential being authorised. The provider id keeps it unambiguous.
+	pluginName   = "opencode-provider"
 	pluginAuthor = "luode0320"
 	pluginRepo   = "https://github.com/luode0320/cpa-workbuddy-plugin"
 	pluginLogo   = "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/OpenCodeGo.png"

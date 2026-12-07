@@ -128,3 +128,42 @@ func TestSplitModelThinkingSuffix(t *testing.T) {
 		t.Fatal("model without a suffix must report has=false")
 	}
 }
+
+// TestModelsViewScopesToAuth is the guard for the model-test dialog: offering a
+// model the credential does not serve produces "unknown provider for model ..."
+// from upstream, which reads like a broken plugin. An unscoped request must
+// still return the full catalog so the catalog tab keeps working.
+func TestModelsViewScopesToAuth(t *testing.T) {
+	resetCatalogForTest()
+	full := buildModelsView("")
+	if full["auth_scoped"] != false {
+		t.Fatalf("unscoped view must not claim auth_scoped, got %v", full["auth_scoped"])
+	}
+	allRows := full["models"].([]map[string]any)
+	if len(allRows) < 2 {
+		t.Fatalf("catalog too small to test scoping: %d", len(allRows))
+	}
+	keepA, _ := allRows[0]["id"].(string)
+	keepB, _ := allRows[1]["id"].(string)
+
+	catalogMu.Lock()
+	enabledModelsByAuthID["auth-scoped"] = []string{keepA, keepB}
+	catalogMu.Unlock()
+
+	scoped := buildModelsView("auth-scoped")
+	if scoped["auth_scoped"] != true {
+		t.Fatalf("scoped view must report auth_scoped=true, got %v", scoped["auth_scoped"])
+	}
+	rows := scoped["models"].([]map[string]any)
+	if len(rows) != 2 {
+		t.Fatalf("scoped view returned %d models, want 2", len(rows))
+	}
+	seen := map[string]bool{}
+	for _, row := range rows {
+		id, _ := row["id"].(string)
+		seen[id] = true
+	}
+	if !seen[keepA] || !seen[keepB] {
+		t.Fatalf("scoped view dropped an enabled model: %v", seen)
+	}
+}

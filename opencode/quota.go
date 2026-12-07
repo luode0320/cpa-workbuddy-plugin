@@ -436,6 +436,70 @@ func capsForModel(tierID, model string) (windowCaps, bool) {
 	return out, true
 }
 
+// canonicalUsageKey folds whatever credential spelling telemetry used into the
+// one the panel joins on.
+//
+// Two things made the plain string comparison fail in production: the host
+// hands the executor the auth FILE name while management views use auth_index,
+// and some hosts append the credential's own id to the name
+// ("...codex-ac9....json"). The suffix is opaque, so every key is normalised
+// down to "<prefix><account>.json" before matching.
+func canonicalUsageKey(authID string) string {
+	key := baseName(strings.TrimSpace(authID))
+	key = strings.TrimSuffix(key, ".json")
+	if key == "" {
+		return ""
+	}
+	if !strings.HasPrefix(key, opencodeAuthPrefix) {
+		return key
+	}
+	key = strings.TrimPrefix(key, opencodeAuthPrefix)
+	if at := strings.LastIndex(key, "@"); at >= 0 {
+		if dash := strings.LastIndex(key, "-"); dash > at {
+			key = key[:dash]
+		}
+	}
+	return key
+}
+
+// usageAliasTable maps every spelling of a credential (file name, bare account,
+// auth_index) to its canonical form, so a lookup by any of them lands on the
+// same events.
+func usageAliasTable() map[string]string {
+	table := make(map[string]string)
+	for _, entry := range cachedAuthEntries() {
+		canonical := canonicalUsageKey(usageAuthKey(entry))
+		if canonical == "" {
+			continue
+		}
+		table[entry.AuthIndex] = canonical
+		table[entry.ID] = canonical
+		table[canonical] = canonical
+		for _, alias := range []string{usageAuthKey(entry), baseName(entry.Name), entry.Name + ".json"} {
+			if alias = strings.TrimSpace(alias); alias != "" {
+				table[alias] = canonical
+			}
+		}
+	}
+	return table
+}
+
+func resolveUsageKey(authID string, table map[string]string) string {
+	authID = strings.TrimSpace(authID)
+	if authID == "" {
+		return ""
+	}
+	if canonical, ok := table[authID]; ok {
+		return canonical
+	}
+	for candidate, canonical := range table {
+		if candidate != "" && strings.Contains(authID, candidate) {
+			return canonical
+		}
+	}
+	return canonicalUsageKey(authID)
+}
+
 // computeModelWindowTotals aggregates telemetry per model, scoped to authID.
 //
 // Telemetry keys credentials by file name while the panel addresses them by
@@ -444,12 +508,11 @@ func capsForModel(tierID, model string) (windowCaps, bool) {
 // event visible in the global view.
 func computeModelWindowTotals(authID string, now time.Time) map[string]modelWindowUsage {
 	ensureUsageLoaded()
-	var accept map[string]bool
+	// Resolve the requested credential to its canonical form before taking the
+	// usage lock: the alias table may consult the host.
+	want := ""
 	if strings.TrimSpace(authID) != "" {
-		accept = make(map[string]bool, 3)
-		for _, key := range usageKeysForAuth(authID) {
-			accept[key] = true
-		}
+		want = resolveUsageKey(authID, usageAliasTable())
 	}
 
 	usageMu.RLock()
@@ -457,7 +520,7 @@ func computeModelWindowTotals(authID string, now time.Time) map[string]modelWind
 
 	out := make(map[string]modelWindowUsage)
 	for _, ev := range usageEvents {
-		if accept != nil && ev.AuthID != "" && !accept[ev.AuthID] {
+		if want != "" && ev.AuthID != "" && canonicalUsageKey(ev.AuthID) != want {
 			continue
 		}
 		usage := out[ev.Model]
