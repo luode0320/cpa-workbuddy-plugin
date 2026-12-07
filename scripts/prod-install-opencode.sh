@@ -31,11 +31,22 @@ echo "install http=${CODE}"
 head -c 600 /tmp/ocg_install.json; echo
 
 echo "--- 1b) 安装是否触发了加载（关键判据）---"
-# 宿主 install 只落盘不加载，registered 必须重启容器后才为 true。
-# 这一行决定是否还需要一步 docker restart。
+# 宿主的行为：第一次把某个新版本装上只落盘，不动正在运行的实例；随后
+# 再执行一次同样的 install（幂等）才会走 plugin loaded -> hot reloaded。
+# 因此这里不急着重启容器，先补一次幂等安装把加载逼出来。
+LOADED=$(docker logs --since 2m "$CONTAINER" 2>&1 \
+  | grep -iE "plugin loaded" | grep -i "${PLUGIN_ID}" | tail -1)
+if [ -z "${LOADED}" ]; then
+  echo "未加载 -> 补一次幂等 install"
+  curl -s -o /dev/null -X POST \
+    -H "Authorization: Bearer ${KEY}" \
+    -H 'Content-Type: application/json' \
+    "${BASE}/v0/management/plugin-store/${PLUGIN_ID}/install"
+  sleep 6
+fi
 docker logs --since 3m "$CONTAINER" 2>&1 \
-  | grep -iE "plugin loaded|plugin registered" | grep -i "${PLUGIN_ID}" | tail -3
-echo "(空 = 未加载，需要重启容器)"
+  | grep -iE "plugin loaded|plugin registered|hot reloaded" | grep -i "${PLUGIN_ID}" | tail -3
+echo "(仍为空 = 连幂等安装都没触发，才需要重启容器)"
 
 echo "--- 2) plugin list (按 path 判定已加载) ---"
 curl -s -H "Authorization: Bearer ${KEY}" "${BASE}/v0/management/plugins" \
