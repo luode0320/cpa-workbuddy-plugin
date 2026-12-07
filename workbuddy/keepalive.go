@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -64,6 +65,31 @@ func isSessionDeadError(msg string) bool {
 	return false
 }
 
+// refreshHeaders populates the upstream token/refresh request headers so they
+// match the real WorkBuddy client (including per-account stable device headers
+// and realm-appropriate Origin/Referer) without leaking third-party plugin IDs.
+func refreshHeaders(req *http.Request, sa *storedAuth) {
+	commonHeaders(req)
+	origin := originRefererFor(sa)
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Referer", origin+"/")
+	req.Header.Set("X-Refresh-Token", sa.Auth.RefreshToken)
+	req.Header.Set("X-Product", "SaaS")
+	req.Header.Set("X-IDE-Type", ideNameHeaderValue)
+	req.Header.Set("X-IDE-Name", ideNameHeaderValue)
+	req.Header.Set("X-Auth-Refresh-Source", strings.ToLower(ideNameHeaderValue))
+	injectAccountDeviceHeaders(req, sa)
+	if sa.Account.UID != "" {
+		req.Header.Set("X-User-Id", sa.Account.UID)
+	}
+	if sa.Account.EnterpriseID != "" {
+		req.Header.Set("X-Enterprise-Id", sa.Account.EnterpriseID)
+	}
+	if sa.Auth.Domain != "" {
+		req.Header.Set("X-Domain", sa.Auth.Domain)
+	}
+}
+
 // refreshCall posts to the upstream token/refresh endpoint and returns the
 // decoded envelope data plus the raw body (raw needed for error classification
 // — doJSON collapses 4xx bodies into "http_error: upstream NNN" and drops the
@@ -76,12 +102,7 @@ func refreshCall(sa *storedAuth) (json.RawMessage, []byte, int, error) {
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	commonHeaders(req)
-	req.Header.Set("X-Refresh-Token", sa.Auth.RefreshToken)
-	if sa.Account.EnterpriseID != "" {
-		req.Header.Set("X-Enterprise-Id", sa.Account.EnterpriseID)
-	}
-	req.Header.Set("X-Auth-Refresh-Source", providerName)
+	refreshHeaders(req, sa)
 	resp, err := hostHTTPDo(req)
 	if err != nil {
 		return nil, nil, 0, err
@@ -100,6 +121,214 @@ func refreshCall(sa *storedAuth) (json.RawMessage, []byte, int, error) {
 	return env.Data, raw, resp.StatusCode, nil
 }
 
+// refreshCallFn is a test seam for refreshCall.
+var refreshCallFn = refreshCall
+
+type refreshFlight struct {
+	done   chan struct{}
+	tokens storedTokens
+	status int
+	raw    []byte
+	err    error
+}
+
+type refreshedRecord struct {
+	prevRefreshToken string
+	tokens           storedTokens
+	at               time.Time
+}
+
+var (
+	refreshFlightMu      sync.Mutex
+	refreshFlights       = make(map[string]*refreshFlight)
+	latestRefreshedByKey = make(map[string]refreshedRecord)
+)
+
+func resetRefreshSingleFlightForTest() {
+	refreshFlightMu.Lock()
+	refreshFlights = make(map[string]*refreshFlight)
+	latestRefreshedByKey = make(map[string]refreshedRecord)
+	refreshFlightMu.Unlock()
+}
+
+func refreshAccountKey(sa *storedAuth, authIndex, authID string) string {
+	if sa != nil {
+		if uid := strings.TrimSpace(sa.Account.UID); uid != "" {
+			return "uid:" + uid
+		}
+	}
+	if idx := strings.TrimSpace(authIndex); idx != "" {
+		return "idx:" + idx
+	}
+	if id := strings.TrimSpace(authID); id != "" {
+		return "id:" + id
+	}
+	if sa != nil && strings.TrimSpace(sa.Auth.RefreshToken) != "" {
+		return "rt:" + strings.TrimSpace(sa.Auth.RefreshToken)
+	}
+	return "unknown"
+}
+
+func cloneStoredAuth(sa *storedAuth) *storedAuth {
+	if sa == nil {
+		return &storedAuth{}
+	}
+	cp := *sa
+	return &cp
+}
+
+func applyRefreshedTokens(old storedTokens, tok tokenData) storedTokens {
+	updated := old
+	updated.AccessToken = tok.AccessToken
+	if tok.RefreshToken != "" {
+		updated.RefreshToken = tok.RefreshToken
+	}
+	if tok.Domain != "" {
+		updated.Domain = tok.Domain
+	}
+	var newExp int64
+	if tok.ExpiresIn > 0 {
+		newExp = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).Unix()
+	}
+	updated.ExpiresAt = preserveExpiry(newExp, old.ExpiresAt)
+	return updated
+}
+
+func readStoredAuthFromPath(path string) (*storedAuth, error) {
+	path = strings.TrimSpace(path)
+	if !isSafeWorkbuddyAuthPath(path) {
+		return nil, fmt.Errorf("unsafe auth path")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return parseStored(raw)
+}
+
+// refreshTokensSingleFlight deduplicates concurrent token refresh attempts for
+// the same account across both keepalive (POST /keepalive) and host-triggered
+// MethodAuthRefresh (handleRefreshAuth). Because WorkBuddy/Keycloak rotates
+// refresh tokens on single use and revokes the entire offline session (12153)
+// if a spent refresh token is replayed, this guard:
+//  1. Returns cached rotated tokens immediately if the caller presents an older
+//     refreshToken that this process already rotated (covering the async
+//     file-watcher reload window after persistAuthDirect).
+//  2. Serializes concurrent callers on one in-flight upstream call per account.
+//  3. Checks disk via readDiskFn before calling upstream and again on 12153,
+//     adopting newer tokens rotated by another process/writer instead of
+//     replaying a spent refresh token.
+func refreshTokensSingleFlight(
+	key string,
+	sa *storedAuth,
+	readDiskFn func() (*storedAuth, error),
+	adoptOnDiskPreChange bool,
+) (storedTokens, int, []byte, error) {
+	if sa == nil || strings.TrimSpace(sa.Auth.RefreshToken) == "" {
+		return storedTokens{}, 0, nil, fmt.Errorf("no refreshToken")
+	}
+	callerRT := sa.Auth.RefreshToken
+
+	refreshFlightMu.Lock()
+	if rec, ok := latestRefreshedByKey[key]; ok {
+		if rec.prevRefreshToken != "" &&
+			rec.prevRefreshToken == callerRT &&
+			rec.tokens.AccessToken != "" &&
+			rec.tokens.RefreshToken != callerRT {
+			refreshFlightMu.Unlock()
+			return rec.tokens, http.StatusOK, nil, nil
+		}
+	}
+	if existing, ok := refreshFlights[key]; ok {
+		refreshFlightMu.Unlock()
+		<-existing.done
+		return existing.tokens, existing.status, existing.raw, existing.err
+	}
+	flight := &refreshFlight{done: make(chan struct{})}
+	refreshFlights[key] = flight
+	refreshFlightMu.Unlock()
+
+	defer func() {
+		refreshFlightMu.Lock()
+		delete(refreshFlights, key)
+		refreshFlightMu.Unlock()
+		close(flight.done)
+	}()
+
+	reqSA := cloneStoredAuth(sa)
+	if readDiskFn != nil {
+		if diskSA, derr := readDiskFn(); derr == nil && diskSA != nil {
+			diskRT := strings.TrimSpace(diskSA.Auth.RefreshToken)
+			if diskRT != "" && diskRT != reqSA.Auth.RefreshToken {
+				if adoptOnDiskPreChange && strings.TrimSpace(diskSA.Auth.AccessToken) != "" {
+					flight.tokens = diskSA.Auth
+					flight.status = http.StatusOK
+					refreshFlightMu.Lock()
+					latestRefreshedByKey[key] = refreshedRecord{
+						prevRefreshToken: callerRT,
+						tokens:           diskSA.Auth,
+						at:               time.Now(),
+					}
+					refreshFlightMu.Unlock()
+					return flight.tokens, flight.status, nil, nil
+				}
+				reqSA.Auth = diskSA.Auth
+			}
+		}
+	}
+
+	sentRT := reqSA.Auth.RefreshToken
+	data, raw, status, err := refreshCallFn(reqSA)
+	if err != nil {
+		if status != http.StatusTooManyRequests &&
+			status < 500 &&
+			(isSessionDeadError(string(raw)) || isSessionDeadError(err.Error())) &&
+			readDiskFn != nil {
+			if diskSA, derr := readDiskFn(); derr == nil && diskSA != nil {
+				diskRT := strings.TrimSpace(diskSA.Auth.RefreshToken)
+				if diskRT != "" && diskRT != sentRT && strings.TrimSpace(diskSA.Auth.AccessToken) != "" {
+					flight.tokens = diskSA.Auth
+					flight.status = http.StatusOK
+					refreshFlightMu.Lock()
+					latestRefreshedByKey[key] = refreshedRecord{
+						prevRefreshToken: sentRT,
+						tokens:           diskSA.Auth,
+						at:               time.Now(),
+					}
+					refreshFlightMu.Unlock()
+					return flight.tokens, flight.status, nil, nil
+				}
+			}
+		}
+		flight.status = status
+		flight.raw = raw
+		flight.err = err
+		return storedTokens{}, status, raw, err
+	}
+
+	var tok tokenData
+	if err := json.Unmarshal(data, &tok); err != nil || tok.AccessToken == "" {
+		flight.status = status
+		flight.raw = raw
+		flight.err = fmt.Errorf("refresh_failed: no accessToken in response")
+		return storedTokens{}, status, raw, flight.err
+	}
+	updated := applyRefreshedTokens(reqSA.Auth, tok)
+	flight.tokens = updated
+	flight.status = status
+	flight.raw = raw
+
+	refreshFlightMu.Lock()
+	latestRefreshedByKey[key] = refreshedRecord{
+		prevRefreshToken: sentRT,
+		tokens:           updated,
+		at:               time.Now(),
+	}
+	refreshFlightMu.Unlock()
+
+	return updated, status, raw, nil
+}
+
 // refreshOneAuth refreshes the access token for a single workbuddy auth and
 // persists the result. Returns a short status string for logging/tests.
 func refreshOneAuth(authIndex, authID string) (string, error) {
@@ -111,13 +340,20 @@ func refreshOneAuth(authIndex, authID string) (string, error) {
 		return "skipped", fmt.Errorf("no refreshToken")
 	}
 
-	data, raw, status, err := refreshCall(sa)
+	key := refreshAccountKey(sa, authIndex, authID)
+	readDisk := func() (*storedAuth, error) {
+		return hostAuthGet(authIndex)
+	}
+	updated, status, raw, err := refreshTokensSingleFlight(key, sa, readDisk, false)
 	if err != nil {
+		if status == http.StatusTooManyRequests {
+			return "rate-limited", fmt.Errorf("refresh rate-limited (HTTP 429): %s", truncateRedacted(err.Error(), 120))
+		}
 		msg := string(raw)
-		if status == 401 && isSessionDeadError(msg) {
+		if status < 500 && (isSessionDeadError(msg) || isSessionDeadError(err.Error())) {
 			// Upstream killed the offline session: refresh token is dead and
-			// every API call for this account will 401. Flag disabled so the
-			// scheduler stops routing traffic to it until manual re-login.
+			// every API call for this account will 401. Flag note so the
+			// keepalive helper and operator see re-login is required.
 			if derr := markSessionDead(authIndex, authID, sa); derr != nil {
 				return "session-dead", fmt.Errorf("session dead; flag failed: %v", derr)
 			}
@@ -126,21 +362,7 @@ func refreshOneAuth(authIndex, authID string) (string, error) {
 		return "failed", fmt.Errorf("refresh rejected (HTTP %d): %s", status, truncateRedacted(err.Error(), 120))
 	}
 
-	var tok tokenData
-	if err := json.Unmarshal(data, &tok); err != nil || tok.AccessToken == "" {
-		return "failed", fmt.Errorf("refresh_failed: no accessToken in response")
-	}
-	sa.Auth.AccessToken = tok.AccessToken
-	if tok.RefreshToken != "" {
-		sa.Auth.RefreshToken = tok.RefreshToken
-	}
-	if tok.Domain != "" {
-		sa.Auth.Domain = tok.Domain
-	}
-	sa.Auth.ExpiresAt = preserveExpiry(
-		time.Now().Add(time.Duration(tok.ExpiresIn)*time.Second).Unix(),
-		sa.Auth.ExpiresAt,
-	)
+	sa.Auth = updated
 	if err := persistAuthTokens(authIndex, sa); err != nil {
 		return "error", fmt.Errorf("persist: %w", err)
 	}
