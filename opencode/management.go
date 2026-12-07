@@ -270,7 +270,7 @@ func buildAccountsView() map[string]any {
 	rows := make([]map[string]any, 0, len(entries))
 	var totalEvents int
 	for _, entry := range entries {
-		cred, _ := parseStoredCredential(entry.JSON)
+		cred, _ := parseStoredCredential([]byte(entry.JSON))
 		tier := firstNonEmpty(normalizePlanTier(cred.Note), cred.Plan)
 		if tier == "" {
 			usageMu.RLock()
@@ -402,7 +402,7 @@ func buildQuotaView(authIndex string) map[string]any {
 	tier := currentConfig().Plan
 	if strings.TrimSpace(authIndex) != "" {
 		if entry, err := findAuthByIndex(authIndex); err == nil {
-			cred, _ := parseStoredCredential(entry.JSON)
+			cred, _ := parseStoredCredential([]byte(entry.JSON))
 			tier = firstNonEmpty(normalizePlanTier(cred.Note), cred.Plan, currentPlanForAuth(authIndex), tier)
 		}
 	}
@@ -555,7 +555,7 @@ func handlePanelTestActive(req managementRequest) map[string]any {
 	if errFind != nil {
 		return map[string]any{"success": false, "error": errFind.Error()}
 	}
-	cred, okParse := parseStoredCredential(entry.JSON)
+	cred, okParse := parseStoredCredential([]byte(entry.JSON))
 	if !okParse {
 		return map[string]any{"success": false, "error": "credential is not parseable"}
 	}

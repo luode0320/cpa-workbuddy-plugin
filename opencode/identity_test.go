@@ -167,17 +167,25 @@ func TestBuildAccountWindowsMatchesOfficialShape(t *testing.T) {
 
 // TestAuthListSnapshotCountsForeignCredentials covers the panel banner: a
 // credential minted by the sibling plugin must be counted, never listed.
+//
+// It also asserts the payload backfill: host.auth.list returns metadata only, so
+// an account whose body never arrives would render with no email and no plan.
 func TestAuthListSnapshotCountsForeignCredentials(t *testing.T) {
 	previous := hostCallHook
 	t.Cleanup(func() { hostCallHook = previous })
 	hostCallHook = func(method string, payload any) (json.RawMessage, error) {
-		if method != pluginabi.MethodHostAuthList {
-			t.Fatalf("unexpected host call %s", method)
-		}
-		return json.RawMessage(`{"auths":[
-			{"auth_index":"1","name":"ours","provider":"` + providerID + `","label":"me@example.com"},
-			{"auth_index":"2","name":"theirs","provider":"` + siblingOpenCodeProvider + `","label":"me@example.com"}
+		switch method {
+		case pluginabi.MethodHostAuthList:
+			return json.RawMessage(`{"files":[
+			{"auth_index":"1","name":"opencode-provider-a@example.com","type":"` + providerID + `","provider":"` + providerID + `","label":"a@example.com"},
+			{"auth_index":"2","name":"opencode-go-b@example.com","type":"` + siblingOpenCodeProvider + `","provider":"` + siblingOpenCodeProvider + `","label":"b@example.com"}
 		]}`), nil
+		case pluginabi.MethodHostAuthGet:
+			return json.RawMessage(`{"auth_index":"1","name":"opencode-provider-a@example.com","json":{"type":"` + providerID + `","access_token":"tok","email":"a@example.com","note":"max"}}`), nil
+		default:
+			t.Fatalf("unexpected host call %s", method)
+			return nil, nil
+		}
 	}
 
 	ours, foreign, err := authListSnapshot()
@@ -189,5 +197,83 @@ func TestAuthListSnapshotCountsForeignCredentials(t *testing.T) {
 	}
 	if foreign != 1 {
 		t.Errorf("foreign = %d, want 1", foreign)
+	}
+	cred, okParse := parseStoredCredential([]byte(ours[0].JSON))
+	if !okParse || cred.Email != "a@example.com" {
+		t.Fatalf("credential body = %s (parsed=%v); host.auth.get backfill missing", ours[0].JSON, okParse)
+	}
+}
+
+// TestHostAuthListReadsHostFilesEnvelope pins the response key. The host answers
+// {"files":[...]}; decoding into any other key succeeds silently and yields an
+// empty list, which is exactly how the panel reported zero accounts while the
+// console listed one credential.
+func TestHostAuthListReadsHostFilesEnvelope(t *testing.T) {
+	previous := hostCallHook
+	t.Cleanup(func() { hostCallHook = previous })
+	hostCallHook = func(method string, payload any) (json.RawMessage, error) {
+		return json.RawMessage(`{"files":[{"auth_index":"7","name":"opencode-provider-x@example.com","provider":"` + providerID + `"}]}`), nil
+	}
+
+	entries, err := hostAuthList()
+	if err != nil {
+		t.Fatalf("hostAuthList: %v", err)
+	}
+	if len(entries) != 1 || entries[0].AuthIndex != "7" {
+		t.Fatalf("entries = %+v, want the single files[] element", entries)
+	}
+}
+
+// TestHostAuthListRejectsUnknownEnvelope locks the anti-silent-failure rule: an
+// envelope this plugin does not understand must surface as an error, because an
+// empty account list is otherwise indistinguishable from zero credentials.
+func TestHostAuthListRejectsUnknownEnvelope(t *testing.T) {
+	previous := hostCallHook
+	t.Cleanup(func() { hostCallHook = previous })
+	hostCallHook = func(method string, payload any) (json.RawMessage, error) {
+		return json.RawMessage(`{"entries":[{"auth_index":"7"}]}`), nil
+	}
+
+	if _, err := hostAuthList(); err == nil {
+		t.Fatal("hostAuthList accepted an unknown envelope; it must report the key mismatch")
+	}
+}
+
+// TestFindAuthByIndexBackfillsOnlyTheTarget keeps the console's per-credential
+// quota path cheap: the host asks once per account, so resolving one index must
+// not fetch every account's body.
+func TestFindAuthByIndexBackfillsOnlyTheTarget(t *testing.T) {
+	previous := hostCallHook
+	t.Cleanup(func() { hostCallHook = previous })
+	var getCalls []string
+	hostCallHook = func(method string, payload any) (json.RawMessage, error) {
+		switch method {
+		case pluginabi.MethodHostAuthList:
+			return json.RawMessage(`{"files":[
+			{"auth_index":"1","name":"opencode-provider-a@example.com","provider":"` + providerID + `"},
+			{"auth_index":"2","name":"opencode-provider-b@example.com","provider":"` + providerID + `"}
+		]}`), nil
+		case pluginabi.MethodHostAuthGet:
+			req, _ := payload.(map[string]any)
+			if index, _ := req["auth_index"].(string); index != "" {
+				getCalls = append(getCalls, index)
+				return json.RawMessage(`{"auth_index":"` + index + `","json":{"type":"` + providerID + `","email":"` + index + `@example.com"}}`), nil
+			}
+			return nil, nil
+		default:
+			t.Fatalf("unexpected host call %s", method)
+			return nil, nil
+		}
+	}
+
+	entry, err := findAuthByIndex("2")
+	if err != nil {
+		t.Fatalf("findAuthByIndex: %v", err)
+	}
+	if entry.AuthIndex != "2" {
+		t.Fatalf("auth_index = %q, want 2", entry.AuthIndex)
+	}
+	if len(getCalls) != 1 || getCalls[0] != "2" {
+		t.Fatalf("host.auth.get calls = %v, want exactly [2]", getCalls)
 	}
 }

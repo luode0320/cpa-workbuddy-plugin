@@ -8,7 +8,7 @@
 package main
 
 // version is set at link time by the release pipeline.
-var version = "1.0.9"
+var version = "1.0.10"
 
 // pluginVersion returns the effective build version.
 func pluginVersion() string {
