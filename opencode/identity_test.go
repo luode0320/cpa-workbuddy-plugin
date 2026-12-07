@@ -75,6 +75,23 @@ func TestPluginNameIsDistinctFromSibling(t *testing.T) {
 	}
 }
 
+// TestPanelMenuIsDistinctFromSibling pins the sidebar label. The OAuth tile and
+// the sidebar entry are rendered by different code paths upstream, so fixing
+// the tile alone still left an "OpenCode Go" menu item pointing at this panel.
+func TestPanelMenuIsDistinctFromSibling(t *testing.T) {
+	reg := managementRegistration()
+	if len(reg.Resources) != 1 {
+		t.Fatalf("resources = %d, want exactly 1 panel entry", len(reg.Resources))
+	}
+	menu := reg.Resources[0].Menu
+	if strings.EqualFold(menu, siblingPluginName) {
+		t.Errorf("menu label %q collides with the third-party plugin; the sidebar would show two OpenCode entries", menu)
+	}
+	if menu != pluginName {
+		t.Errorf("menu label %q should match pluginName %q so the console reads consistently", menu, pluginName)
+	}
+}
+
 // TestAuthPrefixDoesNotOverlapSibling is the credential-ownership lock.
 //
 // Both plugins built "opencode-go-<email>.json" for the same account, so the

@@ -112,7 +112,11 @@ func managementRegistration() managementRegistrationResponse {
 			{Method: http.MethodPost, Path: base + "/reset-usage", Description: "Clear the in-memory allowance counters."},
 		},
 		Resources: []resourceRoute{
-			{Path: "/panel", Menu: "OpenCode Go", Description: "OpenCode Go dashboard: plan, rolling quota, model catalog."},
+			// The menu label is what the operator clicks in the sidebar. It must
+			// read as this plugin, not as the upstream service: a console that
+			// also hosts the third-party opencode-go-oauth plugin would otherwise
+			// show two OpenCode entries and nobody can tell which one this is.
+			{Path: "/panel", Menu: "OpenCode Provider", Description: "OpenCode Provider dashboard: plan, rolling quota, model catalog."},
 		},
 	}
 }
