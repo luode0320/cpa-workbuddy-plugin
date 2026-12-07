@@ -571,11 +571,20 @@ func buildModelsView(authIndex string) map[string]any {
 	allowed := map[string]bool{}
 	scoped := false
 	if strings.TrimSpace(authIndex) != "" {
-		if ids, errEnabled := enabledModelsForAuth(authIndex); errEnabled == nil && len(ids) > 0 && len(ids) < len(infos) {
+		// enabledModelsByAuthID is keyed by the credential file name (what the
+		// executor receives), while the panel only knows auth_index. Try every
+		// spelling of this credential before accepting the fallback list, which
+		// enabledModelsForAuth returns in full when nothing is cached.
+		for _, key := range usageKeysForAuth(authIndex) {
+			ids, errEnabled := enabledModelsForAuth(key)
+			if errEnabled != nil || len(ids) == 0 || len(ids) >= len(infos) {
+				continue
+			}
 			for _, id := range ids {
 				allowed[id] = true
 			}
 			scoped = true
+			break
 		}
 	}
 	rows := make([]map[string]any, 0, len(infos))
@@ -731,6 +740,20 @@ func handleTestModelCall(authIndex, model, hostCallbackID string) map[string]any
 	if errFind != nil {
 		return map[string]any{"success": false, "error": errFind.Error(), "model": model}
 	}
+	// A host-dispatched executor request arrives with the credential already
+	// unpacked; a management-triggered one must fetch it, or prepareUpstreamRequest
+	// stops at "credential has no access token or API key".
+	storage, errStorage := hostAuthGetJSON(authIndex)
+	if errStorage != nil {
+		return map[string]any{
+			"success": false,
+			"model":   model,
+			"error":   fmt.Sprintf("读取凭据失败: %v", errStorage),
+		}
+	}
+	if len(storage) == 0 {
+		return map[string]any{"success": false, "model": model, "error": "读取凭据失败: 凭据为空"}
+	}
 	start := time.Now()
 	// Marshal instead of concatenating: model comes from the request body, and a
 	// quote in it would otherwise turn the probe into a malformed payload.
@@ -755,6 +778,7 @@ func handleTestModelCall(authIndex, model, hostCallbackID string) map[string]any
 			Format:          "openai",
 			Payload:         payload,
 			OriginalRequest: payload,
+			StorageJSON:     storage,
 		},
 		HostCallbackID: hostCallbackID,
 	}
