@@ -304,3 +304,156 @@ func TestCache_ShardedByAccount(t *testing.T) {
 		t.Fatalf("聚合视图应返回份数最多的 2 个模型，ok=%v got=%+v", ok, widest)
 	}
 }
+
+// withFakeHostAuths 替换 hostAuthListFn / hostAuthGetFn 并在用例结束后恢复，
+// 为聚合路径（fetchDynamicModelsFromAnyAuth）注入一张假账号表。
+// [参数] files：宿主 auth 列表
+// [参数] tokens：各 AuthIndex 对应的 AccessToken
+func withFakeHostAuths(t *testing.T, files []pluginapi.HostAuthFileEntry, tokens map[string]string) {
+	t.Helper()
+	oldList, oldGet := hostAuthListFn, hostAuthGetFn
+	hostAuthListFn = func() ([]pluginapi.HostAuthFileEntry, error) { return files, nil }
+	hostAuthGetFn = func(authIndex string) (*storedAuth, error) {
+		return &storedAuth{Auth: storedTokens{AccessToken: tokens[authIndex]}}, nil
+	}
+	t.Cleanup(func() { hostAuthListFn, hostAuthGetFn = oldList, oldGet })
+}
+
+// TestAggregateScan_AllFailedOpensWindowAndBlocksRescan 验证「聚合路径全部账号失败后，
+// 窗口内不再逐账号重扫」。
+//
+// 2026-12-03 负缓存改为按账号分片后，fetchDynamicModelsFromAnyAuth 末尾的
+// markDynamicModelsFailed("") 成为空操作（空串不记账），聚合路径随之失去负缓存：
+// 宿主每次 model.static 都会把全部账号逐个重扫（见 dynamicModelsFailCacheTTL 注释
+// 所述的 N+1 请求风暴）。
+//
+// 变异对照：删除 fetchDynamicModelsFromAnyAuth 的窗口检查 → 第二次调用仍打假上游
+// → calls == 4 → 本用例 FAIL。
+func TestAggregateScan_AllFailedOpensWindowAndBlocksRescan(t *testing.T) {
+	resetDynamicModelsCache(t)
+	resetDynamicFailCache()
+	t.Cleanup(resetDynamicFailCache)
+
+	calls := 0
+	withFakeCallModelsAPI(t, func(string) ([]pluginapi.ModelInfo, error) {
+		calls++
+		return nil, fmt.Errorf("upstream 401")
+	})
+	withFakeHostAuths(t,
+		[]pluginapi.HostAuthFileEntry{{ID: "wb-agg-a", AuthIndex: "idx-agg-a"}, {ID: "wb-agg-b", AuthIndex: "idx-agg-b"}},
+		map[string]string{"idx-agg-a": "tok-a", "idx-agg-b": "tok-b"})
+
+	if got := fetchDynamicModelsFromAnyAuth(); got != nil {
+		t.Fatalf("全部账号失败时应返回 nil，got %d 个模型", len(got))
+	}
+	if calls != 2 {
+		t.Fatalf("首轮应逐账号调用上游 2 次，got %d", calls)
+	}
+	if !inDynamicModelsFailWindow(dynamicModelsAggregateKey) {
+		t.Fatal("全部账号失败后应开启聚合负缓存窗口")
+	}
+
+	// 窗口内的下一次 model.static：必须命中窗口，不再打上游。
+	if got := fetchDynamicModelsFromAnyAuth(); got != nil {
+		t.Fatalf("窗口内应直接返回 nil，got %d 个模型", len(got))
+	}
+	if calls != 2 {
+		t.Fatalf("窗口内不应重扫上游，calls = %d, want 2", calls)
+	}
+}
+
+// TestAggregateScan_WindowExpiryResumesScan 验证聚合窗口到期后恢复扫描能力。
+// 变异对照：把窗口判断改成恒真 → 到期后仍拦截 → calls 停在 1 → 本用例 FAIL。
+func TestAggregateScan_WindowExpiryResumesScan(t *testing.T) {
+	resetDynamicModelsCache(t)
+	resetDynamicFailCache()
+	t.Cleanup(resetDynamicFailCache)
+
+	calls := 0
+	withFakeCallModelsAPI(t, func(string) ([]pluginapi.ModelInfo, error) {
+		calls++
+		return nil, fmt.Errorf("upstream 401")
+	})
+	withFakeHostAuths(t,
+		[]pluginapi.HostAuthFileEntry{{ID: "wb-agg-exp", AuthIndex: "idx-agg-exp"}},
+		map[string]string{"idx-agg-exp": "tok-exp"})
+
+	fetchDynamicModelsFromAnyAuth()
+	if calls != 1 {
+		t.Fatalf("首轮应调用 1 次，got %d", calls)
+	}
+
+	// 先开窗再把窗口拨到过期之前：经 markDynamicModelsFailed 建键，
+	// 不依赖上一轮扫描是否已初始化失败表。
+	markDynamicModelsFailed(dynamicModelsAggregateKey)
+	dynamicModelsFails.Lock()
+	dynamicModelsFails.byAccount[dynamicModelsAggregateKey] = time.Now().Add(-dynamicModelsFailCacheTTL - time.Minute)
+	dynamicModelsFails.Unlock()
+
+	fetchDynamicModelsFromAnyAuth()
+	if calls != 2 {
+		t.Fatalf("窗口过期后应恢复扫描，calls = %d, want 2", calls)
+	}
+}
+
+// TestAggregateScan_SuccessClearsAggregateWindow 验证任一账号发现成功即解除聚合窗口
+// （「成功即清除窗口」不变量：窗口由按账号路径的 storeDynamicModels 一并清除）。
+// 变异对照：storeDynamicModels 不清聚合键 → 成功后窗口仍在 → 本用例 FAIL。
+func TestAggregateScan_SuccessClearsAggregateWindow(t *testing.T) {
+	resetDynamicModelsCache(t)
+	resetDynamicFailCache()
+	t.Cleanup(resetDynamicFailCache)
+
+	withFakeCallModelsAPI(t, func(string) ([]pluginapi.ModelInfo, error) {
+		return []pluginapi.ModelInfo{{ID: "m-ok"}}, nil
+	})
+	markDynamicModelsFailed(dynamicModelsAggregateKey)
+	if !inDynamicModelsFailWindow(dynamicModelsAggregateKey) {
+		t.Fatal("前置条件：聚合窗口应已开启")
+	}
+
+	// 按账号路径（宿主 model.for_auth 事件）发现成功。
+	if got := fetchDynamicModelsFromStorage("acct-agg-clear", []byte(`{"accessToken":"tok-agg-clear"}`)); len(got) != 1 {
+		t.Fatalf("按账号发现应返回 1 个模型，got %d", len(got))
+	}
+	if inDynamicModelsFailWindow(dynamicModelsAggregateKey) {
+		t.Fatal("任一账号发现成功后应解除聚合负缓存窗口")
+	}
+}
+
+// TestAggregateScan_FallsBackToDisabledAccounts 验证未禁用账号全部失败时仍回退尝试
+// 已禁用账号，成功即返回并按账号入缓存、不开启聚合窗口（行为回归保护）。
+func TestAggregateScan_FallsBackToDisabledAccounts(t *testing.T) {
+	resetDynamicModelsCache(t)
+	resetDynamicFailCache()
+	t.Cleanup(resetDynamicFailCache)
+
+	var seen []string
+	withFakeCallModelsAPI(t, func(token string) ([]pluginapi.ModelInfo, error) {
+		seen = append(seen, token)
+		if token == "tok-disabled" {
+			return []pluginapi.ModelInfo{{ID: "m-disabled"}}, nil
+		}
+		return nil, fmt.Errorf("upstream 401")
+	})
+	withFakeHostAuths(t,
+		[]pluginapi.HostAuthFileEntry{
+			{ID: "wb-enabled", AuthIndex: "idx-enabled"},
+			{ID: "wb-disabled", AuthIndex: "idx-disabled", Disabled: true},
+		},
+		map[string]string{"idx-enabled": "tok-enabled", "idx-disabled": "tok-disabled"})
+
+	got := fetchDynamicModelsFromAnyAuth()
+	if len(got) != 1 || got[0].ID != "m-disabled" {
+		t.Fatalf("应回退到已禁用账号并返回其模型，got %+v", got)
+	}
+	if len(seen) != 2 || seen[0] != "tok-enabled" || seen[1] != "tok-disabled" {
+		t.Fatalf("应先试未禁用账号再试已禁用账号，上游调用序列 = %v", seen)
+	}
+	if inDynamicModelsFailWindow(dynamicModelsAggregateKey) {
+		t.Fatal("有账号成功时不应开启聚合负缓存窗口")
+	}
+	if cached, ok := cachedDynamicModels("idx-disabled"); !ok || len(cached) != 1 {
+		t.Fatalf("成功结果应按账号入缓存，ok=%v got=%+v", ok, cached)
+	}
+}
