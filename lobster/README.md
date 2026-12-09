@@ -1,0 +1,150 @@
+# Lobster Provider
+
+网易有道 **LobsterAI（有道龙虾）** 的 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) 原生插件：
+浏览器 OAuth 登录、令牌自动刷新、积分感知调度、每日签到、OpenAI 兼容推理（SSE 流式），以及一个与
+`workbuddy-provider` 同款的管理面板。
+
+- 插件 id：`lobster-provider`
+- 认证文件：`lobster-<uid>.json`
+- 上游：`https://lobsterai-server.youdao.com`
+- 协议来源：[xinxinshuhao-create/lobsterai2api](https://github.com/xinxinshuhao-create/lobsterai2api)（MIT）、
+  [FHKKMD637/lobsterai-cliproxy](https://github.com/FHKKMD637/lobsterai-cliproxy)（MIT）
+
+## 能力
+
+| 能力 | 说明 |
+|---|---|
+| `auth_provider` | 浏览器 OAuth 登录；本机回环监听自动收码，远程浏览器可粘贴回调 URL；token 自动刷新 |
+| `model_provider` | `GET /api/models/available` 动态发现，失败回退静态表；支持别名与排除 |
+| `executor` | 转发 `/api/proxy/v1/chat/completions`，流式/非流式；强制 `stream=true`（上游限制） |
+| `quota_provider` | `GET /api/user/profile-summary` 提供剩余积分 |
+| `management_api` | 账号列表、刷新、签到、模型查询、删除；侧边栏 `Lobster` 面板 |
+| 每日签到 | 自动领取（+100/天，可关），手动补签；`40201` 归类为 `insufficient_credit` 冷却 |
+
+多账号不再由插件内部池化：每份 CPA 凭据就是一路账号，由宿主调度器轮转与冷却。
+
+## 安装
+
+```bash
+make                       # 本平台构建
+make install CPA_DIR=/path/to/CLIProxyAPI
+```
+
+产物命名决定插件 id：`lobster-provider.so` / `.dylib` / `.dll`。在 `config.yaml` 启用：
+
+```yaml
+plugins:
+  enabled: true
+  dir: "plugins"
+  configs:
+    lobster-provider:
+      enabled: true
+      priority: 120
+      force_stream: true
+```
+
+重启宿主后日志应出现：
+
+```
+pluginhost: plugin loaded plugin_id=lobster-provider
+pluginhost: plugin registered plugin_id=lobster-provider plugin_name=Lobster version=0.1.0
+```
+
+## 添加账号（OAuth）
+
+**方式一：CPA 主面板** — 「AI 提供商 / 凭据」→ 添加 → 选择 `Lobster`，浏览器跳转有道登录页，
+授权后回跳 `http://127.0.0.1:<port>/auth/callback`，插件在进程内换 token 并交给宿主落盘。
+
+**方式二：远程浏览器** — 浏览器与 CPA 不在同一台机器时，登录后地址栏会停在
+`http://127.0.0.1:<port>/auth/callback?code=...&state=...`，把整条 URL 粘进面板的「回调 URL」框即可；
+宿主会写 `.oauth-lobster-provider-<state>.oauth`，插件轮询时读取并消费。
+
+**容器部署**：容器里的 `127.0.0.1` 不是宿主机的回环，必须固定端口并绑定 `0.0.0.0`，再发布该端口：
+
+```yaml
+    lobster-provider:
+      callback_port: 18093
+      callback_bind_host: "0.0.0.0"
+```
+
+```yaml
+# docker-compose.yml
+ports:
+  - "18093:18093"
+```
+
+**方式三：导入已有 auth 文件** — 把 `lobsterai2api` 的 `auths/lobsterai-<uid>.json` 改名为
+`lobster-<uid>.json` 放进 CPA 的 `auth-dir`，插件会自动识别嵌套与扁平两种格式。
+
+## 使用
+
+```bash
+curl http://localhost:8317/v1/models -H "Authorization: Bearer <api-key>"
+
+curl http://localhost:8317/v1/chat/completions \
+  -H "Authorization: Bearer <api-key>" -H "Content-Type: application/json" \
+  -d '{"model":"deepseek-v4-pro","messages":[{"role":"user","content":"你好"}]}'
+```
+
+Claude Code 等 Anthropic 协议客户端把 BaseURL 指到 `http://localhost:8317`（不带 `/v1`）即可。
+
+## 面板
+
+侧边栏菜单 `Lobster`（资源路径 `/v0/resource/plugins/lobster-provider/panel`）：
+
+- 汇总卡：账号数、总积分、异常数、自动签到状态
+- 账号卡：昵称 / uid、剩余积分、积分批次与到期日、签到状态、错误信息
+- 操作：刷新积分、签到、查看可用模型、删除账号
+- 自动签到开关（POST `/checkin/config`）
+- 管理密钥沿用 CPA 主面板 `cli-proxy-auth`（`enc::v1::` / `enc::v2::`），也支持 `?key=` 与手输
+
+管理端点统一在 `/v0/management/plugins/lobster-provider/` 下：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/accounts` | 账号 + 积分 + 签到（`?refresh=1` 强制回源） |
+| POST | `/refresh` | 刷新全部积分并写回凭据备注 |
+| GET | `/credits` | 积分快照（兼容接口） |
+| POST | `/checkin` | 签到；body `{auth_index}` 可指定单账号 |
+| GET | `/checkin/status` | 自动签到调度状态 |
+| POST | `/checkin/config` | `{enabled:true|false}` |
+| GET | `/models?auth_index=` | 该账号可用模型 |
+| POST | `/delete` | 删除账号与认证文件 |
+| GET | `/config` | 当前生效配置（脱敏） |
+
+## 配置项
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `upstream_base` | `https://lobsterai-server.youdao.com` | 上游基址 |
+| `login_portal` | `https://lobsterai.youdao.com` | 浏览器登录入口 |
+| `client_version` | `2026.9.4` | 上报的桌面客户端版本 |
+| `proxy_url` | 空 | 插件级代理（空=直连） |
+| `force_stream` | `true` | 上游拒绝非流式，保持开启 |
+| `quota_refresh_minutes` | `30` | 积分备注刷新周期；`0` 关闭 |
+| `checkin_auto` | `true` | 自动每日签到 |
+| `checkin_interval_minutes` | `30` | 未签到时的重试间隔（最小 5） |
+| `callback_port` | `0` | OAuth 回调固定端口（0=随机） |
+| `callback_bind_host` | `127.0.0.1` | 回调监听地址（容器改 `0.0.0.0`） |
+| `alias_models` | `[]` | 需要加前缀暴露的模型 id |
+| `alias_prefix` | `lobster-` | 别名前缀 |
+| `exclude_models` | `[]` | 隐藏并拒绝的模型（精确或 `kimi-*`） |
+
+积分用尽时上游返回 `40201 / 免费额度已用完`，插件归类为 `insufficient_credit` 触发宿主冷却；
+面板「签到」可恢复当日额度。
+
+## 构建与测试
+
+```bash
+go vet ./...
+go test ./...
+CGO_ENABLED=1 go build -buildmode=c-shared -o lobster-provider.so .
+```
+
+本仓库无 gcc 的 Windows 环境请用 `python scripts/cgo-shim-build.py lobster`（会先剔除 cgo 前导再
+build/vet/test），真实 c-shared 产物由 CI 的 Linux/macOS/Windows runner 构建。
+
+## 许可
+
+MIT。协议逆向部分版权归 `xinxinshuhao-create/lobsterai2api` 与 `lobsterai-cliproxy` 贡献者。
+使用本插件意味着你自行承担账号条款与上游策略风险。
