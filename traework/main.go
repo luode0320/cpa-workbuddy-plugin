@@ -287,7 +287,7 @@ type registrationCapability struct {
 }
 
 // version is injected at build time via -ldflags "-X main.version=...".
-var version = "1.0.2"
+var version = "1.0.3"
 
 func wbRegistration() registration {
 	return registration{
@@ -323,6 +323,8 @@ func wbRegistration() registration {
 				{Name: "ide_version", Type: pluginapi.ConfigFieldTypeString, Description: "客户端版本（x-ide-version）。一般无需修改；留空时自动读取已安装版本。"},
 				{Name: "ide_version_code", Type: pluginapi.ConfigFieldTypeString, Description: "客户端版本号（YYYYMMDD 形态）。一般无需修改；留空时自动生成当日值。"},
 				{Name: "min_routable_credits", Type: pluginapi.ConfigFieldTypeInteger, Description: "保活线（默认 20 点）：剩余积分低于该值但高于禁用线的账号打「保活」标，仍可路由但排在正常号之后。填 0 关闭保活降级。"},
+				{Name: "credit_abundance_high", Type: pluginapi.ConfigFieldTypeInteger, Description: "积分充裕档下限（默认 70）：session 模式新会话优先分配给剩余积分高于该值的账号。Trae 是日额度模型（每号每天签到约 100），默认按日额度的 70% 取值；按累计额度取大值会导致全池同档、分档失效。"},
+				{Name: "credit_abundance_medium", Type: pluginapi.ConfigFieldTypeInteger, Description: "积分中等档下限（默认 30）：剩余介于该值与充裕档下限之间时，仅在充裕档账号全部满载后承接新会话；低于该值退化为溢出档，最后才被选中。"},
 				{Name: "low_credit_disable_below", Type: pluginapi.ConfigFieldTypeInteger, Description: "积分硬禁用线（默认 10 点）：刷新积分时发现剩余低于该值就写盘停用该账号，积分回升到线上后由下一轮刷新自动解禁。填 0 关闭新增禁用（已禁的号仍会自动解禁）。注意：禁用线高于保活线（min_routable_credits，默认 20）时保活档不再出现——低于禁用线的号直接停用，而不是降级排序；若想保留「禁用线以上、保活线以下」的降级区间，请把禁用线调到保活线之下。"},
 				{Name: "stream_direct_forced", Type: pluginapi.ConfigFieldTypeBoolean, Description: "强制流式请求走插件直连，跳过宿主 host.http.do_stream 桥（默认 false）。仅用于对照实验：生产默认走宿主桥，插件连接池配置对它无效。"},
 				{Name: "host_bridge_open_timeout_seconds", Type: pluginapi.ConfigFieldTypeInteger, Description: "open 单次尝试预算（秒，默认 6）。上游自身处理只要 1~1.6s，但响应头会随机被链路压住 20~110s，且卡住是连接级的——换新连接重发几乎立刻恢复（同 body 对照：单次干等 p90/max=80.7s；6~8s 预算+重发 p90/max=11.7s）。因此本项决定「多久判定这条连接废了」，总耗时上界≈预算×stream_open_max_attempts。填 0 或缺省保持当前值。"},

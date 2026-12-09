@@ -216,6 +216,18 @@ func applyConfigLines(cfg *traeConfig, lines []string) {
 			if n, err := strconv.ParseInt(strings.TrimSpace(val), 10, 64); err == nil && n >= 0 {
 				setMinRoutableCredits(n)
 			}
+		case "credit_abundance_high":
+			// 充裕档下限（默认 70，按日额度 100 的 70%）：剩余高于该值优先接新会话。
+			if n, err := strconv.ParseInt(strings.TrimSpace(val), 10, 64); err == nil {
+				_, medium := loadedCreditAbundanceThresholds()
+				setCreditAbundanceThresholds(n, medium)
+			}
+		case "credit_abundance_medium":
+			// 中等档下限（默认 30）：介于该值与充裕档之间时，充裕档忙满后才承接。
+			if n, err := strconv.ParseInt(strings.TrimSpace(val), 10, 64); err == nil {
+				high, _ := loadedCreditAbundanceThresholds()
+				setCreditAbundanceThresholds(high, n)
+			}
 		case "low_credit_disable_below":
 			// 0 = 关闭（默认）。负值同样按 0 处理：这是笔误，不能当成「不配置」
 			// 保留上一次的值（那会让用户以为已经关掉、实际仍在按旧阈值禁用）。

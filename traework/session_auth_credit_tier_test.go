@@ -7,6 +7,9 @@ import "testing"
 // 分档是 session 模式新会话分配的第一优先级，边界错一档就会把低额度号
 // 误判成充裕档，等于本次修复失效，因此逐边界覆盖。
 func TestCreditAbundanceRank_Tiers(t *testing.T) {
+	// 固定基线阈值，避免其他用例改动全局配置后污染分档断言。
+	restore := setCreditAbundanceThresholds(70, 30)
+	t.Cleanup(restore)
 	cases := []struct {
 		name   string
 		id     string
@@ -35,14 +38,45 @@ func TestCreditAbundanceRank_Tiers(t *testing.T) {
 	}
 }
 
-// TestPickSessionAuth_AbundantTierLeads 验证积分充裕档优先于实时并发。
+// TestCreditAbundanceRank_Configurable 验证阈值可通过配置调整，且调整后立即生效。
+//
+// Trae 的日额度不是固定值（签到规则或套餐变化都会改变），阈值写死会导致某个
+// 时期全池同档、分档静默失效——2026-12-10 用累计额度阈值 2000/500 就是这样。
+func TestCreditAbundanceRank_Configurable(t *testing.T) {
+	restore := setCreditAbundanceThresholds(70, 30)
+	t.Cleanup(restore)
+
+	id := "tr-rank-config"
+	cacheCredits(id, &traeCredits{TotalRemain: 100})
+	t.Cleanup(func() { accountCache.Delete(id) })
+
+	if got := creditAbundanceRank(id); got != 0 {
+		t.Fatalf("default thresholds: rank(100) = %d, want 0", got)
+	}
+
+	// 把充裕线抬到 150：同一个 100 余量应降到中等档。
+	restore2 := setCreditAbundanceThresholds(150, 30)
+	if got := creditAbundanceRank(id); got != 1 {
+		t.Fatalf("raised high threshold: rank(100) = %d, want 1", got)
+	}
+	restore2()
+
+	// 负数按 0 处理，不应把阈值留在负值区间。
+	restore3 := setCreditAbundanceThresholds(-5, -5)
+	high, medium := loadedCreditAbundanceThresholds()
+	if high != 0 || medium != 0 {
+		t.Fatalf("negative thresholds must clamp to 0, got high=%d medium=%d", high, medium)
+	}
+	restore3()
+}
+
 //
 // 回归点：修正前 usable 顺序第一个就胜出（低额度号排在前面时会被优先选中），
 // 修正后必须由充裕档接管，即使它排在候选列表后面且完全空闲。
 func TestPickSessionAuth_AbundantTierLeads(t *testing.T) {
 	resetSessionRouting(t)
 	small, large := "tr-small-credit", "tr-large-credit"
-	cacheCredits(small, &traeCredits{TotalRemain: 300})
+	cacheCredits(small, &traeCredits{TotalRemain: 20})
 	cacheCredits(large, &traeCredits{TotalRemain: 3000})
 	t.Cleanup(func() {
 		accountCache.Delete(small)
@@ -62,7 +96,7 @@ func TestPickSessionAuth_LowTierTakesOverflowOnlyWhenAbundantSaturated(t *testin
 	resetSessionRouting(t)
 	large, small := "tr-large-cap", "tr-small-cap"
 	cacheCredits(large, &traeCredits{TotalRemain: 3000})
-	cacheCredits(small, &traeCredits{TotalRemain: 300})
+	cacheCredits(small, &traeCredits{TotalRemain: 20})
 	t.Cleanup(func() {
 		accountCache.Delete(large)
 		accountCache.Delete(small)
@@ -96,7 +130,7 @@ func TestPickSessionAuth_AllSaturatedFallsBackToLoad(t *testing.T) {
 	resetSessionRouting(t)
 	large, small := "tr-large-full", "tr-small-full"
 	cacheCredits(large, &traeCredits{TotalRemain: 3000})
-	cacheCredits(small, &traeCredits{TotalRemain: 300})
+	cacheCredits(small, &traeCredits{TotalRemain: 20})
 	t.Cleanup(func() {
 		accountCache.Delete(large)
 		accountCache.Delete(small)

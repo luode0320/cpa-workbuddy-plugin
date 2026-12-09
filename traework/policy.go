@@ -157,15 +157,63 @@ func creditTierFor(remain, disableBelow, preserveBelow int64) creditTier {
 	return creditTierNormal
 }
 
-// 积分充裕度分档阈值。分档而不是连续排序：连续排序会让积分最高的单号独占
-// 全部新会话，把并发推到上游槽位之上（实测并发 15+ 时首字延迟 7.8s）；分档
-// 只在档与档之间让位，同档内仍按真实并发平摊。
+// 积分充裕度分档阈值（可配置）。
+//
+// 分档而不是连续排序：连续排序会让积分最高的单号独占全部新会话，把并发推到
+// 上游槽位之上（实测并发 15+ 时首字延迟 7.8s）；分档只在档与档之间让位，
+// 同档内仍按真实并发平摊。
+//
+// 取值依据（2026-12-10 生产实测）：Trae 是「日额度」模型——每个账号每天签到
+// +100，白天被消耗，夜间剩余稳定落在 100 上下（30 个号 remain 中位数 100，
+// total_size 3400-5300 是累计额度，不是当天可用量）。最初按累计额度取的
+// 2000/500 在这个模型下永不触发，全池都落在同一档，等于没有分档。改按日额度
+// 取值后：100 的号是充裕档、40 的号是中等档、10 的号是偏低档，只有日内消耗
+// 不均时才真正产生分流，这正是该机制要解决的场景。
 const (
-	// creditAbundanceHighThreshold 及以上视为充裕：优先承接新会话。
-	creditAbundanceHighThreshold int64 = 2000
-	// creditAbundanceMediumThreshold 及以上视为中等：充裕档忙满后承接。
-	creditAbundanceMediumThreshold int64 = 500
+	// defaultCreditAbundanceHigh 充裕档默认线（日额度 100 的 70%）。
+	defaultCreditAbundanceHigh int64 = 70
+	// defaultCreditAbundanceMedium 中等档默认线（日额度 100 的 30%）。
+	defaultCreditAbundanceMedium int64 = 30
 )
+
+var (
+	creditAbundanceHighThreshold   int64 = defaultCreditAbundanceHigh
+	creditAbundanceMediumThreshold int64 = defaultCreditAbundanceMedium
+	creditAbundanceMu              sync.RWMutex
+)
+
+// loadedCreditAbundanceThresholds 返回当前生效的充裕/中等分档线。
+// [参数] 无。
+// [返回] high：充裕档下限；medium：中等档下限。
+// 最近修改时间：2026-12-10；改动原因：新增，阈值改为可配置。
+func loadedCreditAbundanceThresholds() (high, medium int64) {
+	creditAbundanceMu.RLock()
+	defer creditAbundanceMu.RUnlock()
+	return creditAbundanceHighThreshold, creditAbundanceMediumThreshold
+}
+
+// setCreditAbundanceThresholds 更新分档线并返回清理函数，供配置与单测使用。
+// 负值按 0 处理（关闭该档），避免笔误留下无效阈值。
+// [参数] high：充裕档下限；medium：中等档下限。
+// [返回] 恢复原值的清理函数。
+// 最近修改时间：2026-12-10；改动原因：新增，阈值改为可配置。
+func setCreditAbundanceThresholds(high, medium int64) func() {
+	if high < 0 {
+		high = 0
+	}
+	if medium < 0 {
+		medium = 0
+	}
+	creditAbundanceMu.Lock()
+	oldHigh, oldMedium := creditAbundanceHighThreshold, creditAbundanceMediumThreshold
+	creditAbundanceHighThreshold, creditAbundanceMediumThreshold = high, medium
+	creditAbundanceMu.Unlock()
+	return func() {
+		creditAbundanceMu.Lock()
+		creditAbundanceHighThreshold, creditAbundanceMediumThreshold = oldHigh, oldMedium
+		creditAbundanceMu.Unlock()
+	}
+}
 
 // creditAbundanceRank 把剩余积分压成「充裕度档位」，作为会话分配的第一优先级。
 //
@@ -183,12 +231,13 @@ const (
 // 最近修改时间：2026-12-10；改动原因：新增，修复小额度账号在均摊调度下先归零。
 func creditAbundanceRank(authID string) int {
 	remain, _ := cachedCreditsScore(authID)
+	high, medium := loadedCreditAbundanceThresholds()
 	switch {
 	case remain < 0:
 		return 3
-	case remain >= creditAbundanceHighThreshold:
+	case remain >= high:
 		return 0
-	case remain >= creditAbundanceMediumThreshold:
+	case remain >= medium:
 		return 1
 	default:
 		return 2
