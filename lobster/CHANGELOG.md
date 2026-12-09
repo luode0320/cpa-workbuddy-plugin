@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.3 — 2026-12-09
+
+模型探测对推理模型的判读修复。
+
+实测发现 `deepseek-flash` 的流里前若干帧 `delta.content` 为空串、内容全在 `delta.reasoning_content`：
+探测当时只取 `content` 并把 `max_tokens` 设为 16，推理预算把额度吃光，于是健康模型被报成
+「测试成功但预览为空」，无法区分「模型正常」与「上游静默返空」。
+
+### 修复
+
+- 探测同时采集 `delta.content` 与 `delta.reasoning_content`；`max_tokens` 提高到 128；
+  结果新增 `chunks`、`reasoning_only`、`finish_reason`。仅有推理输出时预览回退到推理片段并标记
+  `reasoning_only`，面板提示「仅推理输出」。
+- 新增守卫：流在没有任何分片的情况下结束 → 判定失败（上游静默返空），不再当成成功的空回答。
+- 预览截断按 UTF-8 字符边界收口，避免中文被切成半个字符。
+
 ## 0.1.2 — 2026-12-09
 
 面板补三项实测反馈的能力：凭据导出、模型实测、错误帧识别加固。

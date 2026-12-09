@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
@@ -22,8 +23,20 @@ const (
 	probeMaxPreview = 120
 	// probeMaxLines caps how much of the SSE stream a probe consumes before it
 	// stops reading and closes the connection.
-	probeMaxLines = 200
+	probeMaxLines = 400
+	// probeMaxTokens leaves room for reasoning-only models: with a very small
+	// budget the whole allowance is spent on reasoning_content, content stays
+	// empty, and a healthy model looks like an empty answer.
+	probeMaxTokens = 128
 )
+
+// probeRead is what one probe extracted from the stream.
+type probeRead struct {
+	Content      string
+	Reasoning    string
+	ChunkCount   int
+	FinishReason string
+}
 
 // handleTestActive sends one minimal streaming completion through a specific
 // credential, mirroring the host's "active ping" semantics. It is deliberately
@@ -63,7 +76,7 @@ func handleTestActive(req pluginapi.ManagementRequest) map[string]any {
 	payload, err := json.Marshal(map[string]any{
 		"model":      upstreamModel,
 		"stream":     true,
-		"max_tokens": 16,
+		"max_tokens": probeMaxTokens,
 		"messages": []map[string]any{
 			{"role": "user", "content": probePrompt},
 		},
@@ -91,7 +104,7 @@ func handleTestActive(req pluginapi.ManagementRequest) map[string]any {
 	}
 	defer rc.Close()
 
-	preview, errRead := firstContentPreview(rc, probeMaxPreview)
+	read, errRead := readProbeStream(rc, probeMaxPreview)
 	if errRead != nil {
 		return map[string]any{
 			"ok":         false,
@@ -100,28 +113,54 @@ func handleTestActive(req pluginapi.ManagementRequest) map[string]any {
 			"upstream":   upstreamModel,
 			"status":     status,
 			"latency_ms": latency,
+			"horizon_ms": time.Since(started).Milliseconds(),
 			"error":      wrapUpstreamError(errRead).Error(),
 		}
 	}
+	if read.ChunkCount == 0 {
+		// A stream that ends without a single chunk is a silent upstream failure,
+		// not a successful empty answer.
+		return map[string]any{
+			"ok":         false,
+			"auth_index": authIndex,
+			"model":      model,
+			"upstream":   upstreamModel,
+			"status":     status,
+			"latency_ms": latency,
+			"error":      "上游返回空流（没有任何分片），请检查模型是否被该账号允许",
+		}
+	}
+	preview := read.Content
+	reasoningOnly := false
+	if strings.TrimSpace(preview) == "" && strings.TrimSpace(read.Reasoning) != "" {
+		// Reasoning models spend the budget on reasoning_content first; that still
+		// proves the credential and model route work.
+		preview = read.Reasoning
+		reasoningOnly = true
+	}
 	return map[string]any{
-		"ok":         true,
-		"auth_index": authIndex,
-		"model":      model,
-		"upstream":   upstreamModel,
-		"status":     status,
-		"latency_ms": latency,
-		"preview":    preview,
+		"ok":             true,
+		"auth_index":     authIndex,
+		"model":          model,
+		"upstream":       upstreamModel,
+		"status":         status,
+		"latency_ms":     latency,
+		"chunks":         read.ChunkCount,
+		"reasoning_only": reasoningOnly,
+		"finish_reason":  read.FinishReason,
+		"preview":        preview,
 	}
 }
 
-// firstContentPreview reads just enough of the SSE stream to prove the model
+// readProbeStream reads just enough of the SSE stream to prove the model
 // answered. It returns on the first upstream error frame so a business failure is
 // reported instead of being mistaken for an empty success.
-func firstContentPreview(r io.Reader, maxLen int) (string, error) {
+func readProbeStream(r io.Reader, maxLen int) (probeRead, error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64*1024), 1<<20)
 
-	var text strings.Builder
+	var out probeRead
+	var content, reasoning strings.Builder
 	for lines := 0; scanner.Scan() && lines < probeMaxLines; lines++ {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "event:") {
@@ -139,37 +178,62 @@ func firstContentPreview(r io.Reader, maxLen int) (string, error) {
 			continue
 		}
 		if errUpstream := sseErrorFromChunk(obj); errUpstream != nil {
-			return text.String(), errUpstream
+			return out, errUpstream
 		}
-		text.WriteString(deltaContent(obj))
-		if text.Len() >= maxLen {
+		out.ChunkCount++
+		content.WriteString(deltaField(obj, "content"))
+		reasoning.WriteString(deltaField(obj, "reasoning_content"))
+		if fr := finishReason(obj); fr != "" {
+			out.FinishReason = fr
+		}
+		if content.Len() >= maxLen {
 			break
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return text.String(), err
+		return out, err
 	}
-	preview := text.String()
-	if len(preview) > maxLen {
-		preview = preview[:maxLen]
-	}
-	return preview, nil
+	out.Content = clampPreview(content.String(), maxLen)
+	out.Reasoning = clampPreview(reasoning.String(), maxLen)
+	return out, nil
 }
 
-// deltaContent pulls the streamed text out of one chat.completion.chunk.
-func deltaContent(obj map[string]any) string {
-	choices, _ := obj["choices"].([]any)
-	if len(choices) == 0 {
-		return ""
+// clampPreview trims a collected fragment to the reply budget without splitting
+// a multi-byte rune.
+func clampPreview(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
 	}
-	first, _ := choices[0].(map[string]any)
-	if first == nil {
-		return ""
+	cut := maxLen
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
 	}
-	delta, _ := first["delta"].(map[string]any)
+	return s[:cut]
+}
+
+// deltaField pulls one streamed field out of a chat.completion.chunk. Reasoning
+// models emit reasoning_content before content, so both are needed to prove life.
+func deltaField(obj map[string]any, field string) string {
+	delta, _ := firstChoice(obj)["delta"].(map[string]any)
 	if delta == nil {
 		return ""
 	}
-	content, _ := delta["content"].(string)
-	return content
+	value, _ := delta[field].(string)
+	return value
+}
+
+// finishReason reports the chunk's finish_reason when it carries one.
+func finishReason(obj map[string]any) string {
+	value, _ := firstChoice(obj)["finish_reason"].(string)
+	return value
+}
+
+// firstChoice returns choices[0] or an empty map, so callers need no nil dance.
+func firstChoice(obj map[string]any) map[string]any {
+	choices, _ := obj["choices"].([]any)
+	if len(choices) == 0 {
+		return nil
+	}
+	first, _ := choices[0].(map[string]any)
+	return first
 }

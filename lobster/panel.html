@@ -463,7 +463,8 @@ async function testModel(btn,idx,model,row){
     const d=await api("/test-active",{method:"POST",body:JSON.stringify({auth_index:idx,model:model})});
     if(d&&d.ok){
       if(res){res.className="mres ok";res.textContent=(d.latency_ms||0)+"ms"}
-      toast("测试成功","ok",model+(d.preview?" · 返回: "+String(d.preview).slice(0,30):""));
+      const tail=d.reasoning_only?" · 仅推理输出":(d.preview?" · 返回: "+String(d.preview).slice(0,30):"");
+      toast("测试成功","ok",model+tail);
     }else{
       const msg=String((d&&d.error)||"未知错误");
       if(res){res.className="mres err";res.textContent=msg.slice(0,36)}
