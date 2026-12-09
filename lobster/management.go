@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,21 +55,26 @@ func managementRegistration() pluginapi.ManagementRegistrationResponse {
 
 // accountCredits is one dashboard row.
 type accountCredits struct {
-	AuthIndex string         `json:"auth_index"`
-	Name      string         `json:"name"`
-	Label     string         `json:"label"`
-	Nickname  string         `json:"nickname,omitempty"`
-	UID       string         `json:"uid,omitempty"`
-	Status    string         `json:"status"`
-	Disabled  bool           `json:"disabled"`
-	Credits   float64        `json:"credits"`
-	Items     []creditItem   `json:"items,omitempty"`
-	Note      string         `json:"note,omitempty"`
-	Checkin   map[string]any `json:"checkin,omitempty"`
-	CreatedAt string         `json:"created_at,omitempty"`
-	Success   int64          `json:"success,omitempty"`
-	Failed    int64          `json:"failed,omitempty"`
-	Err       string         `json:"error,omitempty"`
+	AuthIndex string  `json:"auth_index"`
+	Name      string  `json:"name"`
+	Label     string  `json:"label"`
+	Nickname  string  `json:"nickname,omitempty"`
+	UID       string  `json:"uid,omitempty"`
+	Status    string  `json:"status"`
+	Disabled  bool    `json:"disabled"`
+	Credits   float64 `json:"credits"`
+	// Stale marks a balance recovered from the credential note because the live
+	// profile-summary call failed. The panel renders it as a stale snapshot.
+	Stale   bool           `json:"stale,omitempty"`
+	Items   []creditItem   `json:"items,omitempty"`
+	Note    string         `json:"note,omitempty"`
+	Checkin map[string]any `json:"checkin,omitempty"`
+	// QuotaHoldUntil is set while a local credit-exhaustion cooldown is active.
+	QuotaHoldUntil string `json:"quota_hold_until,omitempty"`
+	CreatedAt      string `json:"created_at,omitempty"`
+	Success        int64  `json:"success,omitempty"`
+	Failed         int64  `json:"failed,omitempty"`
+	Err            string `json:"error,omitempty"`
 }
 
 func handleManagement(raw []byte) ([]byte, error) {
@@ -368,6 +374,9 @@ func creditsForEntry(e pluginapi.HostAuthFileEntry, force bool) accountCredits {
 	if row.Label == "" {
 		row.Label = sa.displayName()
 	}
+	if until, ok := quotaHoldSnapshot()[normalizeAccountKey(sa.Account.UID)]; ok {
+		row.QuotaHoldUntil = until.Format(time.RFC3339)
+	}
 
 	cacheKey := firstNonEmpty(e.AuthIndex, e.Name)
 	creditCacheMu.RLock()
@@ -383,12 +392,21 @@ func creditsForEntry(e pluginapi.HostAuthFileEntry, force bool) accountCredits {
 	defer cancel()
 	quota, err := newClient(currentConfig()).fetchQuota(ctx, sa)
 	if err != nil {
-		if isAuthError(err) {
+		authErr := isAuthError(err)
+		if authErr {
 			row.Status = "登录已失效，需重新登录"
 		} else {
 			row.Status = "查询失败"
 		}
 		row.Err = truncate(err.Error(), 160)
+		// An expired login must not display a stale balance as if it were live;
+		// a transient query failure may fall back to the last persisted note.
+		if !authErr {
+			if stale, ok := parseNoteCredits(sa.Note); ok {
+				row.Credits = stale
+				row.Stale = true
+			}
+		}
 		return row
 	}
 	row.Credits = quota.TotalCreditsRemaining
@@ -566,6 +584,7 @@ func runCheckin(authIndex string) []map[string]any {
 		if errCheckin != nil {
 			row["status"] = "error"
 			row["error"] = truncate(errCheckin.Error(), 200)
+			recordCheckinOutcome(e.AuthIndex, time.Now(), "error", truncate(errCheckin.Error(), 200))
 			out = append(out, row)
 			continue
 		}
@@ -575,12 +594,16 @@ func runCheckin(authIndex string) []map[string]any {
 		if res.Balance > 0 {
 			row["balance"] = res.Balance
 		}
+		recordCheckinOutcome(e.AuthIndex, time.Now(), res.Status, res.Note)
 		out = append(out, row)
 		// Drop the cached balance so the next dashboard load reflects the grant.
 		creditCacheMu.Lock()
 		delete(creditCache, e.AuthIndex)
 		creditCacheMu.Unlock()
 	}
+	// A manual claim settles the day for the scheduler as well, so persist the
+	// guard to both memory and disk.
+	persistRuntimeState()
 	return out
 }
 
@@ -628,6 +651,9 @@ func startNoteRefresher() {
 			// Let the host finish registering credentials before the first pass.
 			time.Sleep(20 * time.Second)
 			for {
+				if retireIfSuperseded("credit-note") {
+					return
+				}
 				minutes := currentConfig().quotaRefreshMinutes()
 				if minutes <= 0 {
 					time.Sleep(5 * time.Minute)
@@ -661,6 +687,27 @@ func formatCredits(v float64) string {
 		return fmt.Sprintf("%d", int64(v))
 	}
 	return fmt.Sprintf("%.2f", v)
+}
+
+// parseNoteCredits extracts the last persisted balance from a credential note
+// ("龙虾 · 剩余 12.5 积分"). It is a display-only fallback used when the live
+// profile-summary call fails.
+func parseNoteCredits(note string) (float64, bool) {
+	const prefix = "剩余 "
+	i := strings.Index(note, prefix)
+	if i < 0 {
+		return 0, false
+	}
+	rest := note[i+len(prefix):]
+	j := strings.Index(rest, " 积分")
+	if j <= 0 {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(rest[:j]), 64)
+	if err != nil {
+		return 0, false
+	}
+	return v, true
 }
 
 // formatExpiry trims the ISO timestamp down to a readable date.

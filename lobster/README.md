@@ -103,10 +103,10 @@ Claude Code 等 Anthropic 协议客户端把 BaseURL 指到 `http://localhost:83
 侧边栏菜单 `Lobster`（资源路径 `/v0/resource/plugins/lobster-provider/panel`）：
 
 - 汇总卡：账号数、总积分、异常数、自动签到状态
-- 账号卡：昵称 / uid、剩余积分、积分批次与到期日、签到状态、错误信息
+- 账号卡：昵称 / uid、剩余积分、积分批次与到期日、签到状态、额度冷却、错误信息
 - 操作：刷新积分、签到、查看可用模型（每行可「测试」一次真实推理）、删除账号
 - 导出：「导出凭证」单个 JSON 备份文档 / 「导出 ZIP」每账号一个文件
-- 自动签到开关（POST `/checkin/config`）
+- 自动签到开关（POST `/checkin/config`）——开关与签到状态写入状态文件，重载后仍生效
 - 管理密钥沿用 CPA 主面板 `cli-proxy-auth`（`enc::v1::` / `enc::v2::`），也支持 `?key=` 与手输
 
 管理端点统一在 `/v0/management/plugins/lobster-provider/` 下：
@@ -136,7 +136,7 @@ Claude Code 等 Anthropic 协议客户端把 BaseURL 指到 `http://localhost:83
 | `proxy_url` | 空 | 插件级代理（空=直连） |
 | `force_stream` | `true` | 上游拒绝非流式，保持开启 |
 | `quota_refresh_minutes` | `30` | 积分备注刷新周期；`0` 关闭 |
-| `checkin_auto` | `true` | 自动每日签到 |
+| `checkin_auto` | `true` | 自动每日签到；面板开关写入状态文件后优先于本项 |
 | `checkin_interval_minutes` | `30` | 未签到时的重试间隔（最小 5） |
 | `callback_port` | `0` | OAuth 回调固定端口（0=随机）；固定端口单飞，新登录接管旧会话 |
 | `callback_bind_host` | `127.0.0.1` | 回调监听地址（容器改 `0.0.0.0`） |
@@ -144,8 +144,33 @@ Claude Code 等 Anthropic 协议客户端把 BaseURL 指到 `http://localhost:83
 | `alias_prefix` | `lobster-` | 别名前缀 |
 | `exclude_models` | `[]` | 隐藏并拒绝的模型（精确或 `kimi-*`） |
 
-积分用尽时上游返回 `40201 / 免费额度已用完`，插件归类为 `insufficient_credit` 触发宿主冷却；
-面板「签到」可恢复当日额度。
+积分用尽时上游返回 `40201 / 免费额度已用完`。插件把它转成携带 `http_status=402` 的
+`credential_quota` 错误信封，宿主据此把该凭据停放 30 分钟；流式请求无法把状态码带回宿主，
+因此插件内部另做 30 分钟本地挂起，期间请求直接返回 402 而不打上游。面板「签到」补回当日额度后
+挂起立即解除。
+
+## 运行时状态文件
+
+`<auth-dir>/.lobster-provider-state`（与凭据同目录，故意不带 `.json` 后缀，宿主的凭据扫描只认
+`*.json`）保存跨重载需要保留的运行时状态：
+
+| 字段 | 内容 |
+|---|---|
+| `checkin_auto` | 面板开关的显式取值；存在时优先于 `config.yaml` |
+| `checkin` | 每账号的已签日期、上次尝试时间 / 状态 / 错误 |
+| `last_run` / `last_result` | 上次调度时间与结果，供面板显示 |
+
+文件用临时文件 + `rename` 原子写、权限 `0600`；损坏或缺失时按空状态启动，行为退化为
+「每个账号多一次 context 查询」，不会重复领取积分——上游的 `claimedToday` 与
+`idempotencyKey` 才是发奖凭据。
+
+## 常驻循环与实例闸门
+
+签到调度与积分备注刷新都是常驻 goroutine。宿主热重载只把旧 `.so` 记入 retired 列表、不调用
+`plugin_shutdown`，旧实例的循环会继续跑，因此两个循环每轮都先检查
+`$TMPDIR/cpa-lobster-provider-instance` 的所有权标记：被更新实例取代即退出，并记
+`loop stopped: superseded by newer instance`。标记的所有者进程已退出时判定为孤儿并接管，
+避免短命进程（如容器里跑过一次 `--version`）留下的标记永久压死循环。
 
 ## 构建与测试
 

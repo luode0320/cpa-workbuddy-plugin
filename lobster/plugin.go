@@ -129,6 +129,9 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 	switch method {
 	case pluginabi.MethodPluginRegister, pluginabi.MethodPluginReconfigure:
 		loadConfig(registrationConfigYAML(request))
+		// Reconfigure must not discard runtime state: the persisted check-in
+		// guard and the panel toggle are applied on top of the delivered YAML.
+		applyPersistedState()
 		startNoteRefresher()
 		startCheckinScheduler()
 		return okEnvelope(pluginRegistration())

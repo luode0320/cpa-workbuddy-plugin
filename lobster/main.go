@@ -94,6 +94,12 @@ func cliproxyPluginCall(method *C.char, request *C.uint8_t, requestLen C.size_t,
 	}
 	raw, errHandle := handleMethod(C.GoString(method), requestBytes)
 	if errHandle != nil {
+		// Classified faults keep their HTTP status so the host can apply the
+		// matching credential cooldown instead of the one-minute fallback.
+		if faultRaw, ok := faultEnvelope(errHandle); ok {
+			writeResponse(response, faultRaw)
+			return 1
+		}
 		writeResponse(response, errorEnvelope("plugin_error", errHandle.Error()))
 		return 1
 	}

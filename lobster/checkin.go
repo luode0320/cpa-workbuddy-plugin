@@ -134,6 +134,9 @@ func (c *client) checkin(ctx context.Context, sa *storedAuth) (*checkinResult, e
 		out.Status = "already"
 		out.Note = "今天已签到（重复提交）"
 	}
+	// The daily reward refills the balance, so a local quota hold from an earlier
+	// 40201 must not keep the account parked.
+	clearQuotaHold(sa.Account.UID)
 	if q, errQuota := c.fetchQuota(ctx, sa); errQuota == nil {
 		out.Balance = q.TotalCreditsRemaining
 	}
@@ -187,7 +190,15 @@ func startCheckinScheduler() {
 		go func() {
 			// Give the host time to register credentials after plugin load.
 			time.Sleep(30 * time.Second)
+			// plugin.register can run before the host reports any credential, in
+			// which case the state path was unresolvable and the persisted switch
+			// and guard were never hydrated. Retry once here, after credentials
+			// are expected to exist.
+			hydrateAfterCredentials.Do(applyPersistedState)
 			for {
+				if retireIfSuperseded("checkin") {
+					return
+				}
 				cfg := currentConfig()
 				autoCheckinMu.Lock()
 				autoCheckinStatus.Enabled = cfg.checkinAuto()
@@ -200,13 +211,39 @@ func startCheckinScheduler() {
 				interval := time.Duration(cfg.checkinIntervalMinutes()) * time.Minute
 				autoCheckinMu.Lock()
 				autoCheckinStatus.LastRun = time.Now()
-				autoCheckinStatus.LastResult = results
+				// A tick with nothing pending returns nil; keeping the previous
+				// entries is more useful than blanking the dashboard history.
+				if len(results) > 0 {
+					autoCheckinStatus.LastResult = results
+				}
 				autoCheckinStatus.NextRun = time.Now().Add(interval)
 				autoCheckinMu.Unlock()
+				// Persist after the snapshot update so last_run/last_result survive
+				// a reload together with the guard, in a single write.
+				persistRuntimeState()
 				time.Sleep(interval)
 			}
 		}()
 	})
+}
+
+// recordCheckinOutcome updates the per-credential bookkeeping shared by the
+// scheduler and the manual endpoint, so a manual claim also settles the day for
+// the background loop.
+func recordCheckinOutcome(authIndex string, at time.Time, status, errMsg string) {
+	if strings.TrimSpace(authIndex) == "" {
+		return
+	}
+	checkinGuardMu.Lock()
+	g := checkinGuard[authIndex]
+	g.lastAttempt = at
+	g.lastStatus = status
+	g.lastError = errMsg
+	if status == "ok" || status == "already" {
+		g.day = at.Format("2006-01-02")
+	}
+	checkinGuard[authIndex] = g
+	checkinGuardMu.Unlock()
 }
 
 // autoCheckinTick claims the daily reward for every credential that has not
@@ -264,20 +301,13 @@ func autoCheckinTick(cfg featureConfig) []map[string]any {
 			row["error"] = errMsg
 		}
 
-		checkinGuardMu.Lock()
-		g := checkinGuard[e.AuthIndex]
-		g.lastAttempt = now
-		g.lastStatus = status
-		g.lastError = errMsg
-		if status == "ok" || status == "already" {
-			g.day = today
-		}
-		checkinGuard[e.AuthIndex] = g
-		checkinGuardMu.Unlock()
+		recordCheckinOutcome(e.AuthIndex, now, status, errMsg)
 
 		out = append(out, row)
 	}
 
+	// The snapshot is persisted by the caller after last_run/last_result are
+	// updated, so a tick that changed nothing does not rewrite the file.
 	logInfo("auto check-in finished", map[string]any{
 		"attempted": len(out),
 		"results":   out,

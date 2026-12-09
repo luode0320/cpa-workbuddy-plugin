@@ -303,13 +303,14 @@ function card(a){
   if(ci.today_checked_in)badges.push('<span class="badge ok">今日已签</span>');
   else badges.push('<span class="badge warn">未签到</span>');
   if(a.error)badges.push('<span class="badge err">异常</span>');
+  if(a.quota_hold_until)badges.push('<span class="badge warn">额度冷却至 '+esc(fmtTime(a.quota_hold_until).slice(11))+'</span>');
   const checkinBtn=ci.today_checked_in
     ? '<button class="done" disabled>已签到</button>'
     : '<button class="sec" data-act="checkin" data-idx="'+esc(a.auth_index)+'">签到</button>';
   return '<div class="card" data-idx="'+esc(a.auth_index)+'">'
     +'<h2><span>'+esc(a.nickname||a.label||a.name)+'</span><span class="badges">'+badges.join("")+'</span></h2>'
     +'<div class="uid">'+esc(a.uid||"")+(a.name?' · '+esc(a.name):"")+'</div>'
-    +'<div class="credit">'+fmt(a.credits)+'<small>积分</small></div>'
+    +'<div class="credit">'+fmt(a.credits)+'<small>积分'+(a.stale?' · 缓存':'')+'</small></div>'
     +itemsHTML(a.items)
     +(a.error?'<div class="errline">'+esc(a.error)+'</div>':"")
     +'<div class="actions">'

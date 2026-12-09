@@ -77,6 +77,9 @@ func handleExecExecute(raw []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if quotaHeld(sa.Account.UID) {
+		return nil, quotaFault(fmt.Errorf("account credits exhausted; local cooldown in effect"))
+	}
 	payload := req.Payload
 	if len(payload) == 0 {
 		payload = req.OriginalRequest
@@ -94,9 +97,7 @@ func handleExecExecute(raw []byte) ([]byte, error) {
 	defer rc.Close()
 	completion, err := aggregateCompletion(rc, req.Model)
 	if err != nil {
-		if isModelDeniedError(err) {
-			noteModelDenied(sa.Account.UID, req.Model)
-		}
+		observeUpstreamError(sa.Account.UID, req.Model, err)
 		return nil, wrapUpstreamError(err)
 	}
 	return okEnvelope(pluginapi.ExecutorResponse{
@@ -120,6 +121,9 @@ func handleExecStream(raw []byte) ([]byte, error) {
 	sa, err := parseStored(req.StorageJSON)
 	if err != nil {
 		return nil, err
+	}
+	if quotaHeld(sa.Account.UID) {
+		return nil, quotaFault(fmt.Errorf("account credits exhausted; local cooldown in effect"))
 	}
 	payload := req.Payload
 	if len(payload) == 0 {
@@ -156,6 +160,7 @@ func pumpStream(streamID string, sa *storedAuth, body []byte, framed bool, model
 	defer cancel()
 	rc, _, err := newClient(currentConfig()).chatStream(ctx, sa, body)
 	if err != nil {
+		observeUpstreamError(sa.Account.UID, model, err)
 		streamEmitError(streamID, wrapUpstreamError(err).Error())
 		streamClose(streamID)
 		return
@@ -176,9 +181,7 @@ func pumpStream(streamID string, sa *storedAuth, body []byte, framed bool, model
 		var obj map[string]any
 		if json.Unmarshal([]byte(payload), &obj) == nil {
 			if errUpstream := sseErrorFromChunk(obj); errUpstream != nil {
-				if isModelDeniedError(errUpstream) {
-					noteModelDenied(sa.Account.UID, model)
-				}
+				observeUpstreamError(sa.Account.UID, model, errUpstream)
 				streamEmitError(streamID, wrapUpstreamError(errUpstream).Error())
 				streamClose(streamID)
 				return
@@ -209,9 +212,7 @@ func collectStream(sa *storedAuth, body []byte, framed bool, model string) ([]pl
 	defer cancel()
 	rc, _, err := newClient(currentConfig()).chatStream(ctx, sa, body)
 	if err != nil {
-		if isModelDeniedError(err) {
-			noteModelDenied(sa.Account.UID, model)
-		}
+		observeUpstreamError(sa.Account.UID, model, err)
 		return nil, wrapUpstreamError(err)
 	}
 	defer rc.Close()
@@ -231,9 +232,7 @@ func collectStream(sa *storedAuth, body []byte, framed bool, model string) ([]pl
 		var obj map[string]any
 		if json.Unmarshal([]byte(payload), &obj) == nil {
 			if errUpstream := sseErrorFromChunk(obj); errUpstream != nil {
-				if isModelDeniedError(errUpstream) {
-					noteModelDenied(sa.Account.UID, model)
-				}
+				observeUpstreamError(sa.Account.UID, model, errUpstream)
 				return nil, wrapUpstreamError(errUpstream)
 			}
 		}
@@ -260,7 +259,7 @@ func wrapUpstreamError(err error) error {
 	}
 	switch {
 	case isQuotaError(err):
-		return fmt.Errorf("insufficient_credit: %w", err)
+		return quotaFault(err)
 	case isAuthError(err):
 		return fmt.Errorf("auth_expired: %w", err)
 	}

@@ -15,7 +15,7 @@ const (
 	// from providerName would silently strand every credential after a rename.
 	authFilePrefix = "lobster-"
 
-	pluginVersion        = "0.1.3"
+	pluginVersion        = "0.2.0"
 	pluginRepo           = "https://github.com/luode0320/cpa-workbuddy-plugin"
 	defaultUpstreamBase  = "https://lobsterai-server.youdao.com"
 	defaultLoginPortal   = "https://lobsterai.youdao.com"
@@ -228,13 +228,15 @@ func (c featureConfig) callbackPort() int {
 	return c.CallbackPort
 }
 
-// setCheckinAuto flips the runtime auto check-in switch. The value is not
-// persisted to config.yaml — the host re-delivers config on the next
-// plugin.reconfigure, which restores the file's value.
+// setCheckinAuto flips the auto check-in switch and persists it to the plugin
+// state document. config.yaml is not rewritten (the host owns that file and
+// would restore its value on the next reconfigure); the persisted switch is
+// applied on top of it by applyPersistedState.
 func setCheckinAuto(enabled bool) {
 	cfgMu.Lock()
 	activeCfg.CheckinAuto = boolPtr(enabled)
 	cfgMu.Unlock()
+	persistCheckinAuto(enabled)
 	logInfo("auto check-in toggled", map[string]any{"enabled": enabled})
 }
 
