@@ -139,7 +139,9 @@ func (c *client) exchange(ctx context.Context, code string, ls *loginSession) (*
 		"firstKeyfrom":  ls.firstKeyfrom,
 		"latestKeyfrom": nowMillis(),
 		"uuid":          ls.uuid,
-		"version":       "0.1.0",
+		// Must match the X-LobsterAI-Client-Version header, not our plugin
+		// version: the portal records the desktop client build here.
+		"version": currentConfig().clientVersion(),
 	})
 	data, err := c.doJSON(ctx, http.MethodPost, c.baseURL+"/api/auth/exchange", nil, body)
 	if err != nil {
@@ -195,7 +197,7 @@ func (c *client) refresh(ctx context.Context, sa *storedAuth) error {
 		"firstKeyfrom":  firstNonEmpty(sa.Auth.FirstKeyfrom, nowMillis()),
 		"latestKeyfrom": nowMillis(),
 		"uuid":          sa.Auth.UUID,
-		"version":       "0.1.0",
+		"version":       currentConfig().clientVersion(),
 	})
 	data, err := c.doJSON(ctx, http.MethodPost, c.baseURL+"/api/auth/refresh", nil, body)
 	if err != nil {

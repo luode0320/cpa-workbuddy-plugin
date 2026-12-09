@@ -55,11 +55,19 @@ pluginhost: plugin registered plugin_id=lobster-provider plugin_name=Lobster ver
 **方式一：CPA 主面板** — 「AI 提供商 / 凭据」→ 添加 → 选择 `Lobster`，浏览器跳转有道登录页，
 授权后回跳 `http://127.0.0.1:<port>/auth/callback`，插件在进程内换 token 并交给宿主落盘。
 
-**方式二：远程浏览器** — 浏览器与 CPA 不在同一台机器时，登录后地址栏会停在
-`http://127.0.0.1:<port>/auth/callback?code=...&state=...`，把整条 URL 粘进面板的「回调 URL」框即可；
-宿主会写 `.oauth-lobster-provider-<state>.oauth`，插件轮询时读取并消费。
+**方式二：远程浏览器粘贴回调 URL（远程服务器 / 容器部署首选，零网络配置）**
 
-**容器部署**：容器里的 `127.0.0.1` 不是宿主机的回环，必须固定端口并绑定 `0.0.0.0`，再发布该端口：
+有道门户校验 `redirect_uri` 必须是回环地址，所以浏览器一定会跳向**你自己机器**的
+`127.0.0.1:<port>`。CPA 不在这台机器上时，这个地址打不开是正常的：
+
+1. 登录后地址栏停在 `http://127.0.0.1:<port>/auth/callback?code=...&state=...`（页面报错也无所谓）
+2. 复制整条 URL，粘进面板的「回调 URL」框
+3. 宿主校验 state → 写 `<auth-dir>/.oauth-lobster-provider-<state>.oauth` → 插件轮询时读取并消费
+
+这条链路不依赖回调端口是否可达，已实测：宿主返回 `{"status":"ok"}`，插件读到文件并发起换 token
+（假 code 得到上游 `40102 无效或已过期的授权码`，说明链路已打通到交换步骤），回调文件消费后不残留。
+
+**方式三：固定回调端口 + 端口转发（希望浏览器直接完成回跳时）**
 
 ```yaml
     lobster-provider:
@@ -67,13 +75,15 @@ pluginhost: plugin registered plugin_id=lobster-provider plugin_name=Lobster ver
       callback_bind_host: "0.0.0.0"
 ```
 
-```yaml
-# docker-compose.yml
-ports:
-  - "18093:18093"
-```
+- 容器 **bridge 网络**：还需要在 compose 里发布 `"18093:18093"`。
+- 容器 **host 网络**：不需要发布端口，`0.0.0.0:18093` 直接就是宿主端口。
+- 远程服务器：浏览器要访问的是**本机** 127.0.0.1，因此需要先建隧道
+  `ssh -N -L 18093:127.0.0.1:18093 -p <ssh端口> <user>@<host>`；
+  若防火墙放行该端口，也可在跳转失败后把地址栏里的 `127.0.0.1` 手工替换成服务器 IP。
+- 固定端口是**单飞**的：0.1.1 起新的登录会接管仍挂在旧会话上的固定端口并关闭旧监听，
+  不再静默退化为随机端口（随机端口在远程场景下浏览器无法回跳，会让登录看起来永久失败）。
 
-**方式三：导入已有 auth 文件** — 把 `lobsterai2api` 的 `auths/lobsterai-<uid>.json` 改名为
+**方式四：导入已有 auth 文件** — 把 `lobsterai2api` 的 `auths/lobsterai-<uid>.json` 改名为
 `lobster-<uid>.json` 放进 CPA 的 `auth-dir`，插件会自动识别嵌套与扁平两种格式。
 
 ## 使用
@@ -124,7 +134,7 @@ Claude Code 等 Anthropic 协议客户端把 BaseURL 指到 `http://localhost:83
 | `quota_refresh_minutes` | `30` | 积分备注刷新周期；`0` 关闭 |
 | `checkin_auto` | `true` | 自动每日签到 |
 | `checkin_interval_minutes` | `30` | 未签到时的重试间隔（最小 5） |
-| `callback_port` | `0` | OAuth 回调固定端口（0=随机） |
+| `callback_port` | `0` | OAuth 回调固定端口（0=随机）；固定端口单飞，新登录接管旧会话 |
 | `callback_bind_host` | `127.0.0.1` | 回调监听地址（容器改 `0.0.0.0`） |
 | `alias_models` | `[]` | 需要加前缀暴露的模型 id |
 | `alias_prefix` | `lobster-` | 别名前缀 |

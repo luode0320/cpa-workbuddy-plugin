@@ -15,7 +15,7 @@ const (
 	// from providerName would silently strand every credential after a rename.
 	authFilePrefix = "lobster-"
 
-	pluginVersion        = "0.1.0"
+	pluginVersion        = "0.1.1"
 	pluginRepo           = "https://github.com/luode0320/cpa-workbuddy-plugin"
 	defaultUpstreamBase  = "https://lobsterai-server.youdao.com"
 	defaultLoginPortal   = "https://lobsterai.youdao.com"

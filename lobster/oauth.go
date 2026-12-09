@@ -33,6 +33,7 @@ type loginSession struct {
 	firstKeyfrom string
 	port         int
 	bindHost     string
+	listener     net.Listener
 	server       *http.Server
 	expires      time.Time
 
@@ -64,9 +65,93 @@ func (s *loginSession) result() (*storedAuth, error, bool) {
 }
 
 func (s *loginSession) close() {
-	if s != nil && s.server != nil {
-		_ = s.server.Close()
+	if s == nil {
+		return
 	}
+	// Close the raw listener first: http.Server.Close only closes listeners it
+	// has started serving, so a session superseded before its Serve goroutine
+	// runs would otherwise leak the port.
+	if s.listener != nil {
+		_ = s.listener.Close()
+		s.listener = nil
+	}
+	if s.server != nil {
+		_ = s.server.Close()
+		s.server = nil
+	}
+	releaseFixedCallbackPort(s.port, s.state)
+}
+
+// fixedCallbackPortOwners maps a configured callback port to the state of the
+// login session currently listening on it. Without this bookkeeping a second
+// login attempt would hit EADDRINUSE, silently fall back to an ephemeral port,
+// and produce a redirect_uri the operator's browser can never reach.
+var (
+	fixedCallbackPortMu     sync.Mutex
+	fixedCallbackPortOwners = map[int]string{}
+)
+
+// claimFixedCallbackPort evicts a pending login that still holds the port so the
+// next attempt can rebind it deterministically. The previous attempt is moot
+// either way: a fixed-port deployment can only complete one callback at a time.
+func claimFixedCallbackPort(port int) {
+	if port <= 0 {
+		return
+	}
+	fixedCallbackPortMu.Lock()
+	prevState, ok := fixedCallbackPortOwners[port]
+	delete(fixedCallbackPortOwners, port)
+	fixedCallbackPortMu.Unlock()
+	if !ok {
+		return
+	}
+	v, found := loginState.Load(prevState)
+	if !found {
+		return
+	}
+	prev, _ := v.(*loginSession)
+	if prev == nil {
+		loginState.Delete(prevState)
+		return
+	}
+	logWarn("superseded pending oauth login holding the fixed callback port", map[string]any{
+		"port":  port,
+		"state": shortState(prevState),
+	})
+	prev.close()
+	loginState.Delete(prevState)
+}
+
+// registerFixedCallbackPort records the session now owning the port. The state
+// guard in releaseFixedCallbackPort keeps a superseded session's teardown from
+// evicting its replacement.
+func registerFixedCallbackPort(port int, state string) {
+	if port <= 0 || state == "" {
+		return
+	}
+	fixedCallbackPortMu.Lock()
+	fixedCallbackPortOwners[port] = state
+	fixedCallbackPortMu.Unlock()
+}
+
+func releaseFixedCallbackPort(port int, state string) {
+	if port <= 0 || state == "" {
+		return
+	}
+	fixedCallbackPortMu.Lock()
+	if fixedCallbackPortOwners[port] == state {
+		delete(fixedCallbackPortOwners, port)
+	}
+	fixedCallbackPortMu.Unlock()
+}
+
+// shortState trims a login state for logging so the full value never lands in
+// the log stream.
+func shortState(state string) string {
+	if len(state) <= 12 {
+		return state
+	}
+	return state[:12] + "..."
 }
 
 // randomHex returns n random bytes hex-encoded.
@@ -135,9 +220,12 @@ func handleStartLogin(raw []byte) ([]byte, error) {
 	// Fixed port when configured (container deployments publish it); otherwise
 	// an ephemeral port. Binding 0.0.0.0 makes the published port reachable
 	// from the host browser instead of only inside the container namespace.
-	addr := fmt.Sprintf("%s:%d", ls.bindHost, cfg.callbackPort())
+	fixedPort := cfg.callbackPort()
+	claimFixedCallbackPort(fixedPort)
+
+	addr := fmt.Sprintf("%s:%d", ls.bindHost, fixedPort)
 	ln, err := net.Listen("tcp", addr)
-	if err != nil && cfg.callbackPort() != 0 {
+	if err != nil && fixedPort != 0 {
 		logWarn("fixed oauth callback port unavailable, falling back to random port", map[string]any{
 			"addr":  addr,
 			"error": err.Error(),
@@ -149,6 +237,9 @@ func handleStartLogin(raw []byte) ([]byte, error) {
 		return nil, fmt.Errorf("login listener: %w", err)
 	}
 	ls.port = ln.Addr().(*net.TCPAddr).Port
+	if fixedPort != 0 && ls.port == fixedPort {
+		registerFixedCallbackPort(ls.port, state)
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc(callbackPath, func(w http.ResponseWriter, r *http.Request) {
@@ -172,6 +263,7 @@ func handleStartLogin(raw []byte) ([]byte, error) {
 	})
 
 	ls.server = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	ls.listener = ln
 	go func() { _ = ls.server.Serve(ln) }()
 	go expireLoginSession(ls)
 
