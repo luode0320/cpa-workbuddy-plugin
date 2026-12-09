@@ -178,32 +178,24 @@ func handleRefreshAuth(raw []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("refresh: %w", err)
 	}
-	// Route via host.http.do so request-log captures the refresh call (H2
-	// compliance: was doJSON(sharedHTTPClient()) — bypassed host transport
-	// policy + logging for the X-Refresh-Token endpoint).
-	data, raw2, status, err := refreshCall(sa)
+	// Share per-account single-flight and recent-rotation cache with keepalive
+	// so host-triggered refreshes never replay a refreshToken that keepalive
+	// already rotated while the async file watcher is still reloading memory.
+	key := refreshAccountKey(sa, "", req.AuthID)
+	var readDisk func() (*storedAuth, error)
+	if p := strings.TrimSpace(req.Attributes["path"]); p != "" {
+		readDisk = func() (*storedAuth, error) {
+			return readStoredAuthFromPath(p)
+		}
+	}
+	updated, status, _, err := refreshTokensSingleFlight(key, sa, readDisk, true)
 	if err != nil {
 		if status >= 400 {
 			return nil, fmt.Errorf("refresh rejected (HTTP %d)", status)
 		}
 		return nil, fmt.Errorf("refresh: %w", err)
 	}
-	_ = raw2
-	var tok tokenData
-	if err := json.Unmarshal(data, &tok); err != nil || tok.AccessToken == "" {
-		return nil, fmt.Errorf("refresh_failed: no accessToken in response — the refresh token may be expired; re-login required")
-	}
-	sa.Auth.AccessToken = tok.AccessToken
-	if tok.RefreshToken != "" {
-		sa.Auth.RefreshToken = tok.RefreshToken
-	}
-	if tok.Domain != "" {
-		sa.Auth.Domain = tok.Domain
-	}
-	sa.Auth.ExpiresAt = preserveExpiry(
-		time.Now().Add(time.Duration(tok.ExpiresIn)*time.Second).Unix(),
-		sa.Auth.ExpiresAt,
-	)
+	sa.Auth = updated
 	// No explicit host.auth.save here: the host's auth Manager persists the
 	// refreshed credential itself after Refresh returns (conductor.go
 	// refreshAuth → m.Update → persist). Writing from the plugin too would

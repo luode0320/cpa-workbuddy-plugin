@@ -60,6 +60,8 @@ import "C"
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -651,6 +653,33 @@ func endpointModelsFor(sa *storedAuth) string {
 	return upstreamBaseFor(sa) + "/console/enterprises/personal/models"
 }
 
+// deriveAccountStableID deterministically derives a 36-char hex device/session
+// identifier per account UID so chat, billing, and token-refresh requests for
+// the same account present a consistent virtual client identity across restarts
+// while keeping different accounts distinct.
+func deriveAccountStableID(purpose, uid string) string {
+	u := strings.TrimSpace(uid)
+	if u == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("wb2a:" + purpose + ":" + u))
+	return hex.EncodeToString(sum[:])[:36]
+}
+
+// injectAccountDeviceHeaders attaches per-account X-Machine-ID / X-Session-ID
+// headers when the account has a non-empty UID.
+func injectAccountDeviceHeaders(req *http.Request, sa *storedAuth) {
+	if req == nil || sa == nil {
+		return
+	}
+	if mid := deriveAccountStableID("machine", sa.Account.UID); mid != "" {
+		req.Header.Set("X-Machine-ID", mid)
+	}
+	if sid := deriveAccountStableID("session", sa.Account.UID); sid != "" {
+		req.Header.Set("X-Session-ID", sid)
+	}
+}
+
 // backendHeaders 为聊天补全请求注入鉴权、使用端标识与来源头，空字段按 CodeBuddy
 // 的 X-No-* 约定标记。
 // [参数] req: 待填充的 HTTP 请求; sa: 账号凭据对象。
@@ -658,6 +687,7 @@ func endpointModelsFor(sa *storedAuth) string {
 // 最近修改时间：2026-10-11 21:05:00 补使用端标识头，使上游记录 client 字段为 WorkBuddy
 func backendHeaders(req *http.Request, sa *storedAuth) {
 	commonHeaders(req)
+	injectAccountDeviceHeaders(req, sa)
 	if sa.Auth.AccessToken != "" {
 		req.Header.Set("Authorization", "Bearer "+sa.Auth.AccessToken)
 	} else {

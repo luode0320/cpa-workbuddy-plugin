@@ -62,9 +62,17 @@ func billingBaseFor(sa *storedAuth) string {
 // -----------------------------------------------------------------------------
 
 func billingHeaders(req *http.Request, sa *storedAuth) {
+	commonHeaders(req)
 	req.Header.Set("Authorization", "Bearer "+sa.Auth.AccessToken)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Product", "SaaS")
+	req.Header.Set("X-IDE-Type", ideNameHeaderValue)
+	req.Header.Set("X-IDE-Name", ideNameHeaderValue)
+	origin := originRefererFor(sa)
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Referer", origin+"/")
+	injectAccountDeviceHeaders(req, sa)
 	if sa.Account.UID != "" {
 		req.Header.Set("X-User-Id", sa.Account.UID)
 	}
