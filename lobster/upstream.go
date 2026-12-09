@@ -335,25 +335,44 @@ func sseErrorFromChunk(obj map[string]any) error {
 	if obj == nil {
 		return nil
 	}
-	raw, ok := obj["error"]
-	if !ok {
-		if t, _ := obj["type"].(string); t != "error" {
+	if errObj, isObject := obj["error"].(map[string]any); isObject {
+		msg, _ := errObj["message"].(string)
+		code := numericCode(errObj["code"])
+		if strings.TrimSpace(msg) == "" && code == 0 {
 			return nil
 		}
+		return &apiError{Code: code, Message: msg}
 	}
-	errObj, ok := raw.(map[string]any)
-	if !ok {
+	if t, _ := obj["type"].(string); t == "error" {
+		// A bare type:error frame carries no actionable detail.
 		return nil
 	}
-	msg, _ := errObj["message"].(string)
-	code := 0
-	if v, ok := errObj["code"].(float64); ok {
-		code = int(v)
+	// The upstream also reuses its own {code,message,data} envelope inside the
+	// stream for business rejections. Without this branch such a frame looks like
+	// an ordinary chunk with no delta, so the caller would see an empty answer
+	// instead of the real failure. Real chunks always carry choices.
+	if _, hasChoices := obj["choices"]; !hasChoices {
+		if code := numericCode(obj["code"]); code != 0 {
+			msg, _ := obj["message"].(string)
+			return &apiError{Code: code, Message: msg}
+		}
 	}
-	if strings.TrimSpace(msg) == "" && code == 0 {
-		return nil
+	return nil
+}
+
+// numericCode normalises the code field, which arrives as a JSON number.
+func numericCode(v any) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case int:
+		return n
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return int(i)
+		}
 	}
-	return &apiError{Code: code, Message: msg}
+	return 0
 }
 
 // quotaError reports whether the given error indicates an exhausted balance so

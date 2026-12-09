@@ -104,7 +104,8 @@ Claude Code 等 Anthropic 协议客户端把 BaseURL 指到 `http://localhost:83
 
 - 汇总卡：账号数、总积分、异常数、自动签到状态
 - 账号卡：昵称 / uid、剩余积分、积分批次与到期日、签到状态、错误信息
-- 操作：刷新积分、签到、查看可用模型、删除账号
+- 操作：刷新积分、签到、查看可用模型（每行可「测试」一次真实推理）、删除账号
+- 导出：「导出凭证」单个 JSON 备份文档 / 「导出 ZIP」每账号一个文件
 - 自动签到开关（POST `/checkin/config`）
 - 管理密钥沿用 CPA 主面板 `cli-proxy-auth`（`enc::v1::` / `enc::v2::`），也支持 `?key=` 与手输
 
@@ -119,6 +120,9 @@ Claude Code 等 Anthropic 协议客户端把 BaseURL 指到 `http://localhost:83
 | GET | `/checkin/status` | 自动签到调度状态 |
 | POST | `/checkin/config` | `{enabled:true|false}` |
 | GET | `/models?auth_index=` | 该账号可用模型 |
+| POST | `/test-active` | `{auth_index, model}` 最小推理探测，返回延迟与回复片段；无副作用 |
+| GET | `/export` | 全部凭据导出为单个 JSON 备份文档（可再导入） |
+| GET | `/export/zip` | 每账号一个 JSON 文件的 zip 包 |
 | POST | `/delete` | 删除账号与认证文件 |
 | GET | `/config` | 当前生效配置（脱敏） |
 

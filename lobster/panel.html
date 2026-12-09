@@ -87,7 +87,13 @@ button:disabled{opacity:.6;cursor:default}
 .modal-x{background:transparent;color:var(--mut);padding:4px 8px;font-size:18px}
 .field-input{width:100%;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;padding:9px 12px;color:var(--fg);font-size:13px}
 .model-list{display:flex;flex-direction:column;gap:6px;max-height:320px;overflow:auto}
-.model-item{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;font-family:ui-monospace,monospace;word-break:break-all}
+.model-item{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;font-family:ui-monospace,monospace;word-break:break-all;display:flex;align-items:center;gap:8px;justify-content:space-between}
+.model-item .mid{flex:1;min-width:0;word-break:break-all}
+.model-item .mname{color:var(--mut);font-family:inherit}
+.model-item button{padding:3px 10px;font-size:11px;flex:none}
+.model-item .mres{font-size:11px;flex:none;max-width:46%;text-align:right;word-break:break-all}
+.model-item .mres.ok{color:var(--ok)}
+.model-item .mres.err{color:var(--err)}
 .toasts{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:10px;z-index:60}
 .toast{background:var(--card);border:1px solid var(--border);border-left:4px solid var(--acc);border-radius:var(--radius-md);padding:12px 16px;font-size:13px;box-shadow:var(--toast-shadow);max-width:360px;word-break:break-all}
 .toast.err{border-left-color:var(--err)}
@@ -116,6 +122,8 @@ button:disabled{opacity:.6;cursor:default}
   <div class="bar">
     <button onclick="refreshAll(this)">刷新全部积分</button>
     <button class="sec" onclick="checkinAll(this)">全部签到</button>
+    <button class="sec" onclick="exportAuth(this)" title="导出全部账号凭证为单个 JSON 汇总文件，可直接再导入">导出凭证</button>
+    <button class="sec" onclick="exportAuthZip(this)" title="导出为 zip，每个账号一个独立 JSON 文件，便于按账号分发或迁移">导出 ZIP</button>
     <label class="toggle"><input type="checkbox" id="autoToggle" onchange="toggleAuto(this)"> 自动签到</label>
   </div>
 
@@ -318,7 +326,7 @@ function render(d){
   const sum=document.getElementById("summary");
   if(!rows.length){
     sum.style.display="none";
-    grid.innerHTML='<div class="empty">还没有 LobsterAI 账号。<br>请在 CPA 主面板「AI 提供商 / 凭据」中添加 <b>Lobster</b>，浏览器会跳转到有道登录页完成 OAuth；<br>容器部署需要在 config.yaml 里设置 callback_port 与 callback_bind_host: "0.0.0.0" 并发布该端口。</div>';
+    grid.innerHTML='<div class="empty">还没有 LobsterAI 账号。<br>在 CPA 主面板「认证文件」里添加 <b>Lobster</b>：浏览器会跳到有道登录页，<br>登录后地址栏停在 <code>127.0.0.1</code> 打不开是正常的，把整条 URL 粘进「回调 URL」框即可。<br>也可以把已有凭据的 json 直接上传。</div>';
     return;
   }
   sum.style.display="flex";
@@ -369,6 +377,47 @@ async function toggleAuto(el){
     toast("自动签到已"+(el.checked?"开启":"关闭"));
   }catch(e){el.checked=!el.checked;toast("切换失败","err",e.message)}
 }
+
+/* ---------- 凭据导出 ----------
+   GET /export 返回 {provider,version,exported_at,count,accounts:[{auth_index,
+   file_name,label,note,credential}]}，credential 是落盘的原始对象，可直接
+   通过 CPA 认证文件上传再导入。
+   GET /export/zip 返回 application/zip，包内每账号一个独立 json。 */
+function stamp(){
+  const d=new Date(),p=n=>String(n).padStart(2,"0");
+  return ""+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+"-"+p(d.getHours())+p(d.getMinutes());
+}
+function downloadBlob(blob,name){
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");
+  a.href=url;a.download=name;
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),4000);
+}
+async function exportAuth(btn){
+  busy(btn,true);
+  try{
+    const d=await api("/export");
+    const list=(d&&d.accounts)||[];
+    if(!list.length){toast("没有可导出的账号","warn");return}
+    downloadBlob(new Blob([JSON.stringify(d,null,2)],{type:"application/json"}),"lobster-credentials-"+stamp()+".json");
+    toast("已导出 "+list.length+" 个账号","ok","lobster-credentials-"+stamp()+".json");
+  }catch(e){toast("导出失败","err",e.message)}
+  finally{busy(btn,false)}
+}
+async function exportAuthZip(btn){
+  busy(btn,true);
+  try{
+    const k=getKey();
+    const r=await fetch(API+"/export/zip",{headers:k?{"Authorization":"Bearer "+k}:{}});
+    if(r.status===401){showAuth();throw new Error("management key 无效或缺失")}
+    if(!r.ok)throw new Error("HTTP "+r.status);
+    const blob=await r.blob();
+    downloadBlob(blob,"lobster-credentials-"+stamp()+".zip");
+    toast("已导出 ZIP","ok","每账号一个 json");
+  }catch(e){toast("导出失败","err",e.message)}
+  finally{busy(btn,false)}
+}
 async function doCheckin(btn,idx){
   busy(btn,true);
   try{
@@ -391,8 +440,40 @@ async function openModels(idx){
     const d=await api("/models?auth_index="+encodeURIComponent(idx));
     const ms=(d&&d.models)||[];
     if(!ms.length){list.innerHTML='<div class="loading">该账号暂无可用模型</div>';return}
-    list.innerHTML=ms.map(m=>'<div class="model-item">'+esc(m.id)+(m.display_name?" · "+esc(m.display_name):"")+'</div>').join("");
+    list.innerHTML=ms.map(function(m){
+      const id=esc(m.id);
+      const name=m.display_name?' <span class="mname">· '+esc(m.display_name)+'</span>':"";
+      return '<div class="model-item" data-idx="'+esc(idx)+'" data-model="'+id+'">'
+        +'<span class="mid">'+id+name+'</span>'
+        +'<span class="mres"></span>'
+        +'<button class="sec" data-test="'+id+'" title="向该模型发起一次最小推理，验证凭据与路由可用">测试</button>'
+        +'</div>';
+    }).join("");
   }catch(e){list.innerHTML='<div class="loading">'+esc(e.message)+'</div>'}
+}
+
+/* 点「测试」即发一次真实的最小推理：成功显示延迟，失败就地显示原因。
+   探测不刷新 token、不打冷却标记，因此可以放心反复点。 */
+async function testModel(btn,idx,model,row){
+  const res=row?row.querySelector(".mres"):null;
+  const orig=btn.textContent;
+  btn.disabled=true;btn.textContent="…";
+  if(res){res.className="mres";res.textContent="测试中…"}
+  try{
+    const d=await api("/test-active",{method:"POST",body:JSON.stringify({auth_index:idx,model:model})});
+    if(d&&d.ok){
+      if(res){res.className="mres ok";res.textContent=(d.latency_ms||0)+"ms"}
+      toast("测试成功","ok",model+(d.preview?" · 返回: "+String(d.preview).slice(0,30):""));
+    }else{
+      const msg=String((d&&d.error)||"未知错误");
+      if(res){res.className="mres err";res.textContent=msg.slice(0,36)}
+      toast("测试失败","err",model+" · "+msg);
+    }
+  }catch(e){
+    const msg=String(e.message||e);
+    if(res){res.className="mres err";res.textContent=msg.slice(0,36)}
+    toast("测试失败","err",msg);
+  }finally{btn.disabled=false;btn.textContent=orig}
 }
 function openDelete(idx){
   const row=lastRows.filter(r=>r.auth_index===idx)[0]||{};
@@ -422,6 +503,13 @@ document.getElementById("grid").addEventListener("click",function(ev){
   else if(act==="checkin")doCheckin(btn,idx);
   else if(act==="models")openModels(idx);
   else if(act==="delete")openDelete(idx);
+});
+
+document.getElementById("modelList").addEventListener("click",function(ev){
+  const btn=ev.target.closest?ev.target.closest("button[data-test]"):null;
+  if(!btn)return;
+  const row=btn.closest(".model-item");
+  testModel(btn,row?row.dataset.idx:"",btn.dataset.test,row);
 });
 
 load(false);

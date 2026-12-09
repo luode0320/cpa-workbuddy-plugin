@@ -40,6 +40,9 @@ func managementRegistration() pluginapi.ManagementRegistrationResponse {
 			{Method: http.MethodGet, Path: base + "/checkin/status", Description: "自动签到调度状态。"},
 			{Method: http.MethodPost, Path: base + "/checkin/config", Description: "开关自动签到（body: {enabled:true|false}）。"},
 			{Method: http.MethodGet, Path: base + "/models", Description: "某账号可用模型列表（auth_index 查询参数）。"},
+			{Method: http.MethodPost, Path: base + "/test-active", Description: "对某账号的指定模型发起一次最小推理探测（body: {auth_index, model}），无副作用。"},
+			{Method: http.MethodGet, Path: base + "/export", Description: "导出全部 LobsterAI 凭据为单个 JSON 备份文档（可再导入）。"},
+			{Method: http.MethodGet, Path: base + "/export/zip", Description: "导出 zip，每个账号一个独立 JSON 凭据文件。"},
 			{Method: http.MethodPost, Path: base + "/delete", Description: "删除一个账号及其认证文件（body: {auth_index}）。"},
 			{Method: http.MethodGet, Path: base + "/config", Description: "当前生效配置（脱敏）。"},
 		},
@@ -113,6 +116,20 @@ func handleManagement(raw []byte) ([]byte, error) {
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, autoCheckinSnapshot()))
 	case req.Method == http.MethodGet && path == base+"/models":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleModelsForDashboard(req.Query.Get("auth_index"))))
+	case req.Method == http.MethodPost && path == base+"/test-active":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleTestActive(req)))
+	case req.Method == http.MethodGet && path == base+"/export":
+		payload, errExport := handleExport()
+		if errExport != nil {
+			return okEnvelope(mgmtJSONResponse(http.StatusInternalServerError, map[string]any{"error": errExport.Error()}))
+		}
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, payload))
+	case req.Method == http.MethodGet && path == base+"/export/zip":
+		archive, errZip := handleExportZip()
+		if errZip != nil {
+			return okEnvelope(mgmtJSONResponse(http.StatusInternalServerError, map[string]any{"error": errZip.Error()}))
+		}
+		return okEnvelope(mgmtZipResponse(archive))
 	case req.Method == http.MethodPost && path == base+"/delete":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleDeleteAuth(req)))
 	case req.Method == http.MethodGet && path == base+"/config":
@@ -135,6 +152,15 @@ func mgmtJSONResponse(status int, v any) pluginapi.ManagementResponse {
 	h.Set("Content-Type", "application/json; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	return pluginapi.ManagementResponse{StatusCode: status, Headers: h, Body: body}
+}
+
+// mgmtZipResponse streams a binary attachment. The panel fetches it as a blob, so
+// no filename is required here; the browser side names the download.
+func mgmtZipResponse(body []byte) pluginapi.ManagementResponse {
+	h := http.Header{}
+	h.Set("Content-Type", "application/zip")
+	h.Set("Cache-Control", "no-store")
+	return pluginapi.ManagementResponse{StatusCode: http.StatusOK, Headers: h, Body: body}
 }
 
 func effectiveConfig() map[string]any {
