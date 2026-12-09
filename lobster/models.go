@@ -20,28 +20,36 @@ type modelSpec struct {
 	contextLength int64
 }
 
-// staticModels is the fallback table. The live list is fetched from
-// GET /api/models/available per credential and cached; this table keeps the
-// provider usable before the first successful discovery and for offline hosts.
+// staticModels is the last-resort table, used only when no credential has ever
+// produced a live catalog. It must stay a superset of the models the upstream
+// currently serves: the host turns this catalog into the "excludable models" list
+// and the global model registry, so a missing entry makes a real model
+// unselectable in the management UI. Refreshed 2026-12-09 against
+// GET /api/models/available (23 models live).
 var staticModels = []modelSpec{
-	{modelID: "deepseek-v4-pro", displayName: "DeepSeek V4 Pro", contextLength: 131072},
-	{modelID: "deepseek-v4-flash", displayName: "DeepSeek V4 Flash", contextLength: 131072},
-	{modelID: "MiniMax-M3", displayName: "MiniMax M3", contextLength: 131072},
-	{modelID: "MiniMax-M2.7", displayName: "MiniMax M2.7", contextLength: 131072},
-	{modelID: "qwen3.7-max", displayName: "Qwen3.7 Max", contextLength: 131072},
-	{modelID: "qwen3.7-plus", displayName: "Qwen3.7 Plus", contextLength: 131072},
-	{modelID: "qwen3.6-plus", displayName: "Qwen3.6 Plus", contextLength: 131072},
-	{modelID: "kimi-k2.7-code", displayName: "Kimi K2.7 Code", contextLength: 131072},
-	{modelID: "kimi-k2.7-code-highspeed", displayName: "Kimi K2.7 Code Highspeed", contextLength: 131072},
-	{modelID: "kimi-k2.6", displayName: "Kimi K2.6", contextLength: 131072},
-	{modelID: "kimi-k2.5", displayName: "Kimi K2.5", contextLength: 131072},
-	{modelID: "doubao-seed-2-1-pro-260628", displayName: "Doubao Seed 2.1 Pro", contextLength: 131072},
-	{modelID: "doubao-seed-2-1-turbo-260628", displayName: "Doubao Seed 2.1 Turbo", contextLength: 131072},
-	{modelID: "doubao-seed-2-0-code-preview-260215", displayName: "Doubao Seed 2.0 Code Preview", contextLength: 131072},
+	{modelID: "deepseek-flash", displayName: "DeepSeek-V4.1-Flash", contextLength: 131072},
+	{modelID: "deepseek-v4-pro", displayName: "DeepSeek-V4-Pro", contextLength: 131072},
+	{modelID: "deepseek-v4-flash", displayName: "DeepSeek-V4-Flash", contextLength: 131072},
+	{modelID: "deepseek-v4-flash-vision-exp", displayName: "DeepSeek-V4-Flash-Vision-Exp", contextLength: 131072},
+	{modelID: "MiniMax-M4", displayName: "MiniMax-M4", contextLength: 131072},
+	{modelID: "MiniMax-M3.1-Flash", displayName: "MiniMax-M3.1-Flash", contextLength: 131072},
+	{modelID: "MiniMax-M3", displayName: "MiniMax-M3", contextLength: 131072},
+	{modelID: "qwen4-max", displayName: "Qwen4-Max", contextLength: 131072},
+	{modelID: "qwen3.8-max", displayName: "Qwen3.8-Max", contextLength: 131072},
+	{modelID: "qwen3.8-flash", displayName: "Qwen3.8-Flash", contextLength: 131072},
+	{modelID: "qwen3.8-omni-flash", displayName: "Qwen3.8-Omni-Flash", contextLength: 131072},
+	{modelID: "qwen3.7-max", displayName: "Qwen3.7-Max", contextLength: 131072},
+	{modelID: "qwen3.7-plus", displayName: "Qwen3.7-Plus", contextLength: 131072},
+	{modelID: "kimi-k3.1-pro", displayName: "Kimi-K3.1-Pro", contextLength: 131072},
+	{modelID: "kimi-k3.1-pro-highspeed", displayName: "Kimi-K3.1-Pro-Highspeed", contextLength: 131072},
+	{modelID: "kimi-k3", displayName: "Kimi-K3", contextLength: 131072},
+	{modelID: "kimi-k2.8-preview", displayName: "Kimi-K2.8-Preview", contextLength: 131072},
+	{modelID: "glm-5.4", displayName: "GLM-5.4", contextLength: 131072},
+	{modelID: "glm-5.3", displayName: "GLM-5.3", contextLength: 131072},
+	{modelID: "glm-5.3-flash", displayName: "GLM-5.3-Flash", contextLength: 131072},
+	{modelID: "glm-5.3-flashx", displayName: "GLM-5.3-FlashX", contextLength: 131072},
 	{modelID: "glm-5.2", displayName: "GLM-5.2", contextLength: 131072},
-	{modelID: "glm-5.1", displayName: "GLM-5.1", contextLength: 131072},
-	{modelID: "glm-5v-turbo", displayName: "GLM-5V Turbo", contextLength: 131072},
-	{modelID: "glm-5", displayName: "GLM-5", contextLength: 131072},
+	{modelID: "doubao-seed-2-1-pro-260915", displayName: "Doubao-Seed-2.1-Pro", contextLength: 131072},
 }
 
 // ---------------------------------------------------------------------------
@@ -170,9 +178,95 @@ func toModelInfos(specs []modelSpec) []pluginapi.ModelInfo {
 	return out
 }
 
-// handleStaticModels serves the fallback table before any credential exists.
+// widestCachedModels returns the most complete unexpired per-credential catalog.
+// The host builds the "excludable models" list and the global model registry from
+// model.static, which carries no credential context, so returning the widest live
+// catalog is what makes every real upstream model selectable in the panel.
+func widestCachedModels() ([]modelSpec, bool) {
+	modelCacheMu.Lock()
+	defer modelCacheMu.Unlock()
+	var best []modelSpec
+	for _, entry := range modelCache {
+		if len(entry.models) == 0 || time.Since(entry.fetchedAt) >= modelCacheTTL {
+			continue
+		}
+		if len(entry.models) > len(best) {
+			best = entry.models
+		}
+	}
+	if len(best) == 0 {
+		return nil, false
+	}
+	return best, true
+}
+
+// staleCachedModels returns the most complete catalog even if expired. A failed
+// refresh must not shrink the advertised model set, or the host would drop models
+// that still work. Returns nil when no credential has ever been discovered.
+func staleCachedModels() []modelSpec {
+	modelCacheMu.Lock()
+	defer modelCacheMu.Unlock()
+	var best []modelSpec
+	for _, entry := range modelCache {
+		if len(entry.models) > len(best) {
+			best = entry.models
+		}
+	}
+	return best
+}
+
+// staticCatalog resolves the catalog advertised through model.static:
+// live cache -> one discovery attempt with any credential -> hardcoded table.
+// Without the middle step a fresh process would advertise the stale hardcoded
+// table until some other code path happened to populate the cache.
+func staticCatalog(ctx context.Context) []modelSpec {
+	if specs, ok := widestCachedModels(); ok {
+		return specs
+	}
+	if specs := discoverWithAnyAuth(ctx); len(specs) > 0 {
+		return specs
+	}
+	if specs := staleCachedModels(); len(specs) > 0 {
+		return specs
+	}
+	return staticModels
+}
+
+// discoverWithAnyAuth runs one live discovery against the first usable
+// credential so model.static is accurate before the host ever asks for a
+// per-credential catalog.
+func discoverWithAnyAuth(ctx context.Context) []modelSpec {
+	entries, err := hostAuthList()
+	if err != nil {
+		return nil
+	}
+	for _, e := range entries {
+		if !isLobsterAuthEntry(e) || e.Disabled || strings.TrimSpace(e.AuthIndex) == "" {
+			continue
+		}
+		raw, errGet := hostAuthGet(e.AuthIndex)
+		if errGet != nil {
+			continue
+		}
+		sa, errParse := parseStored(raw)
+		if errParse != nil {
+			continue
+		}
+		if specs := modelsForAuth(ctx, sa); len(specs) > 0 {
+			return specs
+		}
+	}
+	return nil
+}
+
+// handleStaticModels serves the provider catalog. It prefers live discovery
+// because the host derives both the global registry and the excludable-model
+// list from this reply. The budget stays well under the host's registration
+// patience so a slow upstream cannot stall plugin registration.
 func handleStaticModels() ([]byte, error) {
-	return okEnvelope(pluginapi.ModelResponse{Provider: providerName, Models: toModelInfos(staticModels)})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return okEnvelope(pluginapi.ModelResponse{Provider: providerName, Models: toModelInfos(staticCatalog(ctx))})
 }
 
 // handleModelsForAuth serves the per-credential list, preferring live discovery.
@@ -183,7 +277,9 @@ func handleModelsForAuth(raw []byte) ([]byte, error) {
 	}
 	sa, err := parseStored(req.StorageJSON)
 	if err != nil {
-		return okEnvelope(pluginapi.ModelResponse{Provider: providerName, Models: toModelInfos(staticModels)})
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return okEnvelope(pluginapi.ModelResponse{Provider: providerName, Models: toModelInfos(staticCatalog(ctx))})
 	}
 	return okEnvelope(pluginapi.ModelResponse{
 		Provider: providerName,

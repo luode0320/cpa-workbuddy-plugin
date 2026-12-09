@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.2.1 — 2026-12-09
+
+可排除模型清单缺项修复：真实存在的 `deepseek-flash` 在面板里选不到。
+
+宿主用 `model.static` 同时构建全局注册表和面板的「可排除的模型」候选清单，而这条路径
+从来不带凭据上下文。此前它恒定返回硬编码的 18 条旧表，于是出现了两套互相矛盾的目录：
+`model.for_auth` 按凭据实时拉到 23 条（含 `deepseek-flash`），面板候选却只有 18 条。
+两处后果——面板里看不到该模型；即使直接用 API 调用，宿主注册表里也没有它。
+
+### 修复
+
+- **目录解析链改为四级**：实时缓存 → 任一可用凭据的单次发现 → 过期缓存 → 硬编码表。
+  新增 `staticCatalog` / `widestCachedModels` / `staleCachedModels` / `discoverWithAnyAuth`。
+  中间两级是关键：冷启动时缓存为空，若直接落到硬编码表，插件注册那一刻公告的就是旧数据。
+- **硬编码表按上游重刷**：以 `GET /api/models/available` 的 23 条为准重建，补入
+  `deepseek-flash`、`deepseek-v4-flash-vision-exp`、`MiniMax-M4`、`MiniMax-M3.1-Flash`、
+  `qwen4-max`、`qwen3.8-*`、`kimi-k3*`、`kimi-k2.8-preview`、`glm-5.4`、`glm-5.3*`、
+  `doubao-seed-2-1-pro-260915`；移除 12 条已下线项（`glm-5`、`glm-5.1`、`glm-5v-turbo`、
+  `kimi-k2.5`、`kimi-k2.6`、`kimi-k2.7-code*`、`qwen3.6-plus`、`MiniMax-M2.7`、`doubao-*-260628` 等）。
+- **不再让一次失败收缩公告集**：缓存过期也优先返回上次结果，避免刷新失败时宿主把仍可用的模型注销。
+- **10 秒发现预算**：单次发现受 context 超时约束，慢上游不会拖住插件注册。
+- `model.for_auth` 的凭据解析失败分支改走同一条解析链，不再独自落回旧表。
+
+### 测试
+
+- `TestStaticModelsCoverLiveCatalog` / `TestStaticModelsHasNoRetiredEntries` 作为漂移守卫：
+  上游新增模型而表里没有、或表里残留已下线模型，测试即失败。
+- 三级回退顺序各有独立用例（实时缓存 / 过期缓存 / 空缓存落表）。
+
 ## 0.2.0 — 2026-12-09
 
 运行时状态持久化、实例闸门与额度冷却语义修复。
