@@ -94,6 +94,9 @@ button:disabled{opacity:.6;cursor:default}
 .model-item .mres{font-size:11px;flex:none;max-width:46%;text-align:right;word-break:break-all}
 .model-item .mres.ok{color:var(--ok)}
 .model-item .mres.err{color:var(--err)}
+.test-sum{font-size:12px;color:var(--mut);margin-right:auto;align-self:center}
+.test-sum.has-err{color:var(--err)}
+.model-item button[data-test]:disabled{opacity:.55;cursor:progress}
 .toasts{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:10px;z-index:60}
 .toast{background:var(--card);border:1px solid var(--border);border-left:4px solid var(--acc);border-radius:var(--radius-md);padding:12px 16px;font-size:13px;box-shadow:var(--toast-shadow);max-width:360px;word-break:break-all}
 .toast.err{border-left-color:var(--err)}
@@ -135,7 +138,7 @@ button:disabled{opacity:.6;cursor:default}
   <div class="modal" role="dialog" aria-modal="true">
     <div class="modal-hd"><h2 id="modelTitle">可用模型</h2><button class="modal-x" onclick="closeModal()" aria-label="关闭">×</button></div>
     <div class="modal-bd"><div class="model-list" id="modelList"><div class="loading">加载中…</div></div></div>
-    <div class="modal-ft"><button class="sec" onclick="closeModal()">关闭</button></div>
+    <div class="modal-ft"><span class="test-sum" id="modelSum"></span><button class="sec" id="modelTestAll" onclick="testAllModels(this)" disabled>全部测试</button><button class="sec" onclick="closeModal()">关闭</button></div>
   </div>
 </div>
 
@@ -432,13 +435,24 @@ async function doCheckin(btn,idx){
   }catch(e){toast("签到失败","err",e.message)}
   finally{busy(btn,false)}
 }
+let pendingModelIdx="";
+let modelTestBusy=false;
+
 async function openModels(idx){
+  pendingModelIdx=idx;
   const list=document.getElementById("modelList");
   list.innerHTML='<div class="loading">加载中…</div>';
+  const sum=document.getElementById("modelSum");
+  if(sum){sum.textContent="";sum.className="test-sum"}
+  const allBtn=document.getElementById("modelTestAll");
+  if(allBtn)allBtn.disabled=true;
   document.getElementById("modelTitle").textContent="可用模型";
   document.getElementById("modelModal").classList.add("show");
   try{
     const d=await api("/models?auth_index="+encodeURIComponent(idx));
+    // 用户可能已关闭弹窗或切到别的账号，丢弃过期响应避免把结果错投到新列表。
+    if(pendingModelIdx!==idx)return;
+    if(d&&d.error){list.innerHTML='<div class="loading">'+esc(d.error)+'</div>';return}
     const ms=(d&&d.models)||[];
     if(!ms.length){list.innerHTML='<div class="loading">该账号暂无可用模型</div>';return}
     list.innerHTML=ms.map(function(m){
@@ -450,32 +464,110 @@ async function openModels(idx){
         +'<button class="sec" data-test="'+id+'" title="向该模型发起一次最小推理，验证凭据与路由可用">测试</button>'
         +'</div>';
     }).join("");
+    if(allBtn)allBtn.disabled=false;
+    updateTestSum();
   }catch(e){list.innerHTML='<div class="loading">'+esc(e.message)+'</div>'}
 }
 
-/* 点「测试」即发一次真实的最小推理：成功显示延迟，失败就地显示原因。
+/* 单个模型的真实探测，单点与批量共用同一条路径，返回 {ok, msg, detail}。
    探测不刷新 token、不打冷却标记，因此可以放心反复点。 */
-async function testModel(btn,idx,model,row){
+async function runOneTest(idx,model,row){
   const res=row?row.querySelector(".mres"):null;
-  const orig=btn.textContent;
-  btn.disabled=true;btn.textContent="…";
   if(res){res.className="mres";res.textContent="测试中…"}
   try{
     const d=await api("/test-active",{method:"POST",body:JSON.stringify({auth_index:idx,model:model})});
     if(d&&d.ok){
-      if(res){res.className="mres ok";res.textContent=(d.latency_ms||0)+"ms"}
+      if(res){res.className="mres ok";res.textContent="✓ "+(d.latency_ms||0)+"ms"}
+      return {ok:true,detail:d};
+    }
+    const msg=String((d&&d.error)||"未知错误");
+    if(res){res.className="mres err";res.textContent="✗ "+msg.slice(0,30)}
+    return {ok:false,msg:msg};
+  }catch(e){
+    const msg=String(e.message||e);
+    if(res){res.className="mres err";res.textContent="✗ "+msg.slice(0,30)}
+    return {ok:false,msg:msg};
+  }
+}
+
+/* 测试期间锁住整张列表：既防同一行被重复点，也防多个模型同时打上游。
+   上游对并发探测会串行排队，看起来像卡死，实际上只是被前一个占用。 */
+function setTestControls(lock){
+  document.querySelectorAll("#modelList button[data-test]").forEach(function(b){b.disabled=lock});
+  const allBtn=document.getElementById("modelTestAll");
+  if(allBtn)allBtn.disabled=lock;
+}
+
+function updateTestSum(){
+  const rows=document.querySelectorAll("#modelList .model-item");
+  const el=document.getElementById("modelSum");
+  if(!el)return;
+  let ok=0,err=0;
+  rows.forEach(function(r){
+    const s=r.querySelector(".mres");
+    if(!s)return;
+    if(s.classList.contains("ok"))ok++;
+    else if(s.classList.contains("err"))err++;
+  });
+  const total=rows.length;
+  if(!total){el.textContent="";el.className="test-sum";return}
+  el.textContent=(ok||err)?("成功 "+ok+" / 失败 "+err+" / 共 "+total):("共 "+total+" 个模型");
+  el.className="test-sum"+(err?" has-err":"");
+}
+
+async function testModel(btn,idx,model,row){
+  if(modelTestBusy)return;
+  modelTestBusy=true;
+  const orig=btn.textContent;
+  btn.textContent="…";
+  setTestControls(true);
+  try{
+    const r=await runOneTest(idx,model,row);
+    if(r.ok){
+      const d=r.detail;
       const tail=d.reasoning_only?" · 仅推理输出":(d.preview?" · 返回: "+String(d.preview).slice(0,30):"");
       toast("测试成功","ok",model+tail);
     }else{
-      const msg=String((d&&d.error)||"未知错误");
-      if(res){res.className="mres err";res.textContent=msg.slice(0,36)}
-      toast("测试失败","err",model+" · "+msg);
+      toast("测试失败","err",model+" · "+r.msg);
     }
-  }catch(e){
-    const msg=String(e.message||e);
-    if(res){res.className="mres err";res.textContent=msg.slice(0,36)}
-    toast("测试失败","err",msg);
-  }finally{btn.disabled=false;btn.textContent=orig}
+  }finally{
+    btn.textContent=orig;
+    setTestControls(false);
+    updateTestSum();
+    modelTestBusy=false;
+  }
+}
+
+/* 批量测试串行执行：已通过的行跳过，避免重复消耗额度。
+   进度写在按钮上，失败数进统计条，结束时给一次汇总提示。 */
+async function testAllModels(btn){
+  if(modelTestBusy)return;
+  const rows=Array.prototype.slice.call(document.querySelectorAll("#modelList .model-item"));
+  if(!rows.length)return;
+  modelTestBusy=true;
+  const orig=btn.textContent;
+  setTestControls(true);
+  let done=0,failed=0;
+  try{
+    for(const row of rows){
+      const idx=row.dataset.idx||"";
+      const model=row.dataset.model||"";
+      const mres=row.querySelector(".mres");
+      if(mres&&mres.classList.contains("ok")){done++;continue}
+      btn.textContent="测试 "+done+"/"+rows.length;
+      const r=await runOneTest(idx,model,row);
+      done++;
+      if(!r.ok)failed++;
+      updateTestSum();
+    }
+    if(failed)toast("批量测试完成","err",done+" 个模型，"+failed+" 个失败");
+    else toast("批量测试完成","ok",done+" 个模型全部通过");
+  }finally{
+    btn.textContent=orig;
+    setTestControls(false);
+    updateTestSum();
+    modelTestBusy=false;
+  }
 }
 function openDelete(idx){
   const row=lastRows.filter(r=>r.auth_index===idx)[0]||{};
@@ -494,7 +586,11 @@ async function doDelete(btn,idx){
   }catch(e){toast("删除失败","err",e.message)}
   finally{busy(btn,false)}
 }
-function closeModal(){document.querySelectorAll(".modal-mask").forEach(el=>el.classList.remove("show"))}
+function closeModal(){
+  // 关掉弹窗即作废在途的模型列表请求，避免它回来后又把旧列表渲染出来。
+  pendingModelIdx="";
+  document.querySelectorAll(".modal-mask").forEach(el=>el.classList.remove("show"));
+}
 function onMask(ev){if(ev.target&&ev.target.classList&&ev.target.classList.contains("modal-mask"))closeModal()}
 
 document.getElementById("grid").addEventListener("click",function(ev){

@@ -133,19 +133,43 @@ func modelsForAuth(ctx context.Context, sa *storedAuth) []modelSpec {
 
 	specs := make([]modelSpec, 0, len(upstream))
 	for _, m := range upstream {
-		if isModelDenied(key, m.ModelID) || modelExcluded(m.ModelID) {
+		modelID := strings.TrimSpace(m.ModelID)
+		if modelID == "" {
+			continue
+		}
+		if isModelDenied(key, modelID) || modelExcluded(modelID) {
 			continue
 		}
 		specs = append(specs, modelSpec{
-			modelID:       m.ModelID,
-			displayName:   firstNonEmpty(m.ModelName, m.ModelID),
+			modelID:       modelID,
+			displayName:   firstNonEmpty(m.ModelName, modelID),
 			contextLength: 131072,
 		})
 	}
+	specs = dedupeSpecs(specs)
 	modelCacheMu.Lock()
 	modelCache[key] = modelCacheEntry{models: specs, fetchedAt: time.Now()}
 	modelCacheMu.Unlock()
 	return specs
+}
+
+// dedupeSpecs collapses repeated model ids while keeping first-seen order. The
+// upstream catalog can list the same id twice; without this the panel picker
+// renders twin rows and the host registry registers the model twice.
+func dedupeSpecs(specs []modelSpec) []modelSpec {
+	if len(specs) < 2 {
+		return specs
+	}
+	seen := make(map[string]struct{}, len(specs))
+	out := make([]modelSpec, 0, len(specs))
+	for _, m := range specs {
+		if _, dup := seen[m.modelID]; dup {
+			continue
+		}
+		seen[m.modelID] = struct{}{}
+		out = append(out, m)
+	}
+	return out
 }
 
 // aliasDescription explains the naming for Management Center catalog entries.

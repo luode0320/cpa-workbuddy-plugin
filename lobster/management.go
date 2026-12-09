@@ -255,9 +255,18 @@ func handleModelsForDashboard(authIndex string) map[string]any {
 	}
 	specs := modelsForAuth(context.Background(), sa)
 	out := make([]map[string]any, 0, len(specs))
+	// Second guard on the client-visible id: aliasFor is a plain prefix join, so
+	// two distinct upstream ids can only collide if the prefix makes them equal.
+	// Keeping the check here means the picker never renders the same row twice.
+	seenIDs := make(map[string]struct{}, len(specs))
 	for _, m := range specs {
+		id := aliasFor(m.modelID)
+		if _, dup := seenIDs[id]; dup {
+			continue
+		}
+		seenIDs[id] = struct{}{}
 		out = append(out, map[string]any{
-			"id":             aliasFor(m.modelID),
+			"id":             id,
 			"name":           m.modelID,
 			"display_name":   m.displayName,
 			"context_length": m.contextLength,
