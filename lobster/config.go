@@ -15,7 +15,7 @@ const (
 	// from providerName would silently strand every credential after a rename.
 	authFilePrefix = "lobster-"
 
-	pluginVersion        = "0.2.1"
+	pluginVersion        = "0.2.2"
 	pluginRepo           = "https://github.com/luode0320/cpa-workbuddy-plugin"
 	defaultUpstreamBase  = "https://lobsterai-server.youdao.com"
 	defaultLoginPortal   = "https://lobsterai.youdao.com"
@@ -28,6 +28,13 @@ const (
 	// publish the loopback port; 0 keeps the historical random-port behaviour.
 	defaultCallbackPort     = 0
 	defaultCallbackBindHost = "127.0.0.1"
+	// defaultRefreshIntervalSecs is the host-side renewal cadence. 24h leaves 29
+	// retry slots inside the ~30 day access token lifetime, so a run of failed
+	// renewals still recovers long before the token expires.
+	defaultRefreshIntervalSecs = 24 * 60 * 60
+	// minRefreshIntervalSecs rejects pathological configs that would make the
+	// host hammer the upstream refresh endpoint.
+	minRefreshIntervalSecs = 300
 )
 
 // featureConfig is the plugin-owned slice of plugins.configs.lobster-provider.
@@ -42,6 +49,14 @@ type featureConfig struct {
 	QuotaRefreshMin *int   `yaml:"quota_refresh_minutes"`
 	CheckinAuto     *bool  `yaml:"checkin_auto"`
 	CheckinInterval *int   `yaml:"checkin_interval_minutes"`
+	// RefreshIntervalSecs is the renewal cadence handed to the host as
+	// metadata["refresh_interval_seconds"]. The host's auto-refresh loop needs
+	// this key to schedule a credential at all: lobster is not in the host's
+	// refreshLeadFactories and exposes no RefreshEvaluator, so with the key
+	// missing the credential is dropped from the refresh heap after its one-shot
+	// NextRefreshAfter elapses and never gets refreshed again. Defaults to 24h;
+	// values below the 300s floor are clamped up.
+	RefreshIntervalSecs *int `yaml:"refresh_interval_seconds"`
 	// CallbackPort / CallbackBindHost control the OAuth loopback listener.
 	// Inside a container the default 127.0.0.1 is unreachable from the host
 	// browser, so deployments set callback_bind_host: "0.0.0.0" plus a fixed
@@ -101,6 +116,7 @@ func loadConfig(raw []byte) {
 		"exclude_models": next.ExcludeModels,
 		"checkin_auto":   next.checkinAuto(),
 		"quota_minutes":  next.quotaRefreshMinutes(),
+		"refresh_secs":   next.refreshIntervalSeconds(),
 		"callback":       next.callbackBindHost(),
 	})
 }
@@ -177,6 +193,23 @@ func currentConfig() featureConfig {
 	cfgMu.RLock()
 	defer cfgMu.RUnlock()
 	return activeCfg
+}
+
+// refreshIntervalSeconds is the renewal cadence advertised to the host through
+// credential metadata. It must stay comfortably below the upstream access token
+// lifetime so a few consecutive failures still land before expiry.
+func refreshIntervalSeconds() int {
+	return currentConfig().refreshIntervalSeconds()
+}
+
+func (c featureConfig) refreshIntervalSeconds() int {
+	if c.RefreshIntervalSecs == nil {
+		return defaultRefreshIntervalSecs
+	}
+	if *c.RefreshIntervalSecs < minRefreshIntervalSecs {
+		return minRefreshIntervalSecs
+	}
+	return *c.RefreshIntervalSecs
 }
 
 func (c featureConfig) upstreamBase() string {

@@ -134,6 +134,27 @@ func jwtExpiry(token string) int64 {
 
 // toAuthData wraps the credential for the host. ID stays stable per account so
 // multiple LobsterAI logins coexist as separate CPA credentials.
+//
+// Metadata must carry the four refresh-scheduling keys below. The host's
+// auto-refresh loop (nextRefreshCheckAt / shouldRefresh) resolves a trigger in
+// this order: NextRefreshAfter -> RefreshEvaluator(Runtime) ->
+// refresh_interval_seconds -> ProviderRefreshLead. Lobster is not registered in
+// the host's refreshLeadFactories (codex/claude/antigravity/kimi/xai/copilot/
+// devin/meta only) and exposes no RefreshEvaluator, so without
+// refresh_interval_seconds the third step returns nothing and the fourth
+// returns nil: the credential is dropped from the refresh heap the moment its
+// one-shot NextRefreshAfter elapses, without ever calling RefreshAuth. The
+// access token then simply expires upstream.
+//
+// access_token / refresh_token are what authHasRefreshCredential reads, so they
+// also enable the host's 401 fallback refresh (tryRefreshAfterUnauthorized) and
+// make HostAuthFileEntry render an expiry column instead of a blank one.
+//
+// expires_at lets the host's authPreferredInterval branch compare remaining
+// lifetime against the interval instead of relying on LastRefreshedAt alone.
+// After a successful refresh the host clears NextRefreshAfter unconditionally
+// and re-derives the next slot from LastRefreshedAt + interval, so this key is
+// refreshed on every RefreshAuth round-trip and cannot go stale.
 func toAuthData(sa *storedAuth) pluginapi.AuthData {
 	storage, _ := json.Marshal(sa)
 	uid := strings.TrimSpace(sa.Account.UID)
@@ -142,19 +163,36 @@ func toAuthData(sa *storedAuth) pluginapi.AuthData {
 	}
 	fileName := authFilePrefix + uid + ".json"
 	label := strings.TrimSpace(sa.displayName())
+	metadata := map[string]any{
+		"type":     providerName,
+		"uid":      uid,
+		"nickname": sa.Account.Nickname,
+		"disabled": false,
+		"note":     sa.Note,
+	}
+	// Only advertise the renewal contract on credentials that can actually renew.
+	// Declaring refresh_interval_seconds without a refresh token would make the
+	// host schedule a credential whose RefreshAuth is guaranteed to fail, turning
+	// a parked credential into a source of repeated refresh errors.
+	if token := strings.TrimSpace(sa.Auth.AccessToken); token != "" {
+		metadata["access_token"] = token
+	}
+	if token := strings.TrimSpace(sa.Auth.RefreshToken); token != "" {
+		metadata["refresh_token"] = token
+		metadata["refresh_interval_seconds"] = refreshIntervalSeconds()
+	}
+	if exp := sa.Auth.ExpiresAt; exp > 0 {
+		metadata["expires_at"] = exp
+	} else if exp := jwtExpiry(sa.Auth.AccessToken); exp > 0 {
+		metadata["expires_at"] = exp
+	}
 	return pluginapi.AuthData{
-		Provider:    providerName,
-		ID:          fileName,
-		FileName:    fileName,
-		Label:       label,
-		StorageJSON: storage,
-		Metadata: map[string]any{
-			"type":     providerName,
-			"uid":      uid,
-			"nickname": sa.Account.Nickname,
-			"disabled": false,
-			"note":     sa.Note,
-		},
+		Provider:         providerName,
+		ID:               fileName,
+		FileName:         fileName,
+		Label:            label,
+		StorageJSON:      storage,
+		Metadata:         metadata,
 		NextRefreshAfter: nextRefreshAfter(sa),
 	}
 }
@@ -162,20 +200,32 @@ func toAuthData(sa *storedAuth) pluginapi.AuthData {
 // nextRefreshAfter tells the host when to run AuthProvider.RefreshAuth again.
 // Tokens that cannot be refreshed are parked far in the future so the host does
 // not spin on them.
+//
+// For refreshable credentials the first check is scheduled at now+interval
+// rather than at expiresAt-skew. Waiting for the last ten minutes of a ~30 day
+// lifetime would leave a single renewal attempt; starting the cadence at 24h
+// gives the host ~29 chances to succeed before the access token actually dies.
 func nextRefreshAfter(sa *storedAuth) time.Time {
+	now := time.Now().UTC()
 	if sa == nil {
-		return time.Now().UTC().Add(24 * time.Hour)
+		return now.Add(24 * time.Hour)
 	}
 	if strings.TrimSpace(sa.Auth.RefreshToken) == "" {
-		return time.Now().UTC().Add(30 * 24 * time.Hour)
+		return now.Add(30 * 24 * time.Hour)
 	}
+	due := now.Add(time.Duration(refreshIntervalSeconds()) * time.Second)
+	expiry := int64(0)
 	if sa.Auth.ExpiresAt > 0 {
-		return time.Unix(sa.Auth.ExpiresAt, 0).UTC().Add(-refreshSkew)
+		expiry = sa.Auth.ExpiresAt
+	} else if exp := jwtExpiry(sa.Auth.AccessToken); exp > 0 {
+		expiry = exp
 	}
-	if exp := jwtExpiry(sa.Auth.AccessToken); exp > 0 {
-		return time.Unix(exp, 0).UTC().Add(-refreshSkew)
+	if expiry > 0 {
+		if lastChance := time.Unix(expiry, 0).UTC().Add(-refreshSkew); lastChance.Before(due) {
+			due = lastChance
+		}
 	}
-	return time.Now().UTC().Add(1 * time.Hour)
+	return due
 }
 
 // isLobsterAuthEntry reports whether a host auth entry belongs to this plugin.

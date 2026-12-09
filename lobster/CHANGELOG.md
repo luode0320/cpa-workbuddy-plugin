@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.2.2 — 2026-12-09
+
+自动续期失效修复：token 只能靠人工点刷新，到点后凭据被宿主静默移出刷新队列。
+
+宿主自动刷新循环解析触发条件的顺序是 `NextRefreshAfter` → `RefreshEvaluator(Runtime)` →
+`refresh_interval_seconds` → `ProviderRefreshLead`。插件此前只下发 `NextRefreshAfter`
+（= `expiresAt - 10min`），后三级全空：`lobster-provider` 不在宿主的
+`refreshLeadFactories`（只注册 codex/claude/antigravity/kimi/xai/copilot/devin/meta），
+也不暴露 evaluator。结果是凭据被排到临到期前十分钟，到点后 `nextRefreshCheckAt` 与
+`shouldRefresh` 双双返回 false，`handleDueAuth` 直接 `remove(authID)` —— 一次
+`RefreshAuth` 都不会发生，access token 就这么放到过期。
+
+更麻烦的是刷新成功后宿主会无条件 `NextRefreshAfter = time.Time{}`，排期只能靠
+`LastRefreshedAt + interval` 重建；没有 interval 就等于「续期一次即永久退出队列」，
+所以此前连手动刷新也只是把死线往后挪一轮。
+
+### 修复
+
+- **`toAuthData` 补 `refresh_interval_seconds`**（默认 86400 秒 / 24 小时）：
+  宿主 `authPreferredInterval` 由此得到排期依据，`nextRefreshCheckAt` 与
+  `shouldRefresh` 两条路径同时生效，每次刷新成功后按 `LastRefreshedAt + interval`
+  自动重建下一轮，形成闭环。30 天有效期内留 29 次重试机会。
+- **补 `access_token` / `refresh_token`**：`authHasRefreshCredential` 只认这两个键，
+  缺失时 401 兜底刷新（`tryRefreshAfterUnauthorized`）直接短路，令牌被上游提前拒绝
+  后无自动恢复路径。同时让管理页凭据条目能渲染过期时间而不是空白。
+- **补 `expires_at`**：供 `authPreferredInterval` 分支比较剩余寿命，也让
+  `HasValidAccessToken` 在刷新失败后正确判定「旧令牌是否还能继续服务」。
+- **四个键仅在存在 refreshToken 时下发**：对不可续期的凭据声明 interval 会让宿主
+  反复排期一个 `RefreshAuth` 必然失败的账号，把「静默停放」变成「持续报错」。
+- **首轮排期提前到 `now + interval`**：原逻辑排到 `expiresAt - 10min`，等于把全部
+  续期机会压缩成最后一次尝试；现在从 24 小时后就开始周期性续期，同时用
+  `expiresAt - skew` 兜底，令牌临近失效时不会被 interval 推过死线。
+- **interval 可配**：`refresh_interval_seconds`（下限 300 秒，防病态配置打爆上游）。
+
+### 测试
+
+- `TestToAuthDataCarriesRefreshInterval` / `TestToAuthDataCarriesRefreshCredential`：
+  钉死宿主契约键，改名即失败（编译器不会报的静默回归）。
+- `TestToAuthDataOmitsIntervalWithoutRefreshToken`：不可续期凭据不得下发 interval。
+- `TestNextRefreshAfterStartsCadenceImmediately` / `TestNextRefreshAfterNeverPassesExpiry`：
+  首轮排期既不能拖到临期，也不能越过令牌死线。
+- `TestRefreshIntervalConfigClampsAndOverrides`：配置覆盖与下限夹取。
+
 ## 0.2.1 — 2026-12-09
 
 可排除模型清单缺项修复：真实存在的 `deepseek-flash` 在面板里选不到。
