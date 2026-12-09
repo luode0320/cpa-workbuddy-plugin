@@ -209,10 +209,15 @@ func handleStartLogin(raw []byte) ([]byte, error) {
 	cli := newClient(cfg)
 
 	state := randomHex(16)
+	// The install fingerprint is resolved from persisted state, not generated per
+	// login: the official client keeps one installation_uuid for the lifetime of
+	// the installation, and a rotating value makes a re-authorised account look
+	// like it moved to a new machine.
+	installUUID, installKeyfrom := installationIdentity()
 	ls := &loginSession{
 		state:        state,
-		uuid:         newUUID(),
-		firstKeyfrom: nowMillis(),
+		uuid:         installUUID,
+		firstKeyfrom: installKeyfrom,
 		expires:      time.Now().Add(loginTTL),
 		bindHost:     cfg.callbackBindHost(),
 	}
@@ -325,12 +330,16 @@ func handlePollLogin(raw []byte) ([]byte, error) {
 	// the built-in providers do so both login paths work.
 	if ls == nil || func() bool { _, _, done := ls.result(); return !done }() {
 		if authDir := strings.TrimSpace(req.Host.AuthDir); authDir != "" {
+			// The host names the credential directory here, which is the earliest
+			// point a cold start can persist the install fingerprint.
+			noteRuntimeAuthDir(authDir)
 			if code, errCallback, found := readHostCallbackFile(authDir, state); found {
 				if ls == nil {
+					installUUID, installKeyfrom := installationIdentity()
 					ls = &loginSession{
 						state:        state,
-						uuid:         newUUID(),
-						firstKeyfrom: nowMillis(),
+						uuid:         installUUID,
+						firstKeyfrom: installKeyfrom,
 						expires:      time.Now().Add(loginTTL),
 					}
 					loginState.Store(state, ls)

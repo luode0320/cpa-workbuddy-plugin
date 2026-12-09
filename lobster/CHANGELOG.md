@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.3.0 — 2026-12-10
+
+出站身份与官方桌面客户端对齐：版本、能力声明、安装指纹、UA。
+
+线上 10 个账号被封 9 个之后，从官方客户端安装包
+（`codown.youdao.com/lobsterai/official`，本机 2026.11.30 构建的 `resources/app.asar`）
+逐条读出了上游真正看到的身份字段，发现三处硬偏差。这里不宣称封号原因已被证明——
+被封账号已删除、日志里也没有封禁码——但这三处偏差是客观事实，且都属于"可避免"的信号。
+
+### 修复
+
+- **安装指纹不再随登录漂移**：`oauth.go` 原先每次 `handleStartLogin` 都 `newUUID()` +
+  `nowMillis()`。对照客户端源码，`installation_uuid` 是**一次安装生成一次、永久复用**
+  （`getOrCreateInstallationId()` 先读持久值，缺失才生成）。改为写入插件状态文件
+  （`installation_uuid` / `installation_keyfrom`），所有登录复用；冷启动尚无凭据目录时退化为
+  进程内缓存，并在宿主报告 `auth_dir` 后立即落盘。原值不会因重登而改变。
+- **能力声明补全**：`X-LobsterAI-Client-Capabilities` 从单一的 `kimi-k3-agentic-v1`
+  改为客户端源码里的完整 bundle
+  `virtual-models-v1,kimi-k3-agentic-v1,thinking-level-control-v1,upstream-error-details-v1,context-window-selection-v1`。
+  这是客户端对"我是哪个构建"的自证，只报 1/5 等于自曝非官方客户端。
+- **客户端版本对齐**：`2026.9.4` → `2026.11.30`（客户端 `app.getVersion()` 实际取值）。
+- **User-Agent 改为 Electron 默认形态**：原先 `LobsterAI/2026.9.4` 是任何浏览器与 Electron
+  都不会发出的裸标识；改为
+  `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) lobsterai/<ver> Chrome/159.0.8154.6 Safari/537.36`。
+  Electron 版本号无从证实，故**刻意不填**而不猜一个假值，可用 `user_agent` 精确覆盖。
+- **补 `traceparent`**：客户端在鉴权请求上发送 W3C 链路头，此前完全缺失。
+
+### 配置
+
+- 新增 `client_capabilities`、`user_agent` 两个可热改字段：上游发新版时无需重新发版即可
+  同步能力包与 UA。
+- `client_version` 默认值同步上调，语义不变。
+
+### 测试
+
+- 能力包逐字比对官方取值（漂移即失败）、UA 形态断言、安装指纹「同进程稳定 / 重启后不变 /
+  无状态目录时仍稳定」三个边界、`traceparent` 格式与唯一性、
+  `authHeaders` 头集合锁定（防后续重构静默丢字段）。
+
 ## 0.2.3 — 2026-12-10
 
 面板模型测试对齐 workbuddy：修掉重复行，补批量测试与并发保护。

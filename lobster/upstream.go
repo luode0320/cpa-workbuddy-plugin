@@ -31,6 +31,7 @@ type client struct {
 	baseURL string
 	portal  string
 	ua      string
+	caps    string
 }
 
 func newClient(cfg featureConfig) *client {
@@ -52,18 +53,31 @@ func newClient(cfg featureConfig) *client {
 		http:    &http.Client{Timeout: 300 * time.Second, Transport: transport},
 		baseURL: cfg.upstreamBase(),
 		portal:  cfg.loginPortal(),
-		ua:      "LobsterAI/" + cfg.clientVersion(),
+		ua:      cfg.userAgent(),
+		caps:    cfg.clientCapabilities(),
 	}
 }
 
 // authHeaders are sent on authenticated upstream calls (chat / models / quota).
+//
+// The header set reproduces the official desktop client: the capability bundle
+// is an attestation of which client build is calling, and traceparent carries the
+// W3C trace context that client also emits.
 func (c *client) authHeaders(req *http.Request, sa *storedAuth) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream, application/json")
 	req.Header.Set("User-Agent", c.ua)
 	req.Header.Set("Authorization", "Bearer "+sa.Auth.AccessToken)
-	req.Header.Set("X-LobsterAI-Client-Capabilities", clientCapabilitiesHdr)
+	req.Header.Set("X-LobsterAI-Client-Capabilities", c.caps)
 	req.Header.Set("X-LobsterAI-Client-Version", currentConfig().clientVersion())
+	req.Header.Set("traceparent", newTraceparent())
+}
+
+// newTraceparent builds a W3C traceparent value: version "00", 16-byte trace id,
+// 8-byte parent id, sampled flag. The official client sends this header on the
+// same calls, so omitting it is itself a deviation.
+func newTraceparent() string {
+	return "00-" + randomHex(16) + "-" + randomHex(8) + "-01"
 }
 
 // baseHeaders are sent on unauthenticated / login calls.

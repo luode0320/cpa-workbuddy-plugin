@@ -57,7 +57,17 @@ func pluginRegistration() registration {
 				{
 					Name:        "client_version",
 					Type:        pluginapi.ConfigFieldTypeString,
-					Description: "上报给上游的桌面客户端版本（默认 2026.9.4）；上游收紧旧版本时调高。",
+					Description: "上报给上游的桌面客户端版本（默认 2026.11.30，与官方最新构建一致）；上游发新版时同步调高。",
+				},
+				{
+					Name:        "client_capabilities",
+					Type:        pluginapi.ConfigFieldTypeString,
+					Description: "X-LobsterAI-Client-Capabilities 的取值（逗号分隔，留空使用官方客户端的能力包）。上游改版后可在此覆盖，无需重新发版。",
+				},
+				{
+					Name:        "user_agent",
+					Type:        pluginapi.ConfigFieldTypeString,
+					Description: "出站 User-Agent（留空按 Electron 默认形态由 client_version 推导）。抓到官方客户端 UA 后可在此精确覆盖。",
 				},
 				{
 					Name:        "proxy_url",

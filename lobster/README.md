@@ -133,7 +133,9 @@ Claude Code 等 Anthropic 协议客户端把 BaseURL 指到 `http://localhost:83
 |---|---|---|
 | `upstream_base` | `https://lobsterai-server.youdao.com` | 上游基址 |
 | `login_portal` | `https://lobsterai.youdao.com` | 浏览器登录入口 |
-| `client_version` | `2026.9.4` | 上报的桌面客户端版本 |
+| `client_version` | `2026.11.30` | 上报的桌面客户端版本，与官方最新构建同步 |
+| `client_capabilities` | 官方五元组 | `X-LobsterAI-Client-Capabilities` 取值；上游改版可在此覆盖 |
+| `user_agent` | Electron 默认形态 | 出站 UA；留空按 `client_version` 推导，抓到官方值可精确覆盖 |
 | `proxy_url` | 空 | 插件级代理（空=直连） |
 | `force_stream` | `true` | 上游拒绝非流式，保持开启 |
 | `quota_refresh_minutes` | `30` | 积分备注刷新周期；`0` 关闭 |

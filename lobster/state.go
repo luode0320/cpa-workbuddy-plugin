@@ -28,6 +28,14 @@ type pluginState struct {
 	Checkin     map[string]persistedCheckin `json:"checkin,omitempty"`
 	LastRun     string                      `json:"last_run,omitempty"`
 	LastResult  []map[string]any            `json:"last_result,omitempty"`
+	// InstallationUUID is the install fingerprint the official client persists
+	// once per installation and reuses forever (localStorage/electron-store key
+	// "installation_uuid"). It must NOT rotate per login: a rotating value makes
+	// the same account look like it moves between machines every time it is
+	// re-authorised, which is the exact pattern account-sharing detection looks
+	// for. InstallationKeyfrom is the matching first-seen timestamp.
+	InstallationUUID    string `json:"installation_uuid,omitempty"`
+	InstallationKeyfrom string `json:"installation_keyfrom,omitempty"`
 }
 
 type persistedCheckin struct {
@@ -244,4 +252,77 @@ func persistCheckinAuto(enabled bool) {
 	mutateState(func(st *pluginState) {
 		st.CheckinAuto = boolPtr(enabled)
 	})
+}
+
+// ---------------------------------------------------------------------------
+// installation identity
+// ---------------------------------------------------------------------------
+
+var (
+	installIdentityMu sync.Mutex
+	// installIdentityCache keeps the identity usable before a credential
+	// directory exists. On a cold start with zero credentials stateFilePath()
+	// cannot resolve, so the first login has nowhere to persist to; caching keeps
+	// every login in this process on the same value and the next call persists it
+	// once the host has written a credential.
+	installIdentityUUID    string
+	installIdentityKeyfrom string
+)
+
+// installationIdentity returns the persisted install fingerprint, creating it on
+// first use. Empty credential directories degrade to a process-local value
+// rather than inventing a directory.
+func installationIdentity() (string, string) {
+	installIdentityMu.Lock()
+	defer installIdentityMu.Unlock()
+
+	if st, ok := loadState(); ok && strings.TrimSpace(st.InstallationUUID) != "" {
+		keyfrom := firstNonEmpty(st.InstallationKeyfrom, nowMillis())
+		installIdentityUUID = st.InstallationUUID
+		installIdentityKeyfrom = keyfrom
+		return st.InstallationUUID, keyfrom
+	}
+
+	if installIdentityUUID != "" {
+		// Derived earlier in this process; persist now that the state path may
+		// have become resolvable.
+		persistInstallationIdentity(installIdentityUUID, installIdentityKeyfrom)
+		return installIdentityUUID, installIdentityKeyfrom
+	}
+
+	uuid, keyfrom := newUUID(), nowMillis()
+	installIdentityUUID, installIdentityKeyfrom = uuid, keyfrom
+	persistInstallationIdentity(uuid, keyfrom)
+	return uuid, keyfrom
+}
+
+// persistInstallationIdentity writes the identity only when the document has no
+// value yet, so a concurrent login can never overwrite an established one.
+func persistInstallationIdentity(uuid, keyfrom string) {
+	if strings.TrimSpace(uuid) == "" {
+		return
+	}
+	mutateState(func(st *pluginState) {
+		if strings.TrimSpace(st.InstallationUUID) != "" {
+			return
+		}
+		st.InstallationUUID = uuid
+		st.InstallationKeyfrom = keyfrom
+	})
+}
+
+// noteRuntimeAuthDir points the state document at the host-reported credential
+// directory. It closes the cold-start gap: the very first login happens before
+// any credential file exists, and without this hint the identity could not be
+// persisted until a second login.
+func noteRuntimeAuthDir(dir string) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" || stateDirOverride != "" {
+		return
+	}
+	statePathMu.Lock()
+	defer statePathMu.Unlock()
+	if statePathCache == "" {
+		statePathCache = filepath.Join(dir, stateFileName)
+	}
 }

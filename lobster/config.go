@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 
@@ -15,15 +16,24 @@ const (
 	// from providerName would silently strand every credential after a rename.
 	authFilePrefix = "lobster-"
 
-	pluginVersion        = "0.2.3"
-	pluginRepo           = "https://github.com/luode0320/cpa-workbuddy-plugin"
-	defaultUpstreamBase  = "https://lobsterai-server.youdao.com"
-	defaultLoginPortal   = "https://lobsterai.youdao.com"
-	defaultClientVersion = "2026.9.4"
-	// clientCapabilitiesHdr mirrors the desktop client capability bundle. The
-	// upstream gates some models on this header, so it must stay in sync with
-	// the version advertised in X-LobsterAI-Client-Version.
-	clientCapabilitiesHdr = "kimi-k3-agentic-v1"
+	pluginVersion       = "0.3.0"
+	pluginRepo          = "https://github.com/luode0320/cpa-workbuddy-plugin"
+	defaultUpstreamBase = "https://lobsterai-server.youdao.com"
+	defaultLoginPortal  = "https://lobsterai.youdao.com"
+	// defaultClientVersion must track a build the portal still ships. The
+	// official client is published at codown.youdao.com/lobsterai/official; the
+	// 2026.11.30 package reports this exact string via app.getVersion().
+	defaultClientVersion = "2026.11.30"
+	// clientCapabilitiesHdr mirrors the desktop client capability bundle, read
+	// verbatim from dist-electron/main.js of the 2026.11.30 build:
+	//   ["virtual-models-v1", "kimi-k3-agentic-v1", "thinking-level-control-v1",
+	//    "upstream-error-details-v1", "context-window-selection-v1"].join(",")
+	// It is an attestation list, not a feature flag: sending a single stale token
+	// marks the caller as a non-official client and can gate upstream behaviour.
+	clientCapabilitiesHdr = "virtual-models-v1,kimi-k3-agentic-v1,thinking-level-control-v1,upstream-error-details-v1,context-window-selection-v1"
+	// defaultChromeVersion is the Chromium build bundled by the official client
+	// (found as Chrome/159.0.8154.6 in its renderer assets).
+	defaultChromeVersion = "159.0.8154.6"
 	// defaultCallbackPort is fixed (not random) so a container deployment can
 	// publish the loopback port; 0 keeps the historical random-port behaviour.
 	defaultCallbackPort     = 0
@@ -39,9 +49,17 @@ const (
 
 // featureConfig is the plugin-owned slice of plugins.configs.lobster-provider.
 type featureConfig struct {
-	UpstreamBase    string `yaml:"upstream_base"`
-	LoginPortal     string `yaml:"login_portal"`
-	ClientVersion   string `yaml:"client_version"`
+	UpstreamBase  string `yaml:"upstream_base"`
+	LoginPortal   string `yaml:"login_portal"`
+	ClientVersion string `yaml:"client_version"`
+	// ClientCapabilities overrides the X-LobsterAI-Client-Capabilities
+	// attestation. Empty means "use the bundle captured from the official
+	// client"; the field exists so a future client release can be matched
+	// without shipping a new plugin build.
+	ClientCapabilities string `yaml:"client_capabilities"`
+	// UserAgent overrides the outbound User-Agent. Empty means "derive the
+	// Electron-style UA from client_version".
+	UserAgent       string `yaml:"user_agent"`
 	ProxyURL        string `yaml:"proxy_url"`
 	ForceStream     *bool  `yaml:"force_stream"`
 	RefreshSkew     string `yaml:"refresh_skew"`
@@ -231,6 +249,36 @@ func (c featureConfig) clientVersion() string {
 		return v
 	}
 	return defaultClientVersion
+}
+
+// clientCapabilities returns the X-LobsterAI-Client-Capabilities value. The
+// official client sends a comma-joined bundle; a subset is a detectable
+// deviation, so the default reproduces the captured list verbatim.
+func (c featureConfig) clientCapabilities() string {
+	if v := strings.TrimSpace(c.ClientCapabilities); v != "" {
+		return v
+	}
+	return clientCapabilitiesHdr
+}
+
+// userAgent returns the outbound User-Agent. The official client never sets one,
+// so Electron's default applies:
+//
+//	Mozilla/5.0 (<os>) AppleWebKit/537.36 (KHTML, like Gecko)
+//	<package name>/<app version> Chrome/<chromium> Electron/<electron> Safari/537.36
+//
+// We reproduce that shape with the values we can verify from the shipped package
+// (name "lobsterai", app version, Chromium build). The Electron token is omitted
+// rather than invented: an unknown-but-plausible Electron version is a worse
+// signal than a missing one, and user_agent can pin it exactly once captured.
+func (c featureConfig) userAgent() string {
+	if v := strings.TrimSpace(c.UserAgent); v != "" {
+		return v
+	}
+	return fmt.Sprintf(
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) lobsterai/%s Chrome/%s Safari/537.36",
+		c.clientVersion(), defaultChromeVersion,
+	)
 }
 
 func (c featureConfig) forceStream() bool {
