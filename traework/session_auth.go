@@ -274,34 +274,68 @@ func pickSessionAuth(sessionKey string, candidates []activeAuthCandidate) string
 		return ""
 	}
 
-	// Fresh assignment: 在跑请求数最少优先，绑定会话数次之，平级保留 usable
-	// 已有的高积分优先顺序。
+	// Fresh assignment: 积分充裕度分档优先，档内按「在跑请求数最少 → 绑定
+	// 会话数最少」平摊。
 	//
-	// 改成按真实并发记账而不是按会话数选号，是 2026-11-10 生产取证的直接结论：
-	// 上游 Trae 每个账号的并行槽位默认只有 2，超出部分不报错而是在账号侧排队，
-	// 表现为首字延迟升高。按会话分配的旧逻辑下，一个会话连发多个并发子请求时
-	// 全部压到同一个号，实测账号并发中位数 16、峰值 25，而活跃会话中位数只有 2；
-	// 首字延迟随账号并发单调上升：并发 1 → 4596ms，2-3 → 5974ms，4-7 → 6299ms，
-	// 8-14 → 7027ms，15+ → 7795ms。
+	// 分档是 2026-12-10 的生产修正：原先「实时并发」是第一优先级，导致额度
+	// 3300/3400 的小号和 5300 的大号按同样的并发容量分摊流量，小号先被磨到 0
+	// （实测 12 个号里 10 个剩余恰好 100、两个额度最小的停在 0）。
+	//
+	// 但档位优先不能无条件压过并发：否则积分最高的号会被堆到软上限之上，
+	// 首字延迟随账号并发单调上升（实测并发 15+ 时 7.8s）。因此先在「未满载」
+	// 的账号里锁定最高档，整档满载才降档；全部满载时退化为纯负载比较，
+	// 与修正前行为一致。
 	boundCounts := make(map[string]int, len(usable))
 	for _, b := range sessionAuthBindings {
 		if now.Before(b.ExpiresAt) {
 			boundCounts[b.AuthID]++
 		}
 	}
+
+	underCap := make([]string, 0, len(usable))
+	for _, id := range usable {
+		if accountLoadOf(id) < sessionAccountInflightSoftCap {
+			underCap = append(underCap, id)
+		}
+	}
+	allSaturated := len(underCap) == 0
+	pool := underCap
+	if allSaturated {
+		// 全体满载：不再分档，退化为纯负载比较，避免把请求继续堆给高积分号。
+		pool = usable
+	}
+	tier := pool
+	if !allSaturated {
+		minRank := -1
+		for _, id := range pool {
+			if r := creditAbundanceRank(id); minRank < 0 || r < minRank {
+				minRank = r
+			}
+		}
+		tier = make([]string, 0, len(pool))
+		for _, id := range pool {
+			if creditAbundanceRank(id) == minRank {
+				tier = append(tier, id)
+			}
+		}
+	}
+
 	// 面板选中作为初始候选参与竞争：它是「希望走这个号」，不该变成
 	// 「把所有并发都塞给这个号」，所以只在它不比别的号更忙时才保留。
 	next := ""
 	if active := getActiveAuthID(); active != "" {
-		if _, isUsable := usableSet[active]; isUsable {
-			next = active
+		for _, id := range tier {
+			if id == active {
+				next = active
+				break
+			}
 		}
 	}
 	bestLoad, bestBound := -1, -1
 	if next != "" {
 		bestLoad, bestBound = accountLoadOf(next), boundCounts[next]
 	}
-	for _, id := range usable {
+	for _, id := range tier {
 		load, bound := accountLoadOf(id), boundCounts[id]
 		if bestLoad < 0 || load < bestLoad || (load == bestLoad && bound < bestBound) {
 			next, bestLoad, bestBound = id, load, bound

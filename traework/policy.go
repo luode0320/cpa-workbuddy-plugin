@@ -157,6 +157,44 @@ func creditTierFor(remain, disableBelow, preserveBelow int64) creditTier {
 	return creditTierNormal
 }
 
+// 积分充裕度分档阈值。分档而不是连续排序：连续排序会让积分最高的单号独占
+// 全部新会话，把并发推到上游槽位之上（实测并发 15+ 时首字延迟 7.8s）；分档
+// 只在档与档之间让位，同档内仍按真实并发平摊。
+const (
+	// creditAbundanceHighThreshold 及以上视为充裕：优先承接新会话。
+	creditAbundanceHighThreshold int64 = 2000
+	// creditAbundanceMediumThreshold 及以上视为中等：充裕档忙满后承接。
+	creditAbundanceMediumThreshold int64 = 500
+)
+
+// creditAbundanceRank 把剩余积分压成「充裕度档位」，作为会话分配的第一优先级。
+//
+// 为什么需要它（2026-12-10 生产取证）：session 模式的新会话分配原先以「实时在跑
+// 请求数」为第一优先级，剩余积分只在平级时做 tie-break。结果是池子里所有账号
+// 按并发容量均摊流量，与各自额度存量无关——额度 3300/3400 的小号会和 5300 的
+// 大号承担同样多的请求，于是小号先归零。实测 12 个号里 10 个剩余恰好 100、两个
+// 额度最小的停在 0，是均摊消耗而非调度偏向的直接证据。
+//
+// 引入档位后，低积分号退化为「溢出档」：只有当充裕与中等档的账号都忙时才会被
+// 选中，从而把有限额度留给真正需要它的会话，而不是被均匀磨光。
+//
+// [参数] authID：宿主账号标识。
+// [返回] 0 充裕 / 1 中等 / 2 偏低 / 3 未测（无缓存，排最后）。
+// 最近修改时间：2026-12-10；改动原因：新增，修复小额度账号在均摊调度下先归零。
+func creditAbundanceRank(authID string) int {
+	remain, _ := cachedCreditsScore(authID)
+	switch {
+	case remain < 0:
+		return 3
+	case remain >= creditAbundanceHighThreshold:
+		return 0
+	case remain >= creditAbundanceMediumThreshold:
+		return 1
+	default:
+		return 2
+	}
+}
+
 // setMinRoutableCredits 设置安全缓冲额度红线并返回清理函数，供单测或动态配置使用。
 func setMinRoutableCredits(n int64) func() {
 	minRoutableCreditsMu.Lock()
