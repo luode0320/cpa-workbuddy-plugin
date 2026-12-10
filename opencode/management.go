@@ -299,6 +299,9 @@ func buildAccountsView() map[string]any {
 		// the shared pool is the only honest total.
 		official := officialUsageFor(entry)
 		windows := applyOfficialWindows(buildAccountWindows(perModel, tierID, now), official)
+		// 每次面板刷新 / quota.fetch 都会走到这里，守卫就在这一处把"任何窗口
+		// 打满"落到宿主的 auth 文件上，并把该账号的下一次复查排进队列。
+		guard := applyQuotaGuard(entry, windows, official)
 		rows = append(rows, map[string]any{
 			"usage_key":        usageAuthKey(entry),
 			"quota_groups":     buildModelQuotaGroups(perModel, tierID, now),
@@ -326,6 +329,9 @@ func buildAccountsView() map[string]any {
 			"official_usage":  official.view(),
 			"official_error":  official.Err,
 			"windows":         windows,
+			"quota_guard":     guard.view(),
+			"auto_disabled":   entry.Disabled && isGuardDisabledReason(entry.StatusMessage),
+			"status_message":  entry.StatusMessage,
 		})
 	}
 	return map[string]any{

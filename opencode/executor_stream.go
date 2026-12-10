@@ -56,6 +56,9 @@ func handleExecutorExecuteStream(raw []byte) ([]byte, error) {
 	if streamID == "" {
 		return nil, fmt.Errorf("stream_id is required for executor.execute_stream")
 	}
+	if errGuard := guardRejectAuth(req.AuthID); errGuard != nil {
+		return nil, errGuard
+	}
 
 	upstreamStream, prepared, errStart := openUpstreamStream(req)
 	if errStart != nil {

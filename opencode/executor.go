@@ -256,6 +256,9 @@ func buildUpstreamEndpointURL(baseURL string, proto wireProtocol, modelID string
 }
 
 func executeNonStream(ctx context.Context, req rpcExecutorRequest) (pluginapi.ExecutorResponse, error) {
+	if errGuard := guardRejectAuth(req.AuthID); errGuard != nil {
+		return pluginapi.ExecutorResponse{}, errGuard
+	}
 	prepared, errPrep := prepareUpstreamRequest(req, false)
 	if errPrep != nil {
 		return pluginapi.ExecutorResponse{}, errPrep
