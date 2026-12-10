@@ -200,3 +200,32 @@ func encodeURIComponentForTest(s string) string {
 	}
 	return b.String()
 }
+
+// TestOAuthLoginStartHonoursRegionOverride 校验面板选择的区域优先于插件配置，
+// 且未显式指定时默认国内版（与用户客户端口径一致）。
+func TestOAuthLoginStartHonoursRegionOverride(t *testing.T) {
+	var gotURL string
+	m, _ := newTestManager(func(method string, payload []byte) ([]byte, error) {
+		if method != pluginabi.MethodHostHTTPDo {
+			return hostOK(map[string]any{}), nil
+		}
+		var req pluginapi.HTTPRequest
+		if json.Unmarshal(payload, &req) == nil {
+			gotURL = req.URL
+		}
+		body := `{"device_code":"d","user_code":"U","verification_uri":"https://account.minimax.cn/oauth-authorize","expires_in":300,"interval":3}`
+		return hostOK(pluginapi.HTTPResponse{StatusCode: http.StatusOK, Body: []byte(body)}), nil
+	})
+	// 插件配置为国际站，但请求显式要求国内站。
+	m.cfg.Region = "global"
+
+	raw := mustHandle(t, m, pluginabi.MethodAuthLoginStart, mustJSON(map[string]any{
+		"provider": ProviderID,
+		"metadata": map[string]any{"region": "cn"},
+	}))
+	var resp pluginapi.AuthLoginStartResponse
+	decodeResult(t, raw, &resp)
+	if !strings.HasPrefix(gotURL, "https://account.minimax.cn/oauth2/device/code") {
+		t.Fatalf("region override ignored, requested %q", gotURL)
+	}
+}

@@ -88,6 +88,11 @@ button:disabled{opacity:.5;cursor:default}
   <div class="bar">
     <button id="btnRefresh">刷新全部额度</button>
     <button class="sec" id="btnReload">重新加载</button>
+    <select id="regionSel" style="padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:var(--input-bg);color:var(--fg)">
+      <option value="cn">国内版 (minimax.cn)</option>
+      <option value="global">国际版 (minimax.io)</option>
+    </select>
+    <button id="btnLogin">登录授权</button>
     <button class="sec" id="btnCheckin">全部签到</button>
     <button class="sec" id="btnImport">导入</button>
     <button class="sec" id="btnExport">导出</button>
@@ -409,6 +414,28 @@ document.getElementById("btnRefresh").addEventListener("click", async (ev) => {
 });
 
 document.getElementById("btnReload").addEventListener("click", load);
+
+// 登录授权：按所选区域走 OAuth 设备码，宿主会打开授权页并自动轮询。
+document.getElementById("btnLogin").addEventListener("click", async () => {
+  const region = document.getElementById("regionSel").value;
+  try {
+    // 宿主 OAuth 入口固定为 /v0/management/<provider>-auth-url，
+    // region 通过 query 传递，插件在 auth.login.start 里读取。
+    const url = "/v0/management/minimax-auth-url?region=" + encodeURIComponent(region);
+    const k = getKey();
+    const resp = await fetch(url, { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, authHeaders(k)), body: "{}" });
+    const data = await resp.json();
+    const target = (data && (data.url || (data.result && data.result.url))) || "";
+    if (target) {
+      window.open(target, "_blank");
+      toast("已打开授权页，完成登录后刷新");
+    } else {
+      toast("未能获取授权地址：" + JSON.stringify(data).slice(0, 120));
+    }
+  } catch (e) {
+    toast("登录失败：" + e.message);
+  }
+});
 
 // 全部签到：仅对登录授权账号生效，API Key 账号由后端跳过。
 document.getElementById("btnCheckin").addEventListener("click", async (ev) => {

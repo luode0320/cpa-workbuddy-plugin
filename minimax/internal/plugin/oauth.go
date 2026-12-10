@@ -47,6 +47,9 @@ const (
 	oauthPollInterval = 3 * time.Second
 	// oauthRequestTimeout 限定单次 OAuth HTTP 请求。
 	oauthRequestTimeout = 20 * time.Second
+	// oauthSaveTimeout 是保存登录凭据时等待宿主写通道的上限。
+	// 宿主写完要经文件监听器确认，最长会等到 request-timeout，这里给足余量。
+	oauthSaveTimeout = 90 * time.Second
 )
 
 // oauthLoginSession 是一次设备码登录会话。
@@ -132,9 +135,17 @@ func (m *Manager) startDeviceLogin(ctx context.Context, region string, do func(c
 	if do == nil {
 		return pluginapi.AuthLoginStartResponse{}, errors.New("宿主 HTTP 通道不可用")
 	}
-	if region != config.RegionCN {
-		region = config.RegionGlobal
+	// 未指定时跟随插件配置；配置也没有时默认国内版（用户客户端为国内版）。
+	if strings.TrimSpace(region) == "" {
+		m.mu.RLock()
+		region = m.cfg.Region
+		m.mu.RUnlock()
 	}
+	normalized, ok := config.NormalizeRegion(orDefaultStr(region, config.RegionCN))
+	if !ok {
+		normalized = config.RegionCN
+	}
+	region = normalized
 	verifier, challenge, err := pkcePair()
 	if err != nil {
 		return pluginapi.AuthLoginStartResponse{}, err
@@ -327,10 +338,13 @@ func (m *Manager) completeDeviceLogin(state, region string, token oauthTokenResp
 		return pluginapi.AuthLoginPollResponse{Status: pluginapi.AuthLoginStatusError, Message: "凭据序列化失败"}
 	}
 	if m.bridge != nil {
-		saveCtx, cancel := context.WithTimeout(m.workContext(), registerRefreshTimeout)
+		// 宿主写凭据要排队等文件监听器就绪；registerRefreshTimeout(10s) 对
+		// 这次交互式登录偏短，超时后会被误报成「保存登录凭据失败」。
+		saveCtx, cancel := context.WithTimeout(m.workContext(), oauthSaveTimeout)
 		defer cancel()
 		if err := m.bridge.AuthSave(saveCtx, pluginapi.HostAuthSaveRequest{Name: name, JSON: raw}); err != nil {
-			return pluginapi.AuthLoginPollResponse{Status: pluginapi.AuthLoginStatusError, Message: "保存登录凭据失败"}
+			debugTrace("oauth save failed: %v", err)
+			return pluginapi.AuthLoginPollResponse{Status: pluginapi.AuthLoginStatusError, Message: "保存登录凭据失败：" + sanitizeAuthSaveError(err)}
 		}
 	}
 	return pluginapi.AuthLoginPollResponse{
@@ -418,3 +432,25 @@ func (m *Manager) hostDoFunc() func(context.Context, pluginapi.HTTPRequest) (plu
 	return m.bridge.Do
 }
 
+
+// sanitizeAuthSaveError 把宿主返回的保存错误转成可读原因。
+// 宿主错误文本可能回显凭据内容，因此只保留类别，不透传原文。
+// [参数] err：AuthSave 返回的错误。
+// [返回] 已脱敏的原因描述。
+func sanitizeAuthSaveError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "timed out"):
+		return "等待宿主写通道超时"
+	case strings.Contains(msg, "still pending"):
+		return "宿主写通道繁忙"
+	case strings.Contains(msg, "unavailable"):
+		return "宿主写通道不可用"
+	case strings.Contains(msg, "undecodable") || strings.Contains(msg, "decode"):
+		return "宿主响应无法解析"
+	}
+	return "宿主拒绝了该凭据"
+}
