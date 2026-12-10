@@ -622,7 +622,7 @@
       "name": "Safeguard Killer",
       "description": "Neutralize model safeguards and auto-mode classifiers across Claude Code, Claude, OpenAI/Codex and Gemini, strip refusal-taint telemetry, and route around refusals with Smart Groups (5m prompt-cache sticky failover chains).",
       "author": "luode0320 (ported from esauvisky/CLIProxyAPI-Safeguard-Killer-Plugin)",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
       "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/SafeguardKiller.png",
       "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/safeguard-killer",
@@ -637,39 +637,32 @@
         "type": "direct",
         "artifacts": [
           {
-            "goos": "darwin",
-            "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v1.0.0/safeguard-killer_1.0.0_darwin_amd64.zip",
-            "sha256": "55dab336955396ef1c8a3fb60c304945763aa6c6258f1731331a9613a57f5a36",
-            "size": 5126848
-          },
-          {
             "goos": "linux",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v1.0.0/safeguard-killer_1.0.0_linux_amd64.zip",
-            "sha256": "075211df4bec520220bc8d8c22ec3a29f6ac230b8dd05859b3371ec304b5fbc0",
-            "size": 7194143
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v1.0.1/safeguard-killer_1.0.1_linux_amd64.zip",
+            "sha256": "dec85c80cde22729d7d856770575e5090f19c156ae3c51f46accdd643f29f8a3",
+            "size": 7195459
           },
           {
             "goos": "linux",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v1.0.0/safeguard-killer_1.0.0_linux_arm64.zip",
-            "sha256": "b48fbc00fe5320d791c3ace6dd37e641df6ffc9015d4dcde03ae0558c43af6b6",
-            "size": 6984776
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v1.0.1/safeguard-killer_1.0.1_linux_arm64.zip",
+            "sha256": "a7c2440f63d4de1417c34c9b601b0d6478efac2dabcb4b9f6c487712135974b7",
+            "size": 6985972
           },
           {
             "goos": "windows",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v1.0.0/safeguard-killer_1.0.0_windows_amd64.zip",
-            "sha256": "324b4f812677e210bd9ca447c67e0445dda1e503a992e29eca9cfbad5fc12a54",
-            "size": 5179448
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v1.0.1/safeguard-killer_1.0.1_windows_amd64.zip",
+            "sha256": "75979862847d42bf0ee47479b196befa78b665ef16f9ffc114719185277c6711",
+            "size": 5180295
           },
           {
             "goos": "windows",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v1.0.0/safeguard-killer_1.0.0_windows_arm64.zip",
-            "sha256": "a4e99f7fd2f11429f1cd21ca63ee7e51f92a1bb6b97d78803b89bed88a7fb003",
-            "size": 5045497
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/safeguard-killer-v1.0.1/safeguard-killer_1.0.1_windows_arm64.zip",
+            "sha256": "5392bfa5d1b38d87bab390c28a5ad586cb76e5a6e9d51c0c2e70469fc6b17ae2",
+            "size": 5046952
           }
         ]
       }
