@@ -57,7 +57,52 @@
             "size": 3276292
           }
         ]
-      }
+      },
+      "versions": [
+        {
+          "version": "1.1.0",
+          "install": {
+            "type": "direct",
+            "artifacts": [
+              {
+                "goos": "linux",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.0/workbuddy-provider_1.1.0_linux_amd64.zip",
+                "sha256": "24a632a8e401aedbdd6db016186feb8291f333123239525862ec328f96a13bef",
+                "size": 3444373
+              },
+              {
+                "goos": "linux",
+                "goarch": "arm64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.0/workbuddy-provider_1.1.0_linux_arm64.zip",
+                "sha256": "9f8960a4451f1cf7303a3ba91e2659755c80804583ed7d9932f694a6b7f70837",
+                "size": 3125960
+              },
+              {
+                "goos": "windows",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.0/workbuddy-provider_1.1.0_windows_amd64.zip",
+                "sha256": "26b642694b181cd933dffc7dc6eb72261d512f74e61291fbdbe0647b96547ea9",
+                "size": 3365918
+              },
+              {
+                "goos": "windows",
+                "goarch": "arm64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.0/workbuddy-provider_1.1.0_windows_arm64.zip",
+                "sha256": "7578958be154497c653001f9f288204b2a6b4cce7f198ff716d89569a1d4aed6",
+                "size": 3106274
+              },
+              {
+                "goos": "darwin",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.0/workbuddy-provider_1.1.0_darwin_amd64.zip",
+                "sha256": "2daa5a71b1d41117ceafe713ea2d115a6b30801107a0082133f094dd8a1162e3",
+                "size": 3276292
+              }
+            ]
+          }
+        }
+      ]
     },
     {
       "id": "qoderwork-provider",

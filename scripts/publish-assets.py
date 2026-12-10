@@ -233,6 +233,22 @@ def main() -> int:
         seen.add(t)
     # drop artifact slots for platforms not in our set (keeps registry honest)
     arts[:] = [a for a in arts if f"{a.get('goos')}_{a.get('goarch')}" in seen]
+    # versions[] 供宿主 direct 安装按 requested version 精确匹配。
+    # 宿主 pluginStoreDirectManifest 只在 plugin.Version 等于请求版本时才走快路径；
+    # 否则必须在 plugin.Versions 里找到同版本条目，缺失即报
+    # `direct plugin version \"X\" not found`（2026-12-11 生产实测）。
+    vers = entry.get("versions")
+    if not isinstance(vers, list):
+        vers = []
+        entry["versions"] = vers
+    slot = next((v for v in vers if v.get("version") == version), None)
+    if slot is None:
+        slot = {"version": version}
+        vers.insert(0, slot)
+    slot["install"] = {"type": "direct", "artifacts": [dict(a) for a in arts]}
+    # 当前版本置顶，其余历史版本按版本号倒序保留（便于回滚到旧版）。
+    vers.sort(key=lambda v: (v.get("version") != version, str(v.get("version") or "")))
+    vers[:] = vers[:8]
     reg.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     print(f"updated {plugin} -> {version}: {len(arts)} artifacts, sha256+size synced")
