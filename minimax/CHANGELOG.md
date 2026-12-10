@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.1 (2026-12-10)
+
+### Fix - 管理接口按宿主注入的 BasePath 分派，修复账号路由 404
+
+- 现象（生产 0.1.0 首次部署实测）：`/v0/resource/plugins/minimax-provider/panel` 返回 200 可正常打开，
+  但 `/v0/management/plugins/minimax-provider/accounts` 恒为 404，面板拿不到数据。
+- 根因：宿主透传给插件的 `ManagementRequest.Path` 是**带管理前缀的完整路径**
+  （`/v0/management/plugins/<id>/accounts`），而分派仅按 `/plugins/<id>/` 前缀匹配；
+  同时 `management.register` 下发的 `BasePath` 未被接收，导致所有管理请求落到 404 分支。
+- 修复：新增 `setManagementBasePath` / `loadedManagementBasePath` 接收并缓存宿主下发的前缀
+  （缺省回落 `/v0/management`），分派前先剥离该前缀再匹配相对路径。
+- 回归：新增 `TestManagementHandlesHostPrefixedPath`，用生产形态的完整路径覆盖
+  `accounts`（200）、`refresh`（200）与未知路径（404）。
+
 ## 0.1.0 (2026-12-10)
 
 ### Feat - 新增 minimax-provider：MiniMax 订阅 / 按量密钥统一接入 + 账号面板
