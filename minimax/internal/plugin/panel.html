@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MiniMax 面板</title>
+<style>
+/* 主题变量与仓库内其它插件面板（workbuddy / glm 等）保持一致，
+   嵌入 iframe 时通过 data-theme 与宿主主题同步。 */
+:root{
+  --bg:#faf9f5;--card:#ffffff;--border:#e3e1db;--fg:#2d2a26;--mut:#6d6760;
+  --acc:#4c8dff;--on-acc:#ffffff;--ok:#10b981;--warn:#e0aa14;--err:#c65746;
+  --surface:#f0eee8;--surface-muted:#e9e6df;--btn-sec:#eef1f6;--btn-sec-hover:#e4e8ef;
+  --input-bg:#ffffff;--placeholder:rgba(109,103,96,.55);
+  --ok-soft:rgba(16,185,129,.10);--ok-border:rgba(16,185,129,.30);
+  --warn-soft:rgba(224,170,20,.12);--warn-border:rgba(224,170,20,.32);
+  --err-soft:rgba(198,87,70,.10);--err-border:rgba(198,87,70,.30);
+  --mut-soft:rgba(109,103,96,.12);--mut-border:rgba(109,103,96,.28);
+  --scrim:rgba(45,42,38,.35);--radius-md:12px;--radius-lg:16px;
+  --acc-ring:rgba(76,141,255,.18);color-scheme:light
+}
+:root[data-theme="white"]{
+  --bg:#f5f5f5;--card:#ffffff;--border:#e6e6e6;--fg:#1f1f1f;--mut:#707070;
+  --surface:#fafafa;--surface-muted:#efefef;--btn-sec:#f0f0f0;--btn-sec-hover:#e8e8e8;
+  --input-bg:#ffffff;--placeholder:rgba(112,112,112,.55);color-scheme:light
+}
+:root[data-theme="dark"]{
+  --bg:#1e1d1b;--card:#26241f;--border:#3a3833;--fg:#ede9e3;--mut:#9a948c;
+  --acc:#4c8dff;--on-acc:#ffffff;--ok:#34d399;--warn:#f0c050;--err:#e07a6a;
+  --surface:#2f2d28;--surface-muted:#35332e;--btn-sec:#35332e;--btn-sec-hover:#3f3c36;
+  --input-bg:#1e1d1b;--placeholder:rgba(154,148,140,.55);
+  --ok-soft:rgba(52,211,153,.12);--ok-border:rgba(52,211,153,.38);
+  --warn-soft:rgba(240,192,80,.14);--warn-border:rgba(240,192,80,.38);
+  --err-soft:rgba(224,122,106,.12);--err-border:rgba(224,122,106,.38);
+  --mut-soft:rgba(154,148,140,.16);--mut-border:rgba(154,148,140,.32);
+  --scrim:rgba(0,0,0,.55);--acc-ring:rgba(76,141,255,.28);color-scheme:dark
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:1400px;margin:0 auto;padding:24px 20px}
+h1{font-size:20px;margin:0 0 4px}
+.sub{color:var(--mut);font-size:13px;margin-bottom:20px}
+.bar{display:flex;gap:8px;align-items:center;margin-bottom:16px;flex-wrap:wrap}
+button{background:var(--acc);color:var(--on-acc);border:0;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:13px}
+button.sec{background:var(--btn-sec);color:var(--fg)}
+button.sec:hover{background:var(--btn-sec-hover)}
+button.danger{background:var(--err-soft);color:var(--err);border:1px solid var(--err-border)}
+button:disabled{opacity:.5;cursor:default}
+.summary{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.stat{background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);padding:12px 14px}
+.stat .k{color:var(--mut);font-size:12px}
+.stat .v{font-size:20px;font-weight:600;margin-top:2px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media(max-width:1100px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.summary{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:700px){.grid{grid-template-columns:1fr}.summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius-lg);padding:16px}
+.card.off{opacity:.62}
+.card h2{font-size:15px;margin:0 0 2px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.uid{color:var(--mut);font-size:11px;font-family:ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:12px}
+.badge{font-size:11px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--ok-soft);color:var(--ok);border:1px solid var(--ok-border);white-space:nowrap}
+.badge.cn{background:var(--ok-soft);color:var(--ok);border-color:var(--ok-border)}
+.badge.global{background:var(--warn-soft);color:var(--warn);border-color:var(--warn-border)}
+.badge.stat-b{background:var(--mut-soft);color:var(--mut);border-color:var(--mut-border);font-weight:500}
+.badge.err{background:var(--err-soft);color:var(--err);border-color:var(--err-border)}
+.badge.off-b{background:var(--mut-soft);color:var(--mut);border-color:var(--mut-border)}
+.row{display:flex;justify-content:space-between;font-size:12px;color:var(--mut);padding:4px 0;gap:10px}
+.row b{color:var(--fg);font-weight:600}
+.group{border-top:1px dashed var(--border);margin-top:10px;padding-top:10px}
+.group .gname{font-size:12px;font-weight:600;margin-bottom:6px}
+.win{margin-bottom:8px}
+.win .wtop{display:flex;justify-content:space-between;font-size:11px;color:var(--mut);margin-bottom:3px}
+.track{height:7px;border-radius:99px;background:var(--surface-muted);overflow:hidden}
+.fill{height:100%;border-radius:99px;background:var(--ok);transition:width .3s}
+.fill.warn{background:var(--warn)}
+.fill.err{background:var(--err)}
+.acts{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap}
+.acts button{padding:5px 10px;font-size:12px}
+.empty{color:var(--mut);text-align:center;padding:48px 0}
+.notice{border:1px solid var(--err-border);background:var(--err-soft);color:var(--err);border-radius:var(--radius-md);padding:10px 14px;margin-bottom:16px;font-size:13px}
+.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 18px;border-radius:10px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>MiniMax 账号面板</h1>
+  <div class="sub" id="sub">正在加载…</div>
+  <div class="bar">
+    <button id="btnRefresh">刷新全部额度</button>
+    <button class="sec" id="btnReload">重新加载</button>
+    <span class="sub" id="stamp" style="margin:0"></span>
+  </div>
+  <div id="notice"></div>
+  <div class="summary" id="summary"></div>
+  <div id="list"></div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+// 面板与插件管理接口通信：所有路径都相对插件 ID，避免与其它插件冲突。
+const PLUGIN = "minimax-provider";
+const BASE = "/v0/management/plugins/" + PLUGIN;
+
+// 从宿主地址栏同步主题（宿主会以 ?theme=dark 或 postMessage 下发）。
+function applyTheme(){
+  const q = new URLSearchParams(location.search);
+  const t = q.get("theme");
+  if (t) document.documentElement.dataset.theme = t;
+}
+window.addEventListener("message", (e) => {
+  const t = e.data && e.data.theme;
+  if (t) document.documentElement.dataset.theme = t;
+});
+applyTheme();
+
+function toast(msg){
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove("show"), 1800);
+}
+
+async function api(path, body){
+  const opt = { headers: { "Content-Type": "application/json" } };
+  if (body !== undefined) { opt.method = "POST"; opt.body = JSON.stringify(body); }
+  const resp = await fetch(BASE + path, opt);
+  const data = await resp.json();
+  // 宿主把所有插件响应包在 {ok, result} 信封里，这里统一取出 result。
+  return data && data.result !== undefined ? data.result : data;
+}
+
+function pct(v){
+  const n = Math.round((v ?? 0) * 1000) / 10;
+  return Math.max(0, Math.min(100, n));
+}
+
+function fmtTime(iso){
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  return d.toLocaleString("zh-CN", { hour12: false });
+}
+
+function esc(s){
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+}
+
+function renderSummary(sum, total){
+  const items = [
+    ["账号总数", total], ["启用", sum.enabled], ["停用", sum.disabled],
+    ["订阅 Key", sum.subscription], ["即付即用", sum.api], ["区域 国际/中国", sum.global + " / " + sum.cn],
+  ];
+  document.getElementById("summary").innerHTML = items.map(([k, v]) =>
+    '<div class="stat"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v) + '</div></div>').join("");
+}
+
+function renderQuota(q){
+  if (!q) return '<div class="group"><div class="row"><span>额度</span><b>未查询</b></div></div>';
+  const meta = [];
+  if (q.plan) meta.push(esc(q.plan));
+  if (q.tier_name) meta.push(esc(q.tier_name));
+  meta.push(esc(fmtTime(q.fetched_at)));
+  let html = '<div class="group"><div class="row"><span>额度</span><b>' + meta.join(" · ") + '</b></div>';
+  if (q.groups && q.groups.length){
+    for (const g of q.groups){
+      html += '<div class="gname" style="margin-top:8px">' + esc(g.model || "MiniMax") + '</div>';
+      for (const b of (g.buckets || [])){
+        const p = pct(b.remaining);
+        const cls = p < 15 ? "err" : p < 40 ? "warn" : "";
+        html += '<div class="win"><div class="wtop"><span>' + esc(b.window || "") +
+          '</span><span>' + (b.text ? esc(b.text) : p + "%") + '</span></div>' +
+          '<div class="track"><div class="fill ' + cls + '" style="width:' + p + '%"></div></div></div>';
+      }
+    }
+  } else {
+    html += '<div class="row"><span>说明</span><b>该账号无订阅额度窗口</b></div>';
+  }
+  return html + '</div>';
+}
+
+function renderTest(t){
+  if (!t) return "";
+  const cls = t.ok ? "badge" : "badge err";
+  const text = t.ok ? "探活正常 " + (t.latency_ms || 0) + "ms" : "探活失败";
+  return '<div class="row"><span>最近探活</span><span class="' + cls + '">' + esc(text) +
+    (t.model ? ' · ' + esc(t.model) : '') + '</span></div>' +
+    (t.message ? '<div class="row"><span>详情</span><b>' + esc(t.message) + '</b></div>' : "");
+}
+
+function renderCard(a){
+  const regionBadge = '<span class="badge ' + (a.region === "cn" ? "cn" : "global") + '">' +
+    esc(a.region_name || a.region || "") + '</span>';
+  const typeBadge = '<span class="badge stat-b">' +
+    (a.key_type === "subscription" ? "订阅" : "即付即用") + '</span>';
+  const offBadge = a.disabled ? '<span class="badge off-b">已停用</span>' : "";
+  return '<div class="card' + (a.disabled ? " off" : "") + '" data-idx="' + esc(a.auth_index) + '">' +
+    '<h2><span>' + esc(a.label || a.name) + '</span><span>' + regionBadge + '</span></h2>' +
+    '<div class="uid">' + esc(a.name) + (a.key_suffix ? ' · …' + esc(a.key_suffix) : '') + '</div>' +
+    '<div class="row"><span>套餐类型</span><b>' + typeBadge + " " + offBadge + '</b></div>' +
+    '<div class="row"><span>优先级</span><b>' + esc(a.priority) + '</b></div>' +
+    (a.status ? '<div class="row"><span>状态</span><b>' + esc(a.status) + '</b></div>' : "") +
+    renderTest(a.test) + renderQuota(a.quota) +
+    '<div class="acts">' +
+      '<button class="sec" data-act="test">探活</button>' +
+      '<button class="sec" data-act="refresh">刷新额度</button>' +
+      '<button class="sec" data-act="priority">调优先级</button>' +
+      '<button class="danger" data-act="delete">删除</button>' +
+    '</div></div>';
+}
+
+function render(data){
+  const notice = document.getElementById("notice");
+  notice.innerHTML = data.error ? '<div class="notice">' + esc(data.error) + '</div>' : "";
+  renderSummary(data.summary || {}, data.total || 0);
+  document.getElementById("sub").textContent =
+    "插件 " + (data.plugin || PLUGIN) + " · 版本 " + (data.version || "-") +
+    (data.prefix ? " · 模型前缀 " + data.prefix + "/" : " · 未启用模型前缀");
+  document.getElementById("stamp").textContent = "更新于 " + fmtTime(data.updated_at);
+  const list = document.getElementById("list");
+  if (!data.accounts || !data.accounts.length){
+    list.innerHTML = '<div class="empty">还没有 MiniMax 账号。请在插件配置的 api-keys 里添加密钥后刷新。</div>';
+    return;
+  }
+  list.innerHTML = '<div class="grid">' + data.accounts.map(renderCard).join("") + '</div>';
+}
+
+async function load(){
+  try {
+    render(await api("/accounts"));
+  } catch (e) {
+    document.getElementById("notice").innerHTML =
+      '<div class="notice">读取账号失败：' + esc(e.message) + '</div>';
+  }
+}
+
+document.getElementById("list").addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("button[data-act]");
+  if (!btn) return;
+  const card = btn.closest(".card");
+  const authIndex = card.dataset.idx;
+  const act = btn.dataset.act;
+  btn.disabled = true;
+  try {
+    if (act === "test"){
+      const r = await api("/test", { auth_index: authIndex });
+      toast(r.ok ? "探活成功" : "探活失败：" + (r.error || (r.result && r.result.message) || ""));
+    } else if (act === "refresh"){
+      await api("/refresh", { auth_index: authIndex });
+      toast("额度已刷新");
+    } else if (act === "priority"){
+      const cur = Number(card.querySelectorAll(".row b")[1].textContent.trim()) || 0;
+      const next = prompt("新的优先级（0-99，数字越大越优先）", String(cur));
+      if (next === null) return;
+      const r = await api("/priority", { auth_index: authIndex, priority: Number(next) });
+      toast(r.ok ? "优先级已更新" : "更新失败：" + (r.error || ""));
+    } else if (act === "delete"){
+      if (!confirm("确认删除该账号？此操作会删除凭据文件，且不可恢复。")) return;
+      const r = await api("/delete", { auth_index: authIndex });
+      toast(r.ok ? "已删除" : "删除失败：" + (r.error || ""));
+    }
+    await load();
+  } catch (e) {
+    toast("操作失败：" + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("btnRefresh").addEventListener("click", async (ev) => {
+  const btn = ev.currentTarget;
+  btn.disabled = true;
+  btn.textContent = "刷新中…";
+  try {
+    const r = await api("/refresh", {});
+    const failed = (r.failed || []).length;
+    toast("刷新完成：" + (r.refreshed || 0) + " 个成功" + (failed ? "，" + failed + " 个失败" : ""));
+    await load();
+  } catch (e) {
+    toast("刷新失败：" + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "刷新全部额度";
+  }
+});
+
+document.getElementById("btnReload").addEventListener("click", load);
+load();
+</script>
+</body>
+</html>

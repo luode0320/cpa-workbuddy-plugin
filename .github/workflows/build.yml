@@ -52,14 +52,16 @@ on:
       # 新增插件时务必同步登记本清单，否则 <plugin>-v<version> 的 tag 不会被派发。
       - "glm-provider-v*"
       - "opencode-provider-v*"
+      - "free-provider-v*"
       - "lobster-provider-v*"
+      - "minimax-provider-v*"
   workflow_dispatch:
     inputs:
       plugin:
         description: "Plugin to release"
         required: true
         type: choice
-        options: [workbuddy-provider, qoderwork-provider, workbuddy-token-usage, traework-provider, workbuddy-ai-provider, cursor-provider, qoder-ai-provider, zcode-provider, copilot-provider, coze-provider, qwenwork-provider, safeguard-killer, doubao-provider, glm-provider, opencode-provider, lobster-provider]
+        options: [workbuddy-provider, qoderwork-provider, workbuddy-token-usage, traework-provider, workbuddy-ai-provider, cursor-provider, qoder-ai-provider, zcode-provider, copilot-provider, coze-provider, qwenwork-provider, safeguard-killer, doubao-provider, glm-provider, opencode-provider, free-provider, lobster-provider, minimax-provider]
       version:
         description: "Version without v (empty = plugin's VERSION file)"
         required: false
@@ -104,7 +106,9 @@ jobs:
           - dir: doubao
           - dir: glm
           - dir: opencode
+          - dir: free-provider
           - dir: lobster
+          - dir: minimax
     defaults:
       run:
         working-directory: ${{ matrix.dir }}
@@ -166,8 +170,12 @@ jobs:
               "doubao-provider": "doubao",
               "glm-provider": "glm",
               "opencode-provider": "opencode",
+              # 移植自 dingguotu/oc2cpa，目录名与 plugin id 同名。
+              "free-provider": "free-provider",
               # 有道 LobsterAI（龙虾），源码目录短名，provider id 带 -provider。
               "lobster-provider": "lobster",
+              # 移植自 dillonzq/cpa-minimax，插件 ID 带 -provider，源码目录为短名。
+              "minimax-provider": "minimax",
           }
           NATIVE = [
               ("linux", "amd64", "ubuntu-24.04", "so"),
@@ -442,7 +450,8 @@ jobs:
         startsWith(github.ref, 'refs/tags/safeguard-killer-v') ||
         startsWith(github.ref, 'refs/tags/doubao-provider-v') ||
         startsWith(github.ref, 'refs/tags/glm-provider-v') ||
-        startsWith(github.ref, 'refs/tags/lobster-provider-v')
+        startsWith(github.ref, 'refs/tags/lobster-provider-v') ||
+        startsWith(github.ref, 'refs/tags/minimax-provider-v')
       )
     needs:
       - test
@@ -488,6 +497,8 @@ jobs:
             P="doubao-provider"; V="${GITHUB_REF_NAME#doubao-provider-v}"
           elif [[ "${GITHUB_REF_NAME}" == lobster-provider-v* ]]; then
             P="lobster-provider"; V="${GITHUB_REF_NAME#lobster-provider-v}"
+          elif [[ "${GITHUB_REF_NAME}" == minimax-provider-v* ]]; then
+            P="minimax-provider"; V="${GITHUB_REF_NAME#minimax-provider-v}"
           else
             P="workbuddy-token-usage"; V="${GITHUB_REF_NAME#workbuddy-token-usage-v}"
           fi
@@ -586,6 +597,7 @@ jobs:
             doubao-provider)       DISPLAY="Doubao Provider" ;;
             glm-provider)          DISPLAY="GLM Provider" ;;
             lobster-provider)      DISPLAY="Lobster Provider" ;;
+            minimax-provider)      DISPLAY="MiniMax Provider" ;;
           esac
           TITLE="${DISPLAY:-$PLUGIN} v${VERSION}"
           # tag 由 gh release create 自动创建（指向当前提交）。
