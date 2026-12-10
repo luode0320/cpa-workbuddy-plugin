@@ -190,7 +190,7 @@ func (m *Manager) HandleCall(method string, request []byte) (resp []byte, err er
 	case pluginabi.MethodExecutorCountTokens:
 		return m.handleCountTokens(request)
 	case pluginabi.MethodManagementRegister:
-		return okEnvelope(managementRegistration()), nil
+		return m.handleManagementRegister(request)
 	case pluginabi.MethodManagementHandle:
 		return m.handleManagement(request)
 	case pluginabi.MethodExecutorHTTPRequest:

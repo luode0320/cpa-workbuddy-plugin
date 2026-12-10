@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
@@ -40,6 +41,35 @@ type managementRegistrationResponse struct {
 	Resources []resourceRoute    `json:"resources"`
 }
 
+// managementBasePath 缓存宿主在 management.register 中注入的路径前缀
+// （通常是 /v0/management）。宿主透传给插件的 ManagementRequest.Path 是
+// 带该前缀的完整路径，分派时必须按它匹配，否则会全部落到 404 分支。
+var (
+	managementBasePathMu    sync.RWMutex
+	managementBasePathValue string
+)
+
+// setManagementBasePath 记录宿主下发的前缀；空值不覆盖已知值。
+// [参数] p：宿主注入的 BasePath，例如 /v0/management。
+func setManagementBasePath(p string) {
+	if trimmed := strings.TrimRight(strings.TrimSpace(p), "/"); trimmed != "" {
+		managementBasePathMu.Lock()
+		managementBasePathValue = trimmed
+		managementBasePathMu.Unlock()
+	}
+}
+
+// loadedManagementBasePath 返回当前已知前缀，未收到时回落到默认值。
+// [返回] 形如 /v0/management 的前缀。
+func loadedManagementBasePath() string {
+	managementBasePathMu.RLock()
+	defer managementBasePathMu.RUnlock()
+	if managementBasePathValue != "" {
+		return managementBasePathValue
+	}
+	return "/v0/management"
+}
+
 // managementRegistration 声明本插件拥有的全部管理路由与面板资源。
 // [返回] 注册响应；路径统一以插件 ID 结尾，避免与其他插件冲突。
 func managementRegistration() managementRegistrationResponse {
@@ -61,6 +91,17 @@ func managementRegistration() managementRegistrationResponse {
 // handleManagement 分发设备管理请求：资源路由直出面板 HTML，其余按路径分派。
 // [参数] raw：宿主透传的管理请求原始 JSON。
 // [返回] 信封化响应体；请求体无法解析时返回错误。
+// handleManagementRegister 接收宿主下发的管理前缀并返回路由声明。
+// [参数] request：宿主透传的 management.register 请求体。
+// [返回] 信封化的注册响应。
+func (m *Manager) handleManagementRegister(request []byte) ([]byte, error) {
+	var req pluginapi.ManagementRegistrationRequest
+	if err := json.Unmarshal(request, &req); err == nil {
+		setManagementBasePath(req.BasePath)
+	}
+	return okEnvelope(managementRegistration()), nil
+}
+
 func (m *Manager) handleManagement(raw []byte) ([]byte, error) {
 	var req pluginapi.ManagementRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
@@ -73,7 +114,12 @@ func (m *Manager) handleManagement(raw []byte) ([]byte, error) {
 		return okEnvelope(mgmtHTMLResponse(panelHTML)), nil
 	}
 
+	// 宿主透传的是带管理前缀的完整路径（例如 /v0/management/plugins/minimax-provider/accounts），
+	// 这里先剥离宿主前缀，再按 /plugins/<id> 之后的相对路径分派。
 	base := "/plugins/" + pluginName
+	if trimmed := strings.TrimPrefix(path, loadedManagementBasePath()); trimmed != path {
+		path = trimmed
+	}
 	switch {
 	case req.Method == http.MethodGet && path == base+"/accounts":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, m.buildDashboard())), nil

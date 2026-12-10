@@ -160,3 +160,31 @@ func TestDeleteRejectsForeignRecord(t *testing.T) {
 		t.Fatalf("foreign record was removed: %v", err)
 	}
 }
+
+// TestManagementHandlesHostPrefixedPath 复现生产形态：宿主透传带 /v0/management
+// 前缀的完整路径，插件必须先接收 management.register 下发的 BasePath 再分派。
+// 该用例直接对应 0.1.0 首次部署时 /accounts 返回 404 的真实缺陷。
+func TestManagementHandlesHostPrefixedPath(t *testing.T) {
+	m, _ := panelFixture(t)
+	mustHandle(t, m, pluginabi.MethodManagementRegister, mustJSON(pluginapi.ManagementRegistrationRequest{BasePath: "/v0/management"}))
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   []byte
+		want   int
+	}{
+		{http.MethodGet, "/v0/management/plugins/" + pluginName + "/accounts", nil, http.StatusOK},
+		{http.MethodPost, "/v0/management/plugins/" + pluginName + "/refresh", mustJSON(map[string]string{}), http.StatusOK},
+		{http.MethodGet, "/v0/management/plugins/" + pluginName + "/nope", nil, http.StatusNotFound},
+	} {
+		raw := mustHandle(t, m, pluginabi.MethodManagementHandle, mustJSON(pluginapi.ManagementRequest{
+			Method: tc.method, Path: tc.path, Body: tc.body,
+		}))
+		var resp pluginapi.ManagementResponse
+		decodeResult(t, raw, &resp)
+		if resp.StatusCode != tc.want {
+			t.Fatalf("%s %s: status = %d, want %d", tc.method, tc.path, resp.StatusCode, tc.want)
+		}
+	}
+}
