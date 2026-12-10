@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1 (2026-12-10)
+
+### Fix - 面板从管理界面打开时免输密钥
+
+- 现象: 从 CPA 管理面板侧边栏进入 Free Provider，页面停在「需要管理密钥」表单。
+- 根因: 主面板 localStorage `cli-proxy-auth` 现用 `enc::v2::` 加密，密钥派生为 `SALT|host`；本面板只认 `enc::v1::`，且 `_keyBytes` 恒把 `navigator.userAgent` 混入派生。即使前缀对上也会解出乱码，`JSON.parse` 失败后 `readPanelKey()` 返回 null，直接落到手输。
+- 修复: 新增 `ENC_PREFIX_V2`；`_keyBytes(v2)` 区分派生方式（v2 = `SALT|host`，v1 保留 `SALT|host|UA`）；`deobfuscate` 按前缀分别解密。与 lobster / workbuddy / traework / opencode 四个面板保持一致。
 ## 0.1.0 (2026-12-08)
 
 ### Feat - 新增 free-provider：OpenCode Zen 免费模型接入为 CPA provider
