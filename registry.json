@@ -192,36 +192,36 @@
             "goos": "linux",
             "goarch": "amd64",
             "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v1.0.3/traework-provider_1.0.3_linux_amd64.zip",
-            "sha256": "e61e5dccaa9b248205cb547b735fd44cd2c4c6a5682859291046b4245ad4b923",
-            "size": 3463168
+            "sha256": "c7521415d49f238d7118f4aaf39ee9047b03dfe94aaa5401aa2723ad14e30b3f",
+            "size": 3463099
           },
           {
             "goos": "linux",
             "goarch": "arm64",
             "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v1.0.3/traework-provider_1.0.3_linux_arm64.zip",
-            "sha256": "d9fc8c214a76afe1a537f5a812fba74615924082b72dbad04406ef794bd44d62",
-            "size": 3151224
+            "sha256": "c056d08c7bece0a77ba7fff2ebbd625056cb7f63b4ea85622e0caf4a093e8be3",
+            "size": 3151236
           },
           {
             "goos": "windows",
             "goarch": "amd64",
             "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v1.0.3/traework-provider_1.0.3_windows_amd64.zip",
-            "sha256": "66f92460c65ae70c7b6c90da4488772ac08cdaea1e112a6fa51b4b7b0f8702df",
-            "size": 3372155
+            "sha256": "a7060c548389a96a8ce7bad6d1df4868749e5e65814f06a3d1f3cb7b3aa66704",
+            "size": 3372188
           },
           {
             "goos": "windows",
             "goarch": "arm64",
             "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v1.0.3/traework-provider_1.0.3_windows_arm64.zip",
-            "sha256": "c024ea496dcf276915e8aef199f2a5f42872080035ae61a07bb4f59ab94d6447",
-            "size": 3118771
+            "sha256": "470329240faa82c07a4933621b62df7f460748ef8379163f6733bd0e562369b1",
+            "size": 3118750
           },
           {
             "goos": "darwin",
             "goarch": "amd64",
             "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v1.0.3/traework-provider_1.0.3_darwin_amd64.zip",
-            "sha256": "944a7dc1f92a2235b9f2d440cc628a1e451406363cc4f61cb2fd54521d817d54",
-            "size": 3286294
+            "sha256": "f35fbf3c380c95727166faa203b4fface532fe3e9d502c0b2704dbcfccd961e6",
+            "size": 3286170
           }
         ]
       }
