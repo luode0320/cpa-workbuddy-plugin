@@ -919,7 +919,7 @@
       "name": "Free Provider",
       "description": "OpenCode Zen free-model provider for CLIProxyAPI: anonymous access to opencode.ai/inference/v1 without an API key, whitelist of big-pickle and all -free model ids, mandatory read gate-tool injection, client tool aliasing to free_provider_*, cross-chunk stream merging, session stickiness, and a management panel.",
       "author": "luode0320",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
       "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/OpenCodeGo.png",
       "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/free-provider",
@@ -937,37 +937,37 @@
           {
             "goos": "linux",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/free-provider-v0.1.0/free-provider_0.1.0_linux_amd64.zip",
-            "sha256": "39cbb104815bd332162132915a53b8b4fb13a9a145e477aee3a4bbf52bb5df3e",
-            "size": 3015953
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/free-provider-v0.1.1/free-provider_0.1.1_linux_amd64.zip",
+            "sha256": "2d7221a6d536add0bfec9cf5bfe0c9e10241bb24e62d9cc5495a2f9807a764f4",
+            "size": 3016267
           },
           {
             "goos": "linux",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/free-provider-v0.1.0/free-provider_0.1.0_linux_arm64.zip",
-            "sha256": "eabc4f8a9ea704e3debb9a69ba133e1cc719e6b225104badb2e35b9919ad01db",
-            "size": 2742033
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/free-provider-v0.1.1/free-provider_0.1.1_linux_arm64.zip",
+            "sha256": "a75dd5fb4466b814f8ef97ae20a470a2c29ccddb16178e8e90122ec85c4d8607",
+            "size": 2742123
           },
           {
             "goos": "darwin",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/free-provider-v0.1.0/free-provider_0.1.0_darwin_amd64.zip",
-            "sha256": "f0a1c550f728b358b1e9cbfb614ae6093f9c7f3abc52dd477152a99599a4485d",
-            "size": 2862797
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/free-provider-v0.1.1/free-provider_0.1.1_darwin_amd64.zip",
+            "sha256": "1028a737c40bdc6e6f43c62d7c32976c80341a790cf5bc071ced0dad4cafd9fe",
+            "size": 2863076
           },
           {
             "goos": "windows",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/free-provider-v0.1.0/free-provider_0.1.0_windows_amd64.zip",
-            "sha256": "22dfef3ae4dc8e1c9fdf59f94f2deff4b78fac697e863b4e539ff984ed038501",
-            "size": 2922522
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/free-provider-v0.1.1/free-provider_0.1.1_windows_amd64.zip",
+            "sha256": "ad8fe787d06b1a6279478af0eb6a761fe84ffbedb040fadbc5bbd9da820f55c1",
+            "size": 2922771
           },
           {
             "goos": "windows",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/free-provider-v0.1.0/free-provider_0.1.0_windows_arm64.zip",
-            "sha256": "3b227dd338bec986bf1e3ed498f267a87e9f442dd8e3c1d273cf7274e5d03a22",
-            "size": 2713786
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/free-provider-v0.1.1/free-provider_0.1.1_windows_arm64.zip",
+            "sha256": "2ad02c3d8522b4e237314ade41eb80792640f61dc50a168bc653b9424f6be005",
+            "size": 2713806
           }
         ]
       }
