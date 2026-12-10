@@ -421,7 +421,9 @@ document.getElementById("btnLogin").addEventListener("click", async () => {
   try {
     // 宿主 OAuth 入口固定为 /v0/management/<provider>-auth-url，
     // region 通过 query 传递，插件在 auth.login.start 里读取。
-    const url = "/v0/management/minimax-auth-url?region=" + encodeURIComponent(region);
+    // 宿主 ServePluginAuthURL 会把 URL query 原样转成 metadata 交给插件，
+    // 因此区域必须放在 query 上（POST body 不会被读取）。
+    const url = BASE + "/auth-url?region=" + encodeURIComponent(region);
     const k = getKey();
     const resp = await fetch(url, { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, authHeaders(k)), body: "{}" });
     const data = await resp.json();

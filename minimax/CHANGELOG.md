@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2 (2026-12-11)
+
+### Fix - 面板登录的区域参数改走 query，真正落到国内版
+
+- 0.2.1 已支持 `metadata.region` 覆盖，但面板把 region 放进了 POST body。
+  宿主 `ServePluginAuthURL` 只通过 `queryValuesToMetadata` 把 **URL query** 转成 metadata
+  交给插件，body 不参与，因此生产实测「显式 cn」仍返回 `account.minimax.io`。
+- 面板改为 `POST /v0/management/plugins/minimax-provider/auth-url?region=cn`，
+  区域随 query 传递，插件即可按国内站 `account.minimax.cn` 构造设备码与授权页。
+
 ## 0.2.1 (2026-12-11)
 
 ### Fix - OAuth 登录可指定区域（默认国内版）+ 凭据保存超时
