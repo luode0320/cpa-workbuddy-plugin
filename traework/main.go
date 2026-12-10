@@ -54,17 +54,18 @@ extern void cliproxyPluginShutdown(void);
 */
 import "C"
 
+// 只保留 cgo 桥本身用到的导入。0a1c069 把 provider 常量、信封类型、
+// handleMethod 分派与共享客户端搬到 rpc.go 之后，json / net/http / strings /
+// sync / time / pluginapi 在 main.go 里已经没有任何使用点。
+//
+// 这条缺陷在本地看不出来：CGO_ENABLED=0 时整个文件被 import "C" 排除，
+// 多余导入不参与检查；CI 的 go test 在 Linux 带 cgo 环境编译 main.go，
+// 立即报 "imported and not used" 并挡住 build/release。
 import (
-	"encoding/json"
 	"fmt"
-	"net/http"
-	"strings"
-	"sync"
-	"time"
 	"unsafe"
 
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginabi"
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
 
 var hostAPI *C.cliproxy_host_api // captured at init, used for async host calls
