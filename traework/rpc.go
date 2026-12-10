@@ -216,7 +216,7 @@ type registrationCapability struct {
 // -----------------------------------------------------------------------------
 
 // version is injected at build time via -ldflags "-X main.version=...".
-var version = "1.0.3"
+var version = "1.0.4"
 
 func wbRegistration() registration {
 	return registration{
@@ -258,7 +258,7 @@ func wbRegistration() registration {
 				{Name: "stream_direct_forced", Type: pluginapi.ConfigFieldTypeBoolean, Description: "强制流式请求走插件直连，跳过宿主 host.http.do_stream 桥（默认 false）。仅用于对照实验：生产默认走宿主桥，插件连接池配置对它无效。"},
 				{Name: "host_bridge_open_timeout_seconds", Type: pluginapi.ConfigFieldTypeInteger, Description: "open 单次尝试预算（秒，默认 6）。上游自身处理只要 1~1.6s，但响应头会随机被链路压住 20~110s，且卡住是连接级的——换新连接重发几乎立刻恢复（同 body 对照：单次干等 p90/max=80.7s；6~8s 预算+重发 p90/max=11.7s）。因此本项决定「多久判定这条连接废了」，总耗时上界≈预算×stream_open_max_attempts。填 0 或缺省保持当前值。"},
 				{Name: "stream_open_max_attempts", Type: pluginapi.ConfigFieldTypeInteger, Description: "open 重试环的最大尝试次数（默认 3）。第 1 次走宿主桥（保留 request-log），第 2..N 次走插件直连（可被真正中断）；上游已给出 4xx/5xx 结论时不重试。最坏总耗时≈单次预算×本项（默认 6s×3=18s）。填 0 或缺省保持当前值。"},
-				{Name: "context_char_budget", Type: pluginapi.ConfigFieldTypeInteger, Description: "请求上下文字符预算（默认 1177600，约 512k token；实测 1 token≈2.30 字符、约 1.775 字节/字符）。超预算时裁掉最旧的历史，永远保留 system、首轮与最近 20 条；被裁的 tool 调用会成对清理。取值受「请求体大小决定首字卡顿暴露面」约束（实测 >10s 占比：128KB 0/9、512KB 1/9、810KB 4/9），默认值对应约 2042KB 请求体，已远超实测最高档（810KB，>10s 占 44%）。填 0 关闭裁剪（全量透传）。"},
+				{Name: "context_char_budget", Type: pluginapi.ConfigFieldTypeInteger, Description: "请求上下文字符预算（默认 0 = 关闭裁剪，全量透传）：填正数才启用——超预算时裁掉最旧的历史，永远保留 system、首轮与最近 20 条；被裁的 tool 调用会成对清理。取值受「请求体大小决定首字卡顿暴露面」约束（实测 >10s 占比：128KB 0/9、512KB 1/9、810KB 4/9），建议 290000（约 512KB 请求体）；1177600 约 512k token / 2042KB，已远超实测最高档。填 0 恢复全量透传。"},
 				{Name: "rotation_enabled", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用连续使用轮换（默认开启）：单个账号连续承流达到 rotation_serve_minutes 后主动让位，进入 rotation_cooldown_minutes 冷却，后续请求改由其它账号承接。已在会话粘性绑定中的会话同样生效；关闭填 false。"},
 				{Name: "rotation_serve_minutes", Type: pluginapi.ConfigFieldTypeInteger, Description: "单账号连续承流多少分钟后让位（默认 60）。仅在 rotation_enabled 开启时生效；填 0 等同关闭轮换。"},
 				{Name: "rotation_cooldown_minutes", Type: pluginapi.ConfigFieldTypeInteger, Description: "轮换让位后停留在冷却的时长（默认 60）。仅在 rotation_enabled 开启时生效；填 0 等同关闭轮换。"},

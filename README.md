@@ -39,7 +39,7 @@
 - **模型缓存按账号分片** — 缓存与负缓存均以宿主 `req.AuthID` 为键，单账号 Token 失效不再污染整池；发现失败时回退该账号**最近一次成功**的模型列表（stale-while-error），绝不返回空列表——宿主收到空列表会注销该账号全部模型，进而 `400 unknown provider for model`。
 - **执行器** — OpenAI 兼容 chat completions，流式（真 SSE 走 `host.stream.emit`）与非流式；内置 `tool_choice` 归一与 Claude Code 模板清洗。
 - **出站请求体加固** — ① 上游内容风控命中 `DeepSeek Harness` 字面量即回 400 / code 11128，插件在出站前改写为可见连字符形式（零宽字符会被上游归一化剥离，无效）；匹配前后紧邻 `/` 或 `\` 时跳过以保护真实路径。② 上游拒收 `role: developer`，所有执行路径在公共入口把 `messages[].role` 的 `developer` 归一化为 `system`，使 codex（`wire_api="responses"`）可用。
-- **上下文预算** — 默认 512K token（1,177,600 字符）头尾裁剪，头部保留 2 条并 clamp 到首个工具调用之前，杜绝切出「声明 N 个调用、只有 1 个结果」的残缺配对；退化分支仍保留 system 与首轮需求。
+- **上下文预算** — **默认关闭**（`context_char_budget` 缺省为 0，messages 全量透传）；填正数才启用头尾裁剪，头部保留 2 条并 clamp 到首个工具调用之前，杜绝切出「声明 N 个调用、只有 1 个结果」的残缺配对；退化分支仍保留 system 与首轮需求。推荐启用值 290000 字符（约 512KB 请求体）。
 - **账号故障处置** — 一次上游失败同时写内存阶梯冷却（60s 起、每档 +60s、上限 10 分钟）与盘上 `disabled: true`；后台每 10 分钟串行探活，**只回放当初失败的那一个模型**，探通才写回 `disabled: false`，没有记录失败模型则跳过该账号。写盘后轮询 `host.auth.list` 确认宿主内存已吸收，避免「写了就算禁了」。
 - **统一调度内核** — 三类硬排除（`test_failed` 标签、故障禁用、低额）后，存活候选按**高积分优先**排序并平摊负载；全灭时 `Handled: false` defer 交还宿主跨 Provider 容灾；`session_auth` 支持会话粘性绑定。
 - **积分生命周期** — 账号耗尽自动禁用、额度回血自动恢复（CN 与 Global 一致，只写盘禁用并保留凭据，不自动删除）；执行器硬积分错误即时触发 reconcile。三档分级：低于硬禁用线 `low_credit_disable_below`（默认 20 点）写盘停用；介于禁用线与保活线 `min_routable_credits`（默认 50 点）之间的打「保活」标，仍可路由但排在正常号之后；两个阈值均可在配置文件修改（显式 `0` 关闭对应机制）。
@@ -62,7 +62,7 @@
 - **长推理流式稳定性** — 宿主流桥 open/read 超时竞速降级直连（30s/90s）；伪完成检测（content + reasoning 双轴健康度）；上游断流兜底收尾（`finish_reason=length`）。
 - **实时流与闲置断开** — 实施 `liveBody: resp.Body` 实时直推，遇上游 `event: done` 立即返回哨兵退出大循环并主动切断连接，彻底根除 HTTP Keep-Alive 闲置挂起数十秒的问题。
 - **探活提速与模型治理** — `/test-active` 改为流式首包即停 + Keep-Alive TLS 预热，消除思考模型整段思维链等待；支持 `oauth-excluded-models` 模型过滤与会话粘性路由。
-- **上下文预算** — 默认 512K token（1,177,600 字符）头尾裁剪，头部保留 2 条并 clamp 到首个工具调用之前；退化分支保留 system 与首轮需求。
+- **上下文预算** — **默认关闭**（`context_char_budget` 缺省为 0，messages 全量透传）；填正数才启用头尾裁剪，头部保留 2 条并 clamp 到首个工具调用之前；退化分支保留 system 与首轮需求。推荐启用值 290000 字符（约 512KB 请求体）。
 - **真实 Token 用量** — 深入解析上游 `event:token_usage`，将真实 token、首字延迟（TTFT）与会话 Key 写入共享 feed。
 - **控制面板** — `/v0/resource/plugins/traework-provider/panel`：积分与签到状态、启用/停用、故障禁用徽章与失败筛选口径。
 

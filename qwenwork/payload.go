@@ -69,6 +69,9 @@ func prepareUpstreamBody(bodyRaw []byte, upstreamModel string) preparedUpstreamB
 	//    30s 首字），而官方客户端会在上下文快满时压缩历史；本插件此前全量透传，
 	//    同一会话每轮重发完整历史 ⇒ 「越用越慢」。裁剪只影响 messages，不改其它字段。
 	//
+	//    预算默认 0 = 关闭裁剪（2026-12-10 决策，三插件统一），此时整段跳过、
+	//    messages 全量透传；需要启用时在配置里显式写 context_char_budget。
+	//
 	//    「保留摘要」在此之上叠加官方同款语义：命中会话摘要缓存时，被裁掉的
 	//    历史以 <conversation-checkpoint> 消息还回模型；未命中时登记待摘要区段，
 	//    由后台异步补摘要（不阻塞本请求首字）。

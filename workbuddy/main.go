@@ -359,7 +359,7 @@ type registrationCapability struct {
 }
 
 // version is injected at build time via -ldflags "-X main.version=...".
-var version = "1.0.3"
+var version = "1.0.4"
 
 func wbRegistration() registration {
 	return registration{
@@ -392,7 +392,7 @@ func wbRegistration() registration {
 				{Name: "slow_cooldown_minutes", Type: pluginapi.ConfigFieldTypeInteger, Description: "慢速冷却时长（默认 10 分钟）：到期自动恢复，无需探活。"},
 				{Name: "slow_min_ttft_ms", Type: pluginapi.ConfigFieldTypeInteger, Description: "慢速判定的绝对下限毫秒（默认 3000）：低于该值一律不判慢，避免全池都很快时被相对倍数放大误判。填 0 表示不设下限。"},
 				{Name: "slow_min_pool_size", Type: pluginapi.ConfigFieldTypeInteger, Description: "账号池准入下限（默认 20）：账号总数（启用 + 停用）须严格大于该值才触发慢速判定。池子太小时下四分位基线退化，两个账号里任一次抖动就会让其中一个被判慢、互相顶替。"},
-				{Name: "context_char_budget", Type: pluginapi.ConfigFieldTypeInteger, Description: "上下文字符预算（默认 1177600，约 512k token）：同一会话每轮重发完整历史会让输入线性膨胀，超预算时裁掉最旧的中间历史并保留 system、首轮与最近 20 条。填 0 关闭裁剪、恢复全量透传——裁剪若在上游引发协议性 400，用这个键立刻止血。"},
+				{Name: "context_char_budget", Type: pluginapi.ConfigFieldTypeInteger, Description: "上下文字符预算（默认 0 = 关闭裁剪，全量透传）：填正数才启用——超预算时裁掉最旧的中间历史并保留 system、首轮与最近 20 条。建议 290000（约 512KB 请求体，首字 >10s 约 11%）；1177600 约 512k token / 2042KB 请求体，首字长尾风险明显更高。填 0 立即恢复全量透传。"},
 				{Name: "client_version", Type: pluginapi.ConfigFieldTypeString, Description: "可选：钉死 User-Agent 里上报给上游的产品版本号。留空时每天自动从官方发布源拉取最新版本；填如 2.174.0 则固定使用该值、不再自动更新。注意 X-IDE-Version 头固定为 0.0.0，不受此项影响。"},
 				{Name: "dsh_fingerprint_neutralize", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用 DSH 客户端指纹中和（默认开启）：DeepSeek-Harness 客户端会往 system/assistant 注入 @ 文件引用说明段，国内上游 copilot.tencent.com 命中即回 400/code 11128。开启后把该段锚点改写为 (at)，user/tool 消息一字不动。上游撤销该风控规则后可填 false 关闭。"},
 				{Name: "usage_report_url", Type: pluginapi.ConfigFieldTypeString, Description: "可选：覆盖 CPAMP 用量上报地址（默认 http://cpa-manager-plus:18317/v0/management/usage/import；也可用环境变量 USAGE_REPORT_URL）。"},

@@ -201,6 +201,7 @@ func handleExecExecute(raw []byte) ([]byte, error) {
 		return nil, fmt.Errorf("empty messages after normalization")
 	}
 	// 上下文预算（同流式路径）：超预算裁掉最旧历史，压回可控输入规模。
+	// 预算默认 0 = 关闭裁剪（2026-12-10 决策），此时 trimMessagesToBudget 原样返回。
 	messages, trimmedCount := trimMessagesToBudget(messages, loadedContextCharBudget())
 	if len(messages) == 0 {
 		publishUsage(req.Model, upstreamModel, authUID, started, usage.Detail{}, true, 0, "empty messages after context trim", "", 0, authUID, sessionKey)

@@ -189,10 +189,15 @@ func TestSetContextCharBudget(t *testing.T) {
 	}
 }
 
-// TestDefaultContextCharBudget 锁定默认预算取值（三插件统一为 512k token）。
+// TestDefaultContextCharBudget 锁定默认预算取值（三插件统一为 0 = 关闭裁剪）。
+//
+// 2026-12-10 用户决策：默认从 1177600（≈512k token）改为 0，缺省全量透传。
+// 这条断言是「默认不裁剪」契约的唯一守卫：一旦有人为了压请求体把默认值调回
+// 正数，未配置 context_char_budget 的部署就会静默开始裁历史，用户只能从日志
+// 里的 context trimmed 才察觉。启用裁剪必须走显式配置，不能靠改默认值。
 func TestDefaultContextCharBudget(t *testing.T) {
-	if defaultContextCharBudget != 1177600 {
-		t.Fatalf("默认预算必须是 1177600 字符（≈512k token），当前 %d", defaultContextCharBudget)
+	if defaultContextCharBudget != 0 {
+		t.Fatalf("默认预算必须是 0（关闭裁剪、全量透传），当前 %d", defaultContextCharBudget)
 	}
 	if contextKeepHeadMessages != 2 || contextKeepTailMessages != 20 {
 		t.Fatalf("头尾保留条数变更：head=%d tail=%d", contextKeepHeadMessages, contextKeepTailMessages)

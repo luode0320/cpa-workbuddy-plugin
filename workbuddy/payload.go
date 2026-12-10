@@ -101,8 +101,11 @@ func prepareUpstreamBody(payload, original []byte, sa *storedAuth, upstreamModel
 	// 同一会话每轮重发完整历史、输入随轮次线性膨胀。
 	//
 	// 移植自同仓 traework 0.5.6x 的 context_budget.go（纯本地裁剪、零额外
-	// token 消耗与延迟）；默认 290,000 字符 ≈ 126k token，把请求体压到
-	// 512KB 量级——traework 直测该档响应头 >10s 概率约 11%，810KB 档为 44%。
+	// token 消耗与延迟）。
+	//
+	// 默认关闭（2026-12-10 用户决策）：defaultContextCharBudget = 0，此处
+	// budget <= 0 直接跳过，messages 原样透传；需要启用时在插件配置里显式
+	// 写 context_char_budget（290000 约压到 512KB 请求体，首字 >10s 约 11%）。
 	if budget := loadedContextCharBudget(); budget > 0 {
 		if raw, ok := obj["messages"].([]any); ok {
 			if trimmed, dropped := trimMessagesAnyToBudget(raw, budget); dropped > 0 {

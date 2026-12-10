@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // applyContextBudgetYAML 把一段 config_yaml 喂给 configure()，模拟宿主重载配置。
 //
@@ -41,6 +44,30 @@ func TestContextCharBudgetConfigApplies(t *testing.T) {
 				t.Fatalf("预算 = %d; want %d", got, c.want)
 			}
 		})
+	}
+}
+
+// TestContextBudgetDefaultDisabled 锁定「缺省即关闭裁剪」。
+//
+// 为什么需要这个用例: 2026-12-10 用户决策把默认预算改为 0（全量透传）。这条
+// 契约只靠一个常量表达，容易被后人为了「压一下请求体」重新调回正数，而一旦
+// 回到正数，未配置该键的部署就会静默开始裁历史——与「默认不裁剪」的承诺相反，
+// 且外部只能从日志的 context trimmed 才能察觉。
+//
+// [参数] t: 当前测试。
+// [返回] 无。
+func TestContextBudgetDefaultDisabled(t *testing.T) {
+	if defaultContextCharBudget != 0 {
+		t.Fatalf("默认预算必须是 0（关闭裁剪、全量透传），当前 %d", defaultContextCharBudget)
+	}
+	// 裁剪入口对 budget<=0 必须原样返回，这是「关闭」的实际生效点。
+	msgs := []map[string]any{
+		{"role": "user", "content": strings.Repeat("x", 4096)},
+		{"role": "assistant", "content": strings.Repeat("y", 4096)},
+	}
+	out, dropped := trimMessagesToBudget(msgs, defaultContextCharBudget)
+	if dropped != 0 || len(out) != len(msgs) {
+		t.Fatalf("默认关闭时不应裁剪: dropped=%d kept=%d want 0/%d", dropped, len(out), len(msgs))
 	}
 }
 
