@@ -965,7 +965,7 @@
       "author": "luode0320",
       "version": "0.1.1",
       "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
-      "logo": "https://raw.githubusercontent.com/LiteLLM-Labs/provider_pricing/main/docs/my-website/static/img/providers/minimax.svg",
+      "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/MiniMax.png",
       "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/minimax",
       "license": "MIT",
       "tags": [

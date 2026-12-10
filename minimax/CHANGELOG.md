@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.2 (2026-12-11)
+
+### Fix - 面板自动获取管理密钥 + 补齐插件图标
+
+- **面板鉴权（关键修复）**：0.1.1 面板打开后顶部出现红条 `missing management key`，所有数字为 `undefined`、
+  账号列表为空。根因是面板请求 `/v0/management/*` 未携带 `Authorization` 头，宿主直接返回 401
+  `{"error":"missing management key"}`。按仓库内 doubao / lobster 等兄弟面板的同一套方案补齐三路兜底：
+  宿主主面板 `localStorage "cli-proxy-auth"`（XOR+base64，兼容 v1/v2 两种编码）→ `?key=` 参数（读后从历史抹除并落 sessionStorage）
+  → 手工输入框；401 时自动弹出密钥输入框而非静默失败。
+- 汇总数字兜底：接口未取到数据时按 0 渲染，不再显示 `undefined`。
+- **插件图标**：注册元数据补上 `Metadata.Logo`，并改为本仓库自托管的
+  `assets/icons/MiniMax.png`（取自上游 `assets/logo.png`），不依赖第三方图床；同步更新 `registry.json` 的 `logo`。
+- 影响面：仅面板前端与注册元数据，执行器 / 协议转换 / 配额解析逻辑零改动。
+
 ## 0.1.1 (2026-12-10)
 
 ### Fix - 管理接口按宿主注入的 BasePath 分派，修复账号路由 404

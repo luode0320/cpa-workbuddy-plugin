@@ -36,6 +36,11 @@ const authIDPrefix = "minimax-key-"
 // validPlugin rejects empty Metadata.GitHubRepository).
 const githubRepoURL = "https://github.com/luode0320/cpa-workbuddy-plugin/minimax"
 
+// pluginLogoURL 是面板与插件列表使用的图标地址。
+// 与仓库内其它插件一致，改为本仓库自托管的 PNG（assets/icons 下），
+// 不依赖第三方图床，避免外链失效或在宿主里显示空白。
+const pluginLogoURL = "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/MiniMax.png"
+
 // pluginVersion 由 main 包在启动时通过 SetVersion 注入（CI 用 -ldflags -X main.version 写入）。
 var pluginVersion = "0.0.0-dev"
 
@@ -304,6 +309,7 @@ func registrationEnvelope() []byte {
 			Version:          pluginVersion,
 			Author:           "dillonzq",
 			GitHubRepository: githubRepoURL,
+			Logo:             pluginLogoURL,
 			ConfigFields:     pluginConfigFields(),
 		},
 		Capabilities: capabilities{

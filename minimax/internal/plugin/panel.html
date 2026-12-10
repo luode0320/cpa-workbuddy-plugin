@@ -90,6 +90,13 @@ button:disabled{opacity:.5;cursor:default}
     <button class="sec" id="btnReload">重新加载</button>
     <span class="sub" id="stamp" style="margin:0"></span>
   </div>
+  <div id="authBox" class="card" style="display:none;margin-bottom:16px">
+    <div style="margin-bottom:8px;color:var(--mut)">需要管理密钥（management key）才能读取账号数据。从 CPA 主面板嵌入时自动获取，无需手工输入；错误密钥请勿连点，避免触发 IP 封禁。</div>
+    <div style="display:flex;gap:8px">
+      <input id="keyInput" type="password" placeholder="management key" style="flex:1;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:var(--input-bg);color:var(--fg)">
+      <button onclick="saveKey()">连接</button>
+    </div>
+  </div>
   <div id="notice"></div>
   <div class="summary" id="summary"></div>
   <div id="list"></div>
@@ -99,6 +106,89 @@ button:disabled{opacity:.5;cursor:default}
 // 面板与插件管理接口通信：所有路径都相对插件 ID，避免与其它插件冲突。
 const PLUGIN = "minimax-provider";
 const BASE = "/v0/management/plugins/" + PLUGIN;
+
+// 管理密钥获取（三路兜底，零手工配置）：与仓库内 doubao / lobster 等兄弟面板同一方案。
+// 原因：宿主对 /v0/management/* 统一鉴权，未带 Authorization 直接 401
+// {"error":"missing management key"}，面板必须自行补齐该请求头。
+//   1) 宿主主面板 localStorage "cli-proxy-auth"（XOR+base64，同源 iframe 嵌入时可用）
+//   2) ?key= URL 参数（读后从浏览器历史抹掉，落 sessionStorage）
+//   3) 手工输入（只进 sessionStorage，不落盘）
+const ENC_PREFIX = "enc::v1::";
+const ENC_PREFIX_V2 = "enc::v2::";
+const SECRET_SALT = "cli-proxy-api-webui::secure-storage";
+const PANEL_STORE = "cli-proxy-auth";
+const SS_KEY = "minimax-mgmt-key";
+
+function _enc(t){return new TextEncoder().encode(t)}
+function _dec(b){return new TextDecoder().decode(b)}
+// v2 是宿主主面板新格式：XOR key 只含 host，不再拼 userAgent。
+// v1 保留 host+UA，用于解码升级前已写入 localStorage 的旧值。
+function _keyBytes(v2){try{return _enc(v2?SECRET_SALT+"|"+window.location.host:SECRET_SALT+"|"+window.location.host+"|"+navigator.userAgent)}catch(e){return _enc(SECRET_SALT)}}
+function _xor(d,k){const r=new Uint8Array(d.length);for(let i=0;i<d.length;i++)r[i]=d[i]^k[i%k.length];return r}
+function _b64d(s){const bin=atob(s);const b=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)b[i]=bin.charCodeAt(i);return b}
+function deobfuscate(p){
+  if(!p)return p;
+  if(p.startsWith(ENC_PREFIX_V2)){try{return _dec(_xor(_b64d(p.slice(ENC_PREFIX_V2.length)),_keyBytes(true)))}catch(e){return p}}
+  if(p.startsWith(ENC_PREFIX)){try{return _dec(_xor(_b64d(p.slice(ENC_PREFIX.length)),_keyBytes(false)))}catch(e){return p}}
+  return p;
+}
+function isEmbedded(){try{return window.self!==window.top}catch(e){return false}}
+
+function readPanelKey(){
+  if(!isEmbedded())return null;
+  let raw;try{raw=localStorage.getItem(PANEL_STORE)}catch(e){return null}
+  if(!raw)return null;
+  try{
+    const parsed=JSON.parse(deobfuscate(raw));
+    const st=(parsed&&parsed.state)||parsed||{};
+    return typeof st.managementKey==="string"&&st.managementKey?st.managementKey:null;
+  }catch(e){return null}
+}
+function readUrlKey(){
+  const m=new URLSearchParams(window.location.search).get("key");
+  if(m){
+    // 只剔除 key 参数，保留 theme 等其它 query。
+    try{
+      const u=new URL(window.location.href);
+      u.searchParams.delete("key");
+      history.replaceState(null,"",u.pathname+u.search+u.hash);
+    }catch(e){}
+  }
+  return m;
+}
+// readUrlKey() 会立刻把 key 从 URL 抹掉，而 readPanelKey() 依赖父窗口的
+// localStorage（iframe 隔离时会失效）。不落盘的话首次调用后 getKey()
+// 将永远为空，表现为首屏正常、随后所有请求被鉴权拦断。
+function persistKey(k){
+  if(!k) return k;
+  try{ sessionStorage.setItem(SS_KEY,k); }catch(e){}
+  return k;
+}
+// 旧值可能是未解密的 enc:: 密文，不是可用密钥，清掉以自愈。
+function readSessionKey(){
+  let v=null;try{v=sessionStorage.getItem(SS_KEY)}catch(e){return null}
+  if(v&&(v.startsWith(ENC_PREFIX)||v.startsWith(ENC_PREFIX_V2))){try{sessionStorage.removeItem(SS_KEY)}catch(e){};return null}
+  return v;
+}
+function getKey(){
+  return readSessionKey()||persistKey(readPanelKey())||persistKey(readUrlKey());
+}
+function saveKey(){
+  const i=document.getElementById("keyInput");
+  const v=i?i.value.trim():"";
+  if(!v)return;
+  try{ sessionStorage.setItem(SS_KEY,v); }catch(e){}
+  document.getElementById("authBox").style.display="none";
+  load();
+}
+function showAuth(){
+  const box=document.getElementById("authBox");
+  if(!box)return;
+  box.style.display="block";
+  const i=document.getElementById("keyInput");
+  if(i)i.focus();
+}
+function authHeaders(k){return k?{"Authorization":"Bearer "+k}:{}}
 
 // 从宿主地址栏同步主题（宿主会以 ?theme=dark 或 postMessage 下发）。
 function applyTheme(){
@@ -121,11 +211,20 @@ function toast(msg){
 }
 
 async function api(path, body){
-  const opt = { headers: { "Content-Type": "application/json" } };
+  const k = getKey();
+  if (!k) { showAuth(); throw new Error("需要管理密钥"); }
+  const opt = { headers: Object.assign({ "Content-Type": "application/json" }, authHeaders(k)) };
   if (body !== undefined) { opt.method = "POST"; opt.body = JSON.stringify(body); }
   const resp = await fetch(BASE + path, opt);
-  const data = await resp.json();
-  // 宿主把所有插件响应包在 {ok, result} 信封里，这里统一取出 result。
+  const text = await resp.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (e) { throw new Error("响应不是合法 JSON"); }
+  if (resp.status === 401) { showAuth(); throw new Error("管理密钥无效或缺失"); }
+  if (!resp.ok) {
+    const msg = (data && (data.error || data.message)) || ("HTTP " + resp.status);
+    throw new Error(msg);
+  }
+  // 宿主把插件响应包在 {ok, result} 信封里，这里统一取出 result。
   return data && data.result !== undefined ? data.result : data;
 }
 
@@ -146,9 +245,11 @@ function esc(s){
 }
 
 function renderSummary(sum, total){
+  const n = (v) => (typeof v === "number" ? v : 0);
   const items = [
-    ["账号总数", total], ["启用", sum.enabled], ["停用", sum.disabled],
-    ["订阅 Key", sum.subscription], ["即付即用", sum.api], ["区域 国际/中国", sum.global + " / " + sum.cn],
+    ["账号总数", n(total)], ["启用", n(sum.enabled)], ["停用", n(sum.disabled)],
+    ["订阅 Key", n(sum.subscription)], ["即付即用", n(sum.api)],
+    ["区域 国际/中国", n(sum.global) + " / " + n(sum.cn)],
   ];
   document.getElementById("summary").innerHTML = items.map(([k, v]) =>
     '<div class="stat"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v) + '</div></div>').join("");
