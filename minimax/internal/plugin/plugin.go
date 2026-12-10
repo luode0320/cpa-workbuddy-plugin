@@ -152,15 +152,25 @@ func (m *Manager) HandleCall(method string, request []byte) (resp []byte, err er
 		if json.Unmarshal(request, &req) != nil {
 			return ErrEnvelope("invalid_request", "malformed auth login request body"), nil
 		}
-		_, err := (authProvider{}).StartLogin(context.Background(), req.AuthLoginStartRequest)
-		return ErrEnvelope("unsupported", err.Error()), nil
+		// 区域取自插件配置（region），未配置时按国际站。
+		m.mu.RLock()
+		region := m.cfg.Region
+		m.mu.RUnlock()
+		startResp, startErr := m.startDeviceLogin(m.workContext(), region, m.hostDoFunc())
+		if startErr != nil {
+			return ErrEnvelope("auth_failure", startErr.Error()), nil
+		}
+		return okEnvelope(startResp), nil
 	case pluginabi.MethodAuthLoginPoll:
 		var req struct{ pluginapi.AuthLoginPollRequest }
 		if json.Unmarshal(request, &req) != nil {
 			return ErrEnvelope("invalid_request", "malformed auth poll request body"), nil
 		}
-		_, err := (authProvider{}).PollLogin(context.Background(), req.AuthLoginPollRequest)
-		return ErrEnvelope("unsupported", err.Error()), nil
+		pollResp, pollErr := m.pollDeviceLogin(m.workContext(), req.State, m.hostDoFunc())
+		if pollErr != nil {
+			return ErrEnvelope("auth_failure", pollErr.Error()), nil
+		}
+		return okEnvelope(pollResp), nil
 	case pluginabi.MethodAuthRefresh:
 		var req struct{ pluginapi.AuthRefreshRequest }
 		if json.Unmarshal(request, &req) != nil {

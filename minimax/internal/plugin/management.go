@@ -81,6 +81,10 @@ func managementRegistration() managementRegistrationResponse {
 			{Method: http.MethodPost, Path: base + "/test", Description: "对指定账号发起一次最小推理探活（body: {auth_index}）。"},
 			{Method: http.MethodPost, Path: base + "/delete", Description: "删除指定账号及其凭据文件（body: {auth_index}）。"},
 			{Method: http.MethodPost, Path: base + "/priority", Description: "调整账号调度优先级（body: {auth_index, priority}）。"},
+			{Method: http.MethodPost, Path: base + "/checkin", Description: "对登录授权账号执行每日签到（body: {auth_index}，留空表示全部）。"},
+			{Method: http.MethodPost, Path: base + "/import", Description: "导入 MiniMax 凭据 JSON（API Key 或登录授权）到宿主账号库。"},
+			{Method: http.MethodGet, Path: base + "/export", Description: "导出全部 MiniMax 凭据为单个 JSON 文档。"},
+			{Method: http.MethodGet, Path: base + "/export/zip", Description: "导出每个账号为独立 JSON 文件的 zip 归档。"},
 		},
 		Resources: []resourceRoute{
 			{Path: "/panel", Menu: "MiniMax", Description: "MiniMax 账号面板：区域、套餐、额度窗口与探活结果。"},
@@ -131,6 +135,14 @@ func (m *Manager) handleManagement(raw []byte) ([]byte, error) {
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, m.handleDelete(req))), nil
 	case req.Method == http.MethodPost && path == base+"/priority":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, m.handlePriority(req))), nil
+	case req.Method == http.MethodPost && path == base+"/checkin":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, m.handleCheckin(req))), nil
+	case req.Method == http.MethodPost && path == base+"/import":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, m.handleImport(req))), nil
+	case req.Method == http.MethodGet && path == base+"/export":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, m.handleExport(req))), nil
+	case req.Method == http.MethodGet && path == base+"/export/zip":
+		return okEnvelope(m.handleExportZip(req)), nil
 	}
 	return okEnvelope(mgmtJSONResponse(http.StatusNotFound, map[string]any{"error": "not found: " + path})), nil
 }

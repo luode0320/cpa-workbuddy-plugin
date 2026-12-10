@@ -27,6 +27,13 @@ type authRecord struct {
 	Region  string `json:"region,omitempty"`
 	KeyType string `json:"key_type,omitempty"`
 	BaseURL string `json:"base_url,omitempty"`
+
+	// 以下字段仅用于 OAuth 登录授权账号（key_type=oauth）：
+	// 这类账号没有 API Key，凭 access token 访问模型与签到接口。
+	AccessToken  string `json:"access_token,omitempty"`
+	RefreshToken string `json:"refresh_token,omitempty"`
+	ExpiresAt    string `json:"expires_at,omitempty"`
+	RealUserID   string `json:"real_user_id,omitempty"`
 }
 
 // credentialID is the stable, non-secret identity of a plugin-created record.
@@ -109,12 +116,16 @@ func resolveCredential(cfg config.Config, key, region, keyType, baseURL string) 
 	return entry, nil
 }
 
+// StartLogin 是 pluginapi.AuthProvider 的必需方法。
+// 真正的设备码流程在 Manager.startDeviceLogin 中（需要宿主 HTTP 通道），
+// 这里只做占位，保证接口满足；插件分派走 Manager 方法而非该占位。
 func (authProvider) StartLogin(context.Context, pluginapi.AuthLoginStartRequest) (pluginapi.AuthLoginStartResponse, error) {
-	return pluginapi.AuthLoginStartResponse{}, fmt.Errorf("minimax login is unsupported; configure a manual api key")
+	return pluginapi.AuthLoginStartResponse{}, fmt.Errorf("minimax login must be started through the plugin manager")
 }
 
+// PollLogin 同 StartLogin，真正的轮询在 Manager.pollDeviceLogin。
 func (authProvider) PollLogin(context.Context, pluginapi.AuthLoginPollRequest) (pluginapi.AuthLoginPollResponse, error) {
-	return pluginapi.AuthLoginPollResponse{}, fmt.Errorf("minimax login is unsupported; configure a manual api key")
+	return pluginapi.AuthLoginPollResponse{}, fmt.Errorf("minimax login must be polled through the plugin manager")
 }
 
 func (authProvider) RefreshAuth(_ context.Context, req pluginapi.AuthRefreshRequest) (pluginapi.AuthRefreshResponse, error) {

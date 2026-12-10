@@ -90,9 +90,11 @@ func TestAuthDispatchMethods(t *testing.T) {
 	if !got.Handled || got.Auth.Attributes["api_key"] != "sk-dispatch-1" {
 		t.Fatalf("parse dispatch = %#v", got)
 	}
+	// 登录流程已实现（OAuth 设备码）：这里的测试替身没有宿主 HTTP 通道，
+	// 因此应返回 auth_failure 而不是旧版的 unsupported。
 	for _, method := range []string{pluginabi.MethodAuthLoginStart, pluginabi.MethodAuthLoginPoll} {
 		raw, _ = m.HandleCall(method, []byte(`{}`))
-		if env := decodeEnv(t, raw); env.OK || env.Error == nil || env.Error.Code != "unsupported" {
+		if env := decodeEnv(t, raw); env.OK || env.Error == nil || env.Error.Code != "auth_failure" {
 			t.Fatalf("%s = %#v", method, env.Error)
 		}
 	}

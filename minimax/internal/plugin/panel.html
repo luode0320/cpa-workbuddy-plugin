@@ -88,6 +88,11 @@ button:disabled{opacity:.5;cursor:default}
   <div class="bar">
     <button id="btnRefresh">刷新全部额度</button>
     <button class="sec" id="btnReload">重新加载</button>
+    <button class="sec" id="btnCheckin">全部签到</button>
+    <button class="sec" id="btnImport">导入</button>
+    <button class="sec" id="btnExport">导出</button>
+    <button class="sec" id="btnExportZip">导出 ZIP</button>
+    <input type="file" id="fileInput" accept=".json,application/json" style="display:none">
     <span class="sub" id="stamp" style="margin:0"></span>
   </div>
   <div id="authBox" class="card" style="display:none;margin-bottom:16px">
@@ -202,6 +207,18 @@ window.addEventListener("message", (e) => {
 });
 applyTheme();
 
+// 触发浏览器下载。
+function downloadBlob(blob, name){
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function toast(msg){
   const el = document.getElementById("toast");
   el.textContent = msg;
@@ -210,7 +227,7 @@ function toast(msg){
   toast._t = setTimeout(() => el.classList.remove("show"), 1800);
 }
 
-async function api(path, body){
+async function api(path, body, raw){
   const k = getKey();
   if (!k) { showAuth(); throw new Error("需要管理密钥"); }
   const opt = { headers: Object.assign({ "Content-Type": "application/json" }, authHeaders(k)) };
@@ -224,7 +241,9 @@ async function api(path, body){
     const msg = (data && (data.error || data.message)) || ("HTTP " + resp.status);
     throw new Error(msg);
   }
-  // 宿主把插件响应包在 {ok, result} 信封里，这里统一取出 result。
+  // 宿主把插件响应包在 {ok, result} 信封里，这里统一取出 result；
+  // raw=true 时原样返回信封内容（导出接口需要完整结构）。
+  if (raw) return data && data.result !== undefined ? data.result : data;
   return data && data.result !== undefined ? data.result : data;
 }
 
@@ -304,6 +323,7 @@ function renderCard(a){
     '<div class="acts">' +
       '<button class="sec" data-act="test">探活</button>' +
       '<button class="sec" data-act="refresh">刷新额度</button>' +
+      (a.key_type === "oauth" ? '<button class="sec" data-act="checkin">签到</button>' : '') +
       '<button class="sec" data-act="priority">调优先级</button>' +
       '<button class="danger" data-act="delete">删除</button>' +
     '</div></div>';
@@ -345,6 +365,10 @@ document.getElementById("list").addEventListener("click", async (ev) => {
     if (act === "test"){
       const r = await api("/test", { auth_index: authIndex });
       toast(r.ok ? "探活成功" : "探活失败：" + (r.error || (r.result && r.result.message) || ""));
+    } else if (act === "checkin"){
+      const r = await api("/checkin", { auth_index: authIndex });
+      const first = (r.results || [])[0] || {};
+      toast(first.ok ? "签到成功" : "签到失败：" + (first.error || r.error || ""));
     } else if (act === "refresh"){
       await api("/refresh", { auth_index: authIndex });
       toast("额度已刷新");
@@ -385,6 +409,66 @@ document.getElementById("btnRefresh").addEventListener("click", async (ev) => {
 });
 
 document.getElementById("btnReload").addEventListener("click", load);
+
+// 全部签到：仅对登录授权账号生效，API Key 账号由后端跳过。
+document.getElementById("btnCheckin").addEventListener("click", async (ev) => {
+  const btn = ev.currentTarget;
+  btn.disabled = true;
+  try {
+    const r = await api("/checkin", {});
+    const failed = (r.results || []).filter((x) => !x.ok).length;
+    toast("签到完成：" + (r.claimed || 0) + " 个成功" + (r.skipped ? "，" + r.skipped + " 个跳过" : "") + (failed ? "，" + failed + " 个失败" : ""));
+    await load();
+  } catch (e) {
+    toast("签到失败：" + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// 导入：选择或粘贴一段凭据 JSON（单对象、数组或 {credentials:[...]}）。
+document.getElementById("btnImport").addEventListener("click", () => {
+  document.getElementById("fileInput").click();
+});
+document.getElementById("fileInput").addEventListener("change", async (ev) => {
+  const file = ev.target.files && ev.target.files[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const r = await api("/import", JSON.parse(text));
+    toast(r.ok ? "已导入 " + (r.imported || []).length + " 个账号" : "部分导入失败：" + JSON.stringify(r.failed || []));
+    await load();
+  } catch (e) {
+    toast("导入失败：" + e.message);
+  } finally {
+    ev.target.value = "";
+  }
+});
+
+// 导出：单文件 JSON。
+document.getElementById("btnExport").addEventListener("click", async () => {
+  try {
+    const r = await api("/export", undefined, true);
+    downloadBlob(new Blob([JSON.stringify(r, null, 2)], { type: "application/json" }), "minimax-accounts.json");
+    toast("已导出 " + (r.count || 0) + " 个账号");
+  } catch (e) {
+    toast("导出失败：" + e.message);
+  }
+});
+
+// 导出 ZIP：每个账号一个 JSON 文件。
+document.getElementById("btnExportZip").addEventListener("click", async () => {
+  try {
+    const k = getKey();
+    const resp = await fetch(BASE + "/export/zip", { headers: authHeaders(k) });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    downloadBlob(await resp.blob(), "minimax-accounts.zip");
+    toast("已导出 ZIP");
+  } catch (e) {
+    toast("导出失败：" + e.message);
+  }
+});
+
 load();
 </script>
 </body>

@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.2.0 (2026-12-11)
+
+### Feat - OAuth 设备码登录授权 + 每日签到 + 账号导入导出
+
+- **OAuth 登录授权（修复此前"流程不通"）**：0.1.x 的 `auth.login.start` 无条件返回 `unsupported`，
+  宿主因此显示 `failed to generate authorization url`。现按 MiniMax Code 官方开源仓库
+  （`MiniMax-AI/MiniMax-Code`）实现标准 **OAuth 设备码 + PKCE(S256)** 流程：
+  - 端点：`account.minimax.cn|io/oauth2/device/code` → `/oauth2/token`（国内/国际分站，不可混用）
+  - 参数：`client_id=mcode-public`、`scope=agent.default`、`audience=agent-backend`（官方公开常量）
+  - 授权页直接给出 `verification_uri_complete`（已带 user_code），5 分钟有效，轮询间隔 3s 起、遇 `slow_down` 自动加长
+  - 登录成功后 access/refresh token 与 `real_user_id` 写入宿主账号库（`key_type=oauth`）
+- **每日签到**：按官方源码 `packages/tui/src/checkin/http-gateway.ts` 实现
+  `/minimax-cloud/api/v1/signin/status` 与 `/signin/claim`，网关 `agent.minimaxi.com`(国内)/`agent.minimax.io`(国际)。
+  查询参数（`device_platform=web`、`biz_id=3`、`app_id=3001`、`version_code=22201`、`browser_name=mcode` 等）
+  与签名头 `yy` / `x-timestamp` / `x-signature` 均照官方算法与固定常量复现，并在代码注释中标明来源。
+  官方注释写明这三个归属头共享且非凭据，真正的授权是同请求上的 `Authorization: Bearer`。
+- **账号导入导出**：`POST /import` 接受单对象 / 数组 / `{credentials:[...]}`；
+  `GET /export` 导出单个可再导入的 JSON；`GET /export/zip` 每个账号一个 JSON 打包下载。
+  导入按 `type=minimax` 校验，异类凭据拒绝导入。
+- **两类账号并存**：面板同时展示 API Key 账号（订阅/按量）与 OAuth 授权账号；
+  签到只对授权账号生效，API Key 账号自动跳过并计数。
+- 面板新增「全部签到」「导入」「导出」「导出 ZIP」按钮，授权账号卡片单独提供「签到」动作。
+- 测试：新增 6 个用例覆盖设备码请求、token 落盘、签到签名算法、导入拒绝异类凭据、
+  签到跳过 API Key、导出结构；并更新旧的「登录应返回 unsupported」断言。
+
 ## 0.1.2 (2026-12-11)
 
 ### Fix - 面板自动获取管理密钥 + 补齐插件图标
