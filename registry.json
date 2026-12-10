@@ -6,7 +6,7 @@
       "name": "WorkBuddy Provider",
       "description": "Tencent CodeBuddy (WorkBuddy) OAuth provider for CLIProxyAPI: multi-account login, dynamic models, chat executor, CN daily check-in, Global one-shot expert trial (manual), credit lifecycle (disable on exhaustion, auth file kept for both realms), credits panel with CN/Global filters, optional credits-aware scheduler.",
       "author": "Sliverkiss",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
       "logo": "https://raw.githubusercontent.com/DGZSbot/ai-icon/refs/heads/main/WorkBuddy.png",
       "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/workbuddy",
@@ -22,39 +22,32 @@
         "type": "direct",
         "artifacts": [
           {
-            "goos": "darwin",
-            "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.0.3/workbuddy-provider_1.0.3_darwin_amd64.zip",
-            "sha256": "4b1fad954e9afd2d56d78bde3546c52fa0ef6b3f92e8921c98c480bc4131d8ea",
-            "size": 3272769
-          },
-          {
             "goos": "linux",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.0.3/workbuddy-provider_1.0.3_linux_amd64.zip",
-            "sha256": "66822955948d0cecfedee5e636bc6760ecedd8f2c58a85a4c3ce47326fb552e6",
-            "size": 3441210
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.0.4/workbuddy-provider_1.0.4_linux_amd64.zip",
+            "sha256": "c1073d04e60c7e1bcb8e2037069c50e4f3d14ba5ecc5c6cd8a8075b01db98140",
+            "size": 3441158
           },
           {
             "goos": "linux",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.0.3/workbuddy-provider_1.0.3_linux_arm64.zip",
-            "sha256": "034802dfca4319fe10ed42afd4304aa542d3304998fa249c9e9db3baa12e89eb",
-            "size": 3123885
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.0.4/workbuddy-provider_1.0.4_linux_arm64.zip",
+            "sha256": "f06f933ad732f45c44a30e7bb641442e5ed38688e2a5482137b9b1972da0faab",
+            "size": 3123982
           },
           {
             "goos": "windows",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.0.3/workbuddy-provider_1.0.3_windows_amd64.zip",
-            "sha256": "6f0742fb50ea431a412924fef099a4ac033969f749457a6844383f2f7c117f72",
-            "size": 3362817
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.0.4/workbuddy-provider_1.0.4_windows_amd64.zip",
+            "sha256": "6f6dd67f25ec68f8bc281246c62b8eef0b91a88c52b6fade193102472ea3e647",
+            "size": 3362831
           },
           {
             "goos": "windows",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.0.3/workbuddy-provider_1.0.3_windows_arm64.zip",
-            "sha256": "fdbefd5703b30237050d78241abfc6026d3ace744646b3a6a854984d93c99079",
-            "size": 3103618
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.0.4/workbuddy-provider_1.0.4_windows_arm64.zip",
+            "sha256": "5bee823f5aec60356147566a35b09a68b2d21eae54beed5d1bb0412c762380a8",
+            "size": 3103699
           }
         ]
       }
@@ -172,7 +165,7 @@
       "name": "TraeWork Provider",
       "description": "Trae Work SOLO provider for CLIProxyAPI: multi-account pool from local SOLO credentials (tc-header decryption), OpenAI/Anthropic-compatible reverse proxy to llm_utils_chat, account-level failover (401/403/404/405/429 retry budget + 1/3/10min cooldown + anomaly quarantine), daily/manual check-in with credits query, account enable/disable, credits panel with failover status.",
       "author": "Sliverkiss",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
       "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/TraeWork.png",
       "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/traework",
@@ -191,37 +184,37 @@
           {
             "goos": "linux",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v1.0.3/traework-provider_1.0.3_linux_amd64.zip",
-            "sha256": "c7521415d49f238d7118f4aaf39ee9047b03dfe94aaa5401aa2723ad14e30b3f",
-            "size": 3463099
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v1.0.4/traework-provider_1.0.4_linux_amd64.zip",
+            "sha256": "1a19da7cf179583122b2e1a6b2555f7733efe3b1532c0445a760ec572dc43c03",
+            "size": 3463156
           },
           {
             "goos": "linux",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v1.0.3/traework-provider_1.0.3_linux_arm64.zip",
-            "sha256": "c056d08c7bece0a77ba7fff2ebbd625056cb7f63b4ea85622e0caf4a093e8be3",
-            "size": 3151236
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v1.0.4/traework-provider_1.0.4_linux_arm64.zip",
+            "sha256": "9e929f57e9150905665a793a1e661a925e72344f4a797a37971709c73d5373f7",
+            "size": 3151331
           },
           {
             "goos": "windows",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v1.0.3/traework-provider_1.0.3_windows_amd64.zip",
-            "sha256": "a7060c548389a96a8ce7bad6d1df4868749e5e65814f06a3d1f3cb7b3aa66704",
-            "size": 3372188
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v1.0.4/traework-provider_1.0.4_windows_amd64.zip",
+            "sha256": "d9836fd81509389eab97f35745f51a2625dcd9884b87d4ed42fca3fea7027497",
+            "size": 3372217
           },
           {
             "goos": "windows",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v1.0.3/traework-provider_1.0.3_windows_arm64.zip",
-            "sha256": "470329240faa82c07a4933621b62df7f460748ef8379163f6733bd0e562369b1",
-            "size": 3118750
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v1.0.4/traework-provider_1.0.4_windows_arm64.zip",
+            "sha256": "287a8ed86a532616f50e0855557328fb0c60b76871ecc3f817a7f914bd6403b9",
+            "size": 3118827
           },
           {
             "goos": "darwin",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v1.0.3/traework-provider_1.0.3_darwin_amd64.zip",
-            "sha256": "f35fbf3c380c95727166faa203b4fface532fe3e9d502c0b2704dbcfccd961e6",
-            "size": 3286170
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/traework-provider-v1.0.4/traework-provider_1.0.4_darwin_amd64.zip",
+            "sha256": "2729f7bbef6204134dffadf98ad4e22229299a11cd000d7d08fb6a907b0fd173",
+            "size": 3286129
           }
         ]
       }
@@ -522,7 +515,7 @@
       "name": "QwenWork Provider",
       "description": "QwenWork (千问办公) account provider for CLIProxyAPI: device-flow + PKCE login, short-lived MaaS credential minting with automatic rotation, OpenAI-compatible passthrough inference, multi-account pool with laddered cooldown failover, and a dedicated management panel.",
       "author": "luode0320",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
       "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/QwenWork.png",
       "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/qwenwork",
@@ -537,39 +530,32 @@
         "type": "direct",
         "artifacts": [
           {
-            "goos": "darwin",
-            "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v1.0.0/qwenwork-provider_1.0.0_darwin_amd64.zip",
-            "sha256": "92be99295cd9e56d3e4bd86a9c6fbfb3dfff2d3c37d63aa18b40b08668afc087",
-            "size": 3134730
-          },
-          {
             "goos": "linux",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v1.0.0/qwenwork-provider_1.0.0_linux_amd64.zip",
-            "sha256": "3a23feaa3cb9c782ed2f79f956586eb29629c89025b2d2ee0d27f6ac0ffe53dd",
-            "size": 3298325
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v1.0.1/qwenwork-provider_1.0.1_linux_amd64.zip",
+            "sha256": "0cf60f6d5e5429bc01205bc396a002c4b117c5ea087421580300550c28e5bcf2",
+            "size": 3298411
           },
           {
             "goos": "linux",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v1.0.0/qwenwork-provider_1.0.0_linux_arm64.zip",
-            "sha256": "c8d34c55c4d3a375cb9abd1b8221441786314fb1477b67355d40444a38c65dbb",
-            "size": 2998885
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v1.0.1/qwenwork-provider_1.0.1_linux_arm64.zip",
+            "sha256": "5a5d9932f4715a003c102b344bf77bf813ba259cdbb6781d4d3e392f13d55efa",
+            "size": 2998692
           },
           {
             "goos": "windows",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v1.0.0/qwenwork-provider_1.0.0_windows_amd64.zip",
-            "sha256": "7f6299d3106dc3130264deb7b88355682ed2a74185bfd4516077f30b90f4dbfd",
-            "size": 3223392
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v1.0.1/qwenwork-provider_1.0.1_windows_amd64.zip",
+            "sha256": "5b57271e7fcafb5e746f11841588a7e7be82631bfa3e6eb4e05e87b6932803c8",
+            "size": 3223468
           },
           {
             "goos": "windows",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v1.0.0/qwenwork-provider_1.0.0_windows_arm64.zip",
-            "sha256": "838df2090026a734fff4cb8a2b2a8cfc3ca893d74d997ea11ae528083c8bad9b",
-            "size": 2982782
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/qwenwork-provider-v1.0.1/qwenwork-provider_1.0.1_windows_arm64.zip",
+            "sha256": "c551cdd641ec7c50cf4b7f4024aff720fe156236be4665c887a5693b7147df90",
+            "size": 2982822
           }
         ]
       }
