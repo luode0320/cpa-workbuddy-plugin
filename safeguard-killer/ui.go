@@ -605,7 +605,10 @@ const STATE_API_URL = '/v0/resource/plugins/safeguard-killer/state';
 // 写入仍必须走需要密钥的 v8 管理配置接口，密钥只从宿主已持久化的存储里取。
 const CONFIG_API_URL = '/v8/management/config/plugins/configs/safeguard-killer';
 const REFRESH_MS = 10000;
-const APPLY_WAIT_MS = 1500;
+// 宿主要先持久化再调 plugin.reconfigure、再重注册分组模型，固定等 1.5 秒经常来不及，
+// 会把已生效的配置误报成「未应用」，所以改成有期限的轮询。
+const APPLY_POLL_INTERVAL_MS = 300;
+const APPLY_POLL_TIMEOUT_MS = 10000;
 const ZERO_TIME = '0001-01-01T00:00:00Z';
 
 let state = null;
@@ -790,11 +793,43 @@ function normStrategy(s) {
   return s === 'random' ? s : 'order';
 }
 
+// firstDiff 给出「已写入的草稿」与「运行中插件报告的配置」之间第一处差异，
+// 供保存超时的提示直接指出卡住的字段，而不是笼统地说配置不一致。
+// [参数] applied：插件当前生效的配置；want：本次写入所期望的配置
+// [返回] 可读的单行差异描述；完全一致时返回「无差异」
+function firstDiff(applied, want) {
+  if (applied.idle_minutes !== want.idle_minutes) {
+    return 'idle_minutes 生效 ' + applied.idle_minutes + '，期望 ' + want.idle_minutes;
+  }
+  if (applied.stream_prefetch_bytes !== want.stream_prefetch_bytes) {
+    return 'stream_prefetch_bytes 生效 ' + applied.stream_prefetch_bytes + '，期望 ' + want.stream_prefetch_bytes;
+  }
+  const have = groupsOf(applied);
+  if (have.length !== want.groups.length) {
+    return '分组数量生效 ' + have.length + '，期望 ' + want.groups.length;
+  }
+  for (let i = 0; i < want.groups.length; i++) {
+    const a = have[i];
+    const b = want.groups[i];
+    if (a.id !== b.id) return '分组 #' + (i + 1) + ' 代号生效 ' + a.id + '，期望 ' + b.id;
+    if (normStrategy(a.strategy) !== normStrategy(b.strategy)) return '分组 ' + b.id + ' 路由策略未生效';
+    const am = (a.models || []).map(m => m.trim());
+    if (am.join('|') !== b.models.join('|')) {
+      return '分组 ' + b.id + ' 模型链生效 [' + am.join(', ') + ']，期望 [' + b.models.join(', ') + ']';
+    }
+  }
+  const af = featuresOf(applied);
+  for (const k of FEATURE_KEYS.concat(['notice_prefix'])) {
+    if (af[k] !== want.features[k]) return k + ' 生效 ' + af[k] + '，期望 ' + want.features[k];
+  }
+  return '无差异';
+}
+
 function canonConfig(cfg) {
   return JSON.stringify({
     idle_minutes: cfg.idle_minutes,
     stream_prefetch_bytes: cfg.stream_prefetch_bytes,
-    groups: groupsOf(cfg).map(g => ({ id: g.id, name: g.name, strategy: normStrategy(g.strategy), models: g.models })),
+    groups: groupsOf(cfg).map(g => ({ id: g.id, name: g.name, strategy: normStrategy(g.strategy), models: (g.models || []).map(m => m.trim()) })),
     features: featuresOf(cfg),
   });
 }
@@ -974,20 +1009,32 @@ async function saveValidated(cfg) {
   }
 
   // The host now calls plugin.reconfigure and re-registers the group models.
+  // 这一段必须轮询而不是固定等待：宿主持久化 → reconfigure → 重注册模型的耗时不可预期，
+  // 固定 1.5 秒常常等不到，会把已生效的配置误报成未应用。
   setDirty(false);
   showSaveBanner('ok', '已保存', '正在等待插件应用新配置…');
-  await sleep(APPLY_WAIT_MS);
-  if (!(await refresh())) {
-    showSaveBanner('warn', '已保存，但状态刷新失败', '请查看上方错误；插件可能已应用该配置，也可能没有。');
-    return;
+  const want = canonConfig(cfg);
+  const deadline = Date.now() + APPLY_POLL_TIMEOUT_MS;
+  let polls = 0;
+  while (Date.now() < deadline) {
+    await sleep(APPLY_POLL_INTERVAL_MS);
+    polls++;
+    if (!(await refresh())) {
+      showSaveBanner('warn', '已保存，但状态刷新失败', '请查看上方错误；插件可能已应用该配置，也可能没有。');
+      return;
+    }
+    if (canonConfig(state.config) === want) {
+      showSaveBanner('ok', '已保存并生效', '');
+      loadDraft(state.config);
+      return;
+    }
   }
-  if (canonConfig(state.config) === canonConfig(cfg)) {
-    showSaveBanner('ok', '已保存并生效', '');
-    loadDraft(state.config);
-    return;
-  }
-  // The plugin rejected the config (validateConfig failed) and kept the old one; keep the draft as saved.
-  showSaveBanner('warn', '已写入但插件未应用，请查看 CPA 日志', '配置节点已写入，但运行中的插件仍然报告旧配置。');
+  // 超时仍不一致：要么插件拒绝了这个配置（validateConfig 失败，保留旧配置），要么宿主还没应用。
+  // 候选项与上述分支互斥，这里用 else 保留 draftSourceCanon，避免下一轮 render 把草稿冲掉。
+  showSaveBanner('warn', '已写入但插件未应用，请查看 CPA 日志',
+    '等待 ' + (APPLY_POLL_TIMEOUT_MS / 1000) + ' 秒（轮询 ' + polls + ' 次）后，运行中的插件仍报告旧配置。' +
+    '第一处差异：' + firstDiff(state.config, cfg) + '\n' +
+    '常见原因：插件校验失败（validateConfig）而保留旧配置，详见 CPA 日志。');
 }
 
 // ---- groups editor ----

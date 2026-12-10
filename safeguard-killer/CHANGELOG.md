@@ -2,6 +2,15 @@
 
 本文件记录 `safeguard-killer` 插件的版本变更。格式按版本号倒序，每条包含背景、改动、验证与涉及文件。
 
+## 1.0.1 (2026-12-11)
+
+### Fix - 保存后固定等 1.5 秒，把已生效的配置误报成「未应用」
+
+- 背景: 用户反馈「保存配置老是失效」，面板每次保存都弹出「已写入但插件未应用，请查看 CPA 日志」。实际配置已生效（状态接口能读到刚写入的分组与会话绑定），问题在写后判据：`saveValidated` 在 PUT 成功后固定 `sleep(1500)` 再比对一次状态，而宿主链路是「持久化 → `plugin.reconfigure` → 重注册分组模型」，1.5 秒常常走不完；并且 `canonConfig` 对分组模型名不做归一化，`models` 为 `null` 与 `[]` 会被判成不同配置。
+- 改动: `APPLY_WAIT_MS` 换成 `APPLY_POLL_INTERVAL_MS = 300` 与 `APPLY_POLL_TIMEOUT_MS = 10000`，保存后改为有期限轮询状态接口，一致即立刻报「已保存并生效」；新增 `firstDiff`，超时提示补充等待时长、轮询次数与**第一处差异字段**（idle_minutes / stream_prefetch_bytes / 分组数量 / 分组代号 / 路由策略 / 模型链 / feature 开关），便于区分「宿主还没应用」与「插件校验失败保留旧配置」；`canonConfig` 对模型名做 `trim()`、`models` 为 `null` 时回落空数组。
+- 验证: `gofmt -l` 不含 `ui.go`；`go vet` 无 `ui.go` 相关错误。本机无 C 工具链（`gcc`/`clang`/`zig` 均缺失），`-buildmode=c-shared` 无法本地编译，真实构建与 `go test ./...` 由 CI 执行。
+- 涉及文件: `ui.go`、`main.go`（版本回退值）、`VERSION`、`CHANGELOG.md`
+
 ## 0.1.16 (2026-11-29)
 
 ### Fix - 非 canonical key 让污点请求头剔除与 beta 过滤静默失效
