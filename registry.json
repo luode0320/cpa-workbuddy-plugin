@@ -971,6 +971,62 @@
           }
         ]
       }
+    },
+    {
+      "id": "minimax-provider",
+      "name": "MiniMax Provider",
+      "description": "MiniMax provider for CLIProxyAPI: subscription (M Plan) and pay-as-you-go keys in one pool, international and China mainland regions in one account pool, dynamic model discovery, thinking controls, native quota reporting, and a workbuddy-style account panel (region, plan type, rolling/weekly quota windows, per-account probe, refresh, priority).",
+      "author": "luode0320",
+      "version": "0.1.0",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "logo": "https://raw.githubusercontent.com/LiteLLM-Labs/provider_pricing/main/docs/my-website/static/img/providers/minimax.svg",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/minimax",
+      "license": "MIT",
+      "tags": [
+        "Provider",
+        "MiniMax",
+        "Management"
+      ],
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/minimax-provider-v0.1.0/minimax-provider_0.1.0_darwin_amd64.zip",
+            "sha256": "a42a08ac80861a20a0e3dd1259b22f859074f574826c82d070dcce19538bf975",
+            "size": 2931512
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/minimax-provider-v0.1.0/minimax-provider_0.1.0_linux_amd64.zip",
+            "sha256": "8b8cab969547fc0d24b0c2cd8a3bcb1d238d02045826af879c3bb3ffef8543f6",
+            "size": 3049030
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/minimax-provider-v0.1.0/minimax-provider_0.1.0_linux_arm64.zip",
+            "sha256": "67bf87d3d1d0b7ee7186323359751d32ef66e4eac1be8f932f4faac717d11280",
+            "size": 2764622
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/minimax-provider-v0.1.0/minimax-provider_0.1.0_windows_amd64.zip",
+            "sha256": "7865c6170ac155ae1e88ce4684252b1557cc3bacd1d5bd9fafda7c8ba2d97556",
+            "size": 3005017
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/minimax-provider-v0.1.0/minimax-provider_0.1.0_windows_arm64.zip",
+            "sha256": "846527fc40a15b1d0954be81b1c002d8ba767fe6fd4f134a9a29051eed84e4b3",
+            "size": 2786955
+          }
+        ]
+      }
     }
   ]
 }
