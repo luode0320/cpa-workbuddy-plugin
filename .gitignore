@@ -1,6 +1,9 @@
 # build outputs (c-shared plugin binary + generated header)
 dist/
+build/
 *.so
+*.dll
+*.dylib
 *.h
 
 # Go
