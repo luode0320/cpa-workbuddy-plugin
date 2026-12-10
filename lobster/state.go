@@ -36,6 +36,11 @@ type pluginState struct {
 	// for. InstallationKeyfrom is the matching first-seen timestamp.
 	InstallationUUID    string `json:"installation_uuid,omitempty"`
 	InstallationKeyfrom string `json:"installation_keyfrom,omitempty"`
+	// Suspensions parks accounts upstream has restricted, keyed by the
+	// normalized uid. The recovery moment is wall-clock and absolute, so the
+	// park survives a reload instead of restarting the abuse window; see
+	// suspend.go for why a suspended account must receive no traffic at all.
+	Suspensions map[string]suspension `json:"suspensions,omitempty"`
 }
 
 type persistedCheckin struct {

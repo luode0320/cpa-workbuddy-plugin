@@ -9,6 +9,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"math/rand"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -75,6 +76,13 @@ type accountCredits struct {
 	Success        int64  `json:"success,omitempty"`
 	Failed         int64  `json:"failed,omitempty"`
 	Err            string `json:"error,omitempty"`
+	// Source says where Credits came from: a live upstream read, the short TTL
+	// cache, or the persisted note (stale fallback).
+	Source creditSource `json:"source,omitempty"`
+	// outcome is internal: it distinguishes "upstream answered" from "we never
+	// asked" so the background refresher cannot mistake a cache hit or a failed
+	// read for an unchanged balance.
+	outcome creditOutcome
 }
 
 func handleManagement(raw []byte) ([]byte, error) {
@@ -330,21 +338,107 @@ type cachedCredits struct {
 
 const creditCacheTTL = 60 * time.Second
 
+// creditOutcome is what one credit lookup turned out to be: a live upstream
+// reading, a cached one, or a refusal. Only creditLive may be handed to the
+// background plane, because it is the only outcome that proves upstream
+// actually answered — everything else must not be treated as "the balance is
+// still the same, skip the note".
+type creditOutcome int
+
+const (
+	creditLive creditOutcome = iota
+	creditCached
+	creditSkipped
+	creditReadFailed
+	creditFetchFailed
+)
+
+// creditSource describes where the reported balance came from.
+type creditSource string
+
+const (
+	creditSourceLive  creditSource = "live"
+	creditSourceCache creditSource = "cache"
+	creditSourceNote  creditSource = "note"
+)
+
 // collectCredits walks every LobsterAI credential the host knows about and
 // resolves its live balance, writing the value back into the credential note so
-// the Management Center's credential list shows it inline.
+// the Management Center's credential list shows it inline. force bypasses the
+// short TTL cache and is what the management endpoints use for refresh=1.
 func collectCredits(force bool) []accountCredits {
-	entries, err := hostAuthList()
+	return collectCreditsWith(force, func(pluginapi.HostAuthFileEntry, creditOutcome) bool { return true })
+}
+
+// uidForAuthEntry resolves the account uid of a host credential entry without
+// an upstream call. It is used by callers that must decide whether to contact
+// the account at all (e.g. the suspension gate), so an unreadable credential
+// yields "" and is handled by the caller's normal path.
+func uidForAuthEntry(e pluginapi.HostAuthFileEntry) string {
+	raw, err := hostAuthGet(e.AuthIndex)
 	if err != nil {
-		return []accountCredits{{Name: "-", Status: "读取凭据失败", Err: err.Error()}}
+		return ""
+	}
+	sa, err := parseStored(raw)
+	if err != nil {
+		return ""
+	}
+	return sa.Account.UID
+}
+
+// collectCreditsWith runs the same walk but gives the caller a veto per
+// credential before anything is requested upstream: visit receives the entry
+// and the outcome of a cache lookup that has already happened, and returning
+// false skips the credential for this round.
+func collectCreditsWith(force bool, visit func(pluginapi.HostAuthFileEntry, creditOutcome) bool) []accountCredits {
+	entries, err := hostAuthList()
+	return collectCreditsFrom(force, entries, err, visit)
+}
+
+// collectCreditsFrom is collectCreditsWith with the credential list supplied by
+// the caller. The background refresher goes through it so tests can drive a real
+// fleet: the host seam reports nothing outside a host, and a single sentinel row
+// cannot show whether per-account decisions (skip, back-off) actually work.
+func collectCreditsFrom(force bool, entries []pluginapi.HostAuthFileEntry, err error, visit func(pluginapi.HostAuthFileEntry, creditOutcome) bool) []accountCredits {
+	if err != nil {
+		// Sentinel row so the dashboard can show why the list is empty. The
+		// background refresher must not mistake it for a credential read.
+		row := accountCredits{Name: "-", Status: "读取凭据失败", Err: err.Error(), outcome: creditReadFailed}
+		return []accountCredits{row}
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
 
 	out := make([]accountCredits, 0, len(entries))
 	for _, e := range entries {
+		if visit != nil && !visit(e, cachedOutcome(e, force)) {
+			continue
+		}
 		out = append(out, creditsForEntry(e, force))
 	}
 	return out
+}
+
+// purgeCreditCacheForTest drops every cached balance. Only tests need it: the
+// cache is normally left to expire on its own TTL.
+func purgeCreditCacheForTest() {
+	creditCacheMu.Lock()
+	creditCache = map[string]cachedCredits{}
+	creditCacheMu.Unlock()
+}
+
+// cachedOutcome reports whether the next creditsForEntry call would be served
+// from the TTL cache.
+func cachedOutcome(e pluginapi.HostAuthFileEntry, force bool) creditOutcome {
+	if force {
+		return creditLive
+	}
+	creditCacheMu.RLock()
+	cached, ok := creditCache[firstNonEmpty(e.AuthIndex, e.Name)]
+	creditCacheMu.RUnlock()
+	if ok && time.Since(cached.at) < creditCacheTTL {
+		return creditCached
+	}
+	return creditLive
 }
 
 func creditsForEntry(e pluginapi.HostAuthFileEntry, force bool) accountCredits {
@@ -369,12 +463,14 @@ func creditsForEntry(e pluginapi.HostAuthFileEntry, force bool) accountCredits {
 	if err != nil {
 		row.Status = "读取失败"
 		row.Err = truncate(err.Error(), 160)
+		row.outcome = creditReadFailed
 		return row
 	}
 	sa, err := parseStored(raw)
 	if err != nil {
 		row.Status = "凭据解析失败"
 		row.Err = truncate(err.Error(), 160)
+		row.outcome = creditReadFailed
 		return row
 	}
 	row.UID = sa.Account.UID
@@ -394,6 +490,8 @@ func creditsForEntry(e pluginapi.HostAuthFileEntry, force bool) accountCredits {
 	if ok && !force && time.Since(cached.at) < creditCacheTTL {
 		row.Credits = cached.credits
 		row.Items = cached.items
+		row.Source = creditSourceCache
+		row.outcome = creditCached
 		return row
 	}
 
@@ -408,30 +506,53 @@ func creditsForEntry(e pluginapi.HostAuthFileEntry, force bool) accountCredits {
 			row.Status = "查询失败"
 		}
 		row.Err = truncate(err.Error(), 160)
+		row.outcome = creditFetchFailed
 		// An expired login must not display a stale balance as if it were live;
 		// a transient query failure may fall back to the last persisted note.
 		if !authErr {
 			if stale, ok := parseNoteCredits(sa.Note); ok {
 				row.Credits = stale
 				row.Stale = true
+				row.Source = creditSourceNote
 			}
 		}
 		return row
 	}
 	row.Credits = quota.TotalCreditsRemaining
 	row.Items = quota.CreditItems
+	row.Source = creditSourceLive
+	row.outcome = creditLive
 
 	creditCacheMu.Lock()
 	creditCache[cacheKey] = cachedCredits{credits: row.Credits, items: row.Items, at: time.Now()}
 	creditCacheMu.Unlock()
 
-	note := fmt.Sprintf("龙虾 · 剩余 %s 积分", formatCredits(row.Credits))
+	note := creditNoteFor(row.Credits)
+	if want, ok := noteCreditsFor(sa.Note); ok && want == row.Credits {
+		// The stored note already states this exact balance: rewriting the
+		// credential file would only touch the auth directory (and re-trigger
+		// the host's credential watcher) without changing anything a human can
+		// see.
+		row.Status = "ok"
+		return row
+	}
 	if err := persistNote(firstNonEmpty(e.Path, e.Name), raw, note); err != nil {
 		logWarn("persist credit note failed", map[string]any{"name": e.Name, "error": truncate(err.Error(), 160)})
 	} else {
 		row.Status = "ok（已同步到凭据备注）"
 	}
 	return row
+}
+
+// creditNoteFor renders the display-only balance note stored in a credential.
+func creditNoteFor(credits float64) string {
+	return fmt.Sprintf("龙虾 · 剩余 %s 积分", formatCredits(credits))
+}
+
+// noteCreditsFor reads the balance out of an existing note, accepting both the
+// current "龙虾 · 剩余 12 积分" form and a bare "剩余 12 积分" prefix.
+func noteCreditsFor(note string) (float64, bool) {
+	return parseNoteCredits(note)
 }
 
 // persistNote rewrites the credential JSON with a human-readable balance note.
@@ -651,10 +772,282 @@ func toFloat(v any) float64 {
 
 var noteRefresherOnce sync.Once
 
+// noteRefreshState is everything the background refresher remembers between
+// rounds. It exists so the refresher can stop being "ask every account every
+// interval": a round now only reaches upstream for accounts that are actually
+// due, and an account whose last attempt failed is backed off instead of being
+// retried on the next tick.
+type noteRefreshState struct {
+	mu sync.Mutex
+	// per account: when it was last attempted, when it is due next, how many
+	// consecutive failures it has, and the balance last persisted to its note.
+	accounts map[string]*noteRefreshAccount
+	// round counts completed rounds; observed is the balance this supervisor
+	// last saw through the credential note (nil = never seen).
+	round    int
+	observed *float64
+}
+
+type noteRefreshAccount struct {
+	lastAttempt time.Time
+	nextDue     time.Time
+	failures    int
+	lastErr     string
+	// knownCredits is the balance whose note was last observed on disk. When it
+	// matches a previous note the account has not changed since, so an
+	// unchanged upstream answer needs no request at all.
+	knownCredits *float64
+	knownNote    string
+}
+
+var noteRefresher = &noteRefreshState{accounts: map[string]*noteRefreshAccount{}}
+
+// noteProbe reads one credential's stored note without touching upstream.
+// credits/hasCredits report the balance recorded in the note, if any; err means
+// the shortcut is unavailable (the account is then read live).
+type noteProbe func(pluginapi.HostAuthFileEntry) (note string, credits float64, hasCredits bool, err error)
+
+// tick is one round of the background refresher. It returns counters: accounts
+// actually read from upstream ("accounts"), credentials skipped because they
+// were not due or already matched ("skipped"/"unchanged") and failures.
+//
+// The decision uses only what the host reports without an upstream call: a
+// credential whose stored note already records the same balance as the last
+// observed value is skipped, and a failed account is skipped until its back-off
+// expires. Anything the state cannot vouch for (new credential, changed note,
+// never seen before) is read live, so the note is never left stale.
+func (s *noteRefreshState) tick(now time.Time, probe noteProbe) map[string]int {
+	entries, err := hostAuthList()
+	return s.tickEntries(now, probe, entries, err)
+}
+
+// tickEntries is tick with an explicit credential list, so tests can run the
+// per-account decisions against a real fleet instead of the host seam's sentinel.
+func (s *noteRefreshState) tickEntries(now time.Time, probe noteProbe, entries []pluginapi.HostAuthFileEntry, listErr error) map[string]int {
+	cfg := currentConfig()
+	minutes := cfg.noteRefreshMinutes()
+	if minutes <= 0 {
+		return map[string]int{"accounts": 0, "skipped": 0, "disabled": 1}
+	}
+	window := time.Duration(minutes) * time.Minute
+	base := cfg.noteRefreshJitter()
+	retryBase := time.Duration(cfg.noteRefreshRetryMinutes()) * time.Minute
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.round++
+
+	stats := map[string]int{"accounts": 0, "skipped": 0, "failed": 0, "unchanged": 0}
+	rows := collectCreditsFrom(false, entries, listErr, func(e pluginapi.HostAuthFileEntry, _ creditOutcome) bool {
+		key := firstNonEmpty(e.AuthIndex, e.Name)
+		st := s.accounts[key]
+		if st == nil {
+			st = &noteRefreshAccount{}
+			s.accounts[key] = st
+		}
+		if !st.nextDue.IsZero() && now.Before(st.nextDue) {
+			stats["skipped"]++
+			return false
+		}
+		// The first tick runs with a nil probe (no way to read notes yet), so
+		// an account whose previous round failed must still be parked by its
+		// back-off rather than retried just because the shortcut is unavailable.
+		if st.failures > 0 && !noteRefreshDue(st, now) {
+			stats["skipped"]++
+			return false
+		}
+		// The note is read here, before any upstream call, because that is the
+		// only way to tell "balance unchanged since we last wrote it" from "we
+		// never looked". A read failure is not a reason to skip: it only means
+		// the shortcut is unavailable and the account is read live.
+		if noteUnchanged(st, probe, e) {
+			stats["skipped"]++
+			stats["unchanged"]++
+			st.nextDue = now.Add(noteRefreshDelay(window, base))
+			return false
+		}
+		st.lastAttempt = now
+		return true
+	})
+
+	for _, row := range rows {
+		key := firstNonEmpty(row.AuthIndex, row.Name)
+		st := s.accounts[key]
+		if st == nil {
+			st = &noteRefreshAccount{}
+			s.accounts[key] = st
+		}
+		switch row.outcome {
+		case creditLive:
+			stats["accounts"]++
+			st.failures = 0
+			st.lastErr = ""
+			value := row.Credits
+			st.knownCredits = &value
+			st.knownNote = creditNoteFor(row.Credits)
+			st.nextDue = now.Add(noteRefreshDelay(window, base))
+		case creditCached:
+			// Read through the TTL cache: retry shortly instead of burning a
+			// full window on a value we already have.
+			st.nextDue = now.Add(creditCacheTTL)
+		default:
+			// Read or upstream failure: back off exponentially instead of
+			// re-hitting a broken or rate-limited account on the next round.
+			stats["failed"]++
+			st.failures++
+			st.lastErr = row.Err
+			st.nextDue = now.Add(noteRefreshBackoff(retryBase, window, st.failures))
+		}
+	}
+	if value, ok := s.observedCredits(); ok {
+		v := value
+		s.observed = &v
+	}
+	return stats
+}
+
+// observedCredits returns the single balance all credentials currently share,
+// or false when they disagree. The Management Center renders one stale-able
+// number per account, so the refresher only needs to know whether anything
+// changed; comparing against the shared value is what makes an unchanged fleet
+// cost zero upstream calls.
+func (s *noteRefreshState) observedCredits() (float64, bool) {
+	var value float64
+	seen := false
+	for _, st := range s.accounts {
+		if st.knownCredits == nil {
+			continue
+		}
+		if !seen {
+			value, seen = *st.knownCredits, true
+			continue
+		}
+		if value != *st.knownCredits {
+			return 0, false
+		}
+	}
+	return value, seen
+}
+
+// sleepFor returns how long the loop may sleep before the next account is due.
+// Bounded below by one minute so an all-back-off fleet does not spin, and above
+// by half a window so a cancelled or re-keyed schedule is re-read promptly.
+func (s *noteRefreshState) sleepFor(now time.Time, minutes int) time.Duration {
+	floor := time.Minute
+	ceiling := time.Duration(minutes) * time.Minute / 2
+	if ceiling < floor {
+		ceiling = floor
+	}
+	if next, ok := s.nextRunFor(now); ok {
+		// Wake no more than a few seconds early: sleeping exactly until the
+		// deadline makes the wall clock decide whether the account is due, which
+		// is fragile against timer granularity and trivially ties in tests.
+		const slack = 5 * time.Second
+		if d := next.Sub(now); d > slack {
+			return d - slack
+		}
+		return floor
+	}
+	return ceiling
+}
+
+// nextRunFor returns the earliest instant at which some account becomes due,
+// or false when an account has no deadline yet (it must be read immediately).
+// It is the single definition of "when does the next round matter" shared by the
+// loop and by the tests.
+func (s *noteRefreshState) nextRunFor(now time.Time) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var best time.Time
+	for _, st := range s.accounts {
+		if st.nextDue.IsZero() {
+			return now, false
+		}
+		if best.IsZero() || st.nextDue.Before(best) {
+			best = st.nextDue
+		}
+	}
+	if best.IsZero() {
+		return now, false
+	}
+	return best, true
+}
+
+// noteRefreshDelay spreads one account's next due time inside the cadence so a
+// fleet does not fire in lockstep.
+func noteRefreshDelay(window, jitter time.Duration) time.Duration {
+	if jitter <= 0 {
+		return window
+	}
+	return window - jitter + time.Duration(rand.Int63n(int64(2*jitter)))
+}
+
+// noteUnchanged reports whether the credential's stored note already states the
+// balance this refresher last observed. It is the single definition of the
+// "no upstream call needed" shortcut, shared by the round itself and by callers
+// that only need the count.
+//
+// A nil probe or an unreadable note is not "unchanged": the shortcut only exists
+// when the previous observation and the stored value agree.
+func noteUnchanged(st *noteRefreshAccount, probe noteProbe, e pluginapi.HostAuthFileEntry) bool {
+	if st == nil || probe == nil || st.knownCredits == nil {
+		return false
+	}
+	_, credits, hasCredits, err := probe(e)
+	if err != nil || !hasCredits {
+		return false
+	}
+	return *st.knownCredits == credits
+}
+
+// noteRefreshDue reports whether an account may be retried at now, using the
+// back-off deadline the previous failure scheduled.
+func noteRefreshDue(st *noteRefreshAccount, now time.Time) bool {
+	return st.nextDue.IsZero() || !now.Before(st.nextDue)
+}
+
+// noteRefreshBackoff doubles the retry step per consecutive failure, capped at
+// the regular cadence so a recovered account still gets refreshed on time.
+func noteRefreshBackoff(base, ceiling time.Duration, failures int) time.Duration {
+	if base <= 0 {
+		base = 30 * time.Minute
+	}
+	step := base
+	for i := 1; i < failures && step < ceiling; i++ {
+		step *= 2
+	}
+	if ceiling > 0 && step > ceiling {
+		step = ceiling
+	}
+	return step
+}
+
 // startNoteRefresher keeps each credential's note (shown in the Management
 // Center credential list) roughly in sync with the live balance, so the UI
 // shows the current credit count without opening the credits page.
+//
+// The refresher is deliberately conservative: it runs on its own cadence
+// (note_refresh_minutes, default 180), spreads accounts out (jitter), reads an
+// account only when its note no longer matches the last observed balance, and
+// backs off per account after a failure. Every request it makes is a
+// credentialed GET /api/user/profile-summary, and steady periodic credentialed
+// traffic is what upstream abuse controls look for.
 func startNoteRefresher() {
+	startNoteRefresherWith(func(e pluginapi.HostAuthFileEntry) (string, float64, bool, error) {
+		raw, err := hostAuthGet(e.AuthIndex)
+		if err != nil {
+			return "", 0, false, err
+		}
+		sa, err := parseStored(raw)
+		if err != nil {
+			return "", 0, false, err
+		}
+		credits, ok := parseNoteCredits(sa.Note)
+		return sa.Note, credits, ok, nil
+	}, time.Now)
+}
+
+func startNoteRefresherWith(probe noteProbe, clock func() time.Time) {
 	noteRefresherOnce.Do(func() {
 		go func() {
 			// Let the host finish registering credentials before the first pass.
@@ -663,15 +1056,24 @@ func startNoteRefresher() {
 				if retireIfSuperseded("credit-note") {
 					return
 				}
-				minutes := currentConfig().quotaRefreshMinutes()
-				if minutes <= 0 {
+				cfg := currentConfig()
+				if cfg.noteRefreshMinutes() <= 0 {
 					time.Sleep(5 * time.Minute)
 					continue
 				}
-				if rows := collectCredits(true); len(rows) > 0 {
-					logInfo("credit notes refreshed", map[string]any{"accounts": len(rows)})
+				stats := noteRefresher.tick(clock(), probe)
+				if stats["accounts"] > 0 || stats["failed"] > 0 {
+					logInfo("credit notes refreshed", map[string]any{
+						"queried":   stats["accounts"],
+						"skipped":   stats["skipped"],
+						"failed":    stats["failed"],
+						"unchanged": stats["unchanged"],
+					})
 				}
-				time.Sleep(time.Duration(minutes) * time.Minute)
+				// Sleep at the shortest pending deadline rather than the whole
+				// window: accounts are jittered, so a fixed sleep would either
+				// wake late for early accounts or spin on the late ones.
+				time.Sleep(noteRefresher.sleepFor(clock(), cfg.noteRefreshMinutes()))
 			}
 		}()
 	})

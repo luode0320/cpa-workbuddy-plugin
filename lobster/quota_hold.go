@@ -96,4 +96,10 @@ func observeUpstreamError(uid, model string, err error) {
 	if isQuotaError(err) {
 		holdQuota(uid)
 	}
+	// A suspension is recorded here so every caller that already reports
+	// upstream failures (executor, stream pump, probe) parks the account
+	// without each site having to repeat the detection.
+	if until, ok := isAccountSuspended(err); ok {
+		accountSuspensions.suspend(uid, until, err.Error())
+	}
 }

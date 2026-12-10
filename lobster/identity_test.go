@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -66,25 +67,25 @@ func splitNonEmpty(s, sep string) []string {
 	return out
 }
 
-// The official client never sets a User-Agent, so Electron's default applies.
-// We reproduce that shape from verifiable values instead of the old bare
-// "LobsterAI/<version>" token, which no browser or Electron build ever sends.
-func TestUserAgentShape(t *testing.T) {
-	ua := featureConfig{}.userAgent()
-	for _, want := range []string{
-		"Mozilla/5.0",
-		"AppleWebKit/537.36",
-		"KHTML, like Gecko",
-		"lobsterai/" + defaultClientVersion,
-		"Chrome/" + defaultChromeVersion,
-		"Safari/537.36",
-	} {
-		if !contains(ua, want) {
-			t.Fatalf("user agent %q missing %q", ua, want)
-		}
+// The default outbound User-Agent is empty: no synthesised Electron string.
+//
+// An earlier build assembled "Mozilla/5.0 ... lobsterai/<ver> Chrome/<chromium>
+// Safari/537.36" and left the Electron token out because it could not be
+// verified. That string is something neither a browser nor Electron ever emits,
+// so it identified the caller more loudly than sending nothing. The header is
+// only sent when a captured value is pinned through user_agent.
+func TestUserAgentDefaultsToNothing(t *testing.T) {
+	if ua := (featureConfig{}).userAgent(); ua != "" {
+		t.Fatalf("default user agent must be empty, got %q", ua)
 	}
-	if contains(ua, "LobsterAI/") {
-		t.Fatalf("bare client token should be gone, got %q", ua)
+	pinned := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) captured"
+	if ua := (featureConfig{UserAgent: pinned}).userAgent(); ua != pinned {
+		t.Fatalf("user_agent override ignored: got %q want %q", ua, pinned)
+	}
+	// The legacy synthesised shape must stay absent from production paths: the
+	// constant only survives so this guard can name it.
+	if strings.Contains((featureConfig{}).userAgent(), legacyDefaultChromeVersion) {
+		t.Fatal("legacy Chromium build still reaches the wire")
 	}
 }
 
@@ -207,8 +208,11 @@ func TestAuthHeadersCarryClientIdentity(t *testing.T) {
 	if got := req.Header.Get("X-LobsterAI-Client-Version"); got != defaultClientVersion {
 		t.Fatalf("version header = %q, want %q", got, defaultClientVersion)
 	}
-	if got := req.Header.Get("User-Agent"); !contains(got, "lobsterai/"+defaultClientVersion) {
-		t.Fatalf("user agent header = %q", got)
+	// No synthesised User-Agent is sent by default (see
+	// TestUserAgentDefaultsToNothing); the header only appears when user_agent
+	// pins a captured value.
+	if _, present := req.Header["User-Agent"]; present {
+		t.Fatalf("user agent must not be set by default, got %q", req.Header.Get("User-Agent"))
 	}
 	if got := req.Header.Get("traceparent"); got == "" {
 		t.Fatal("traceparent header missing")

@@ -80,6 +80,12 @@ func handleExecExecute(raw []byte) ([]byte, error) {
 	if quotaHeld(sa.Account.UID) {
 		return nil, quotaFault(fmt.Errorf("account credits exhausted; local cooldown in effect"))
 	}
+	// A suspended account must produce zero upstream traffic: the recovery
+	// window is part of upstream's penalty, so answering locally is the only
+	// safe behaviour (see suspend.go).
+	if until, parked := accountSuspensions.suspended(sa.Account.UID); parked {
+		return nil, suspendFault(until)
+	}
 	payload := req.Payload
 	if len(payload) == 0 {
 		payload = req.OriginalRequest
@@ -124,6 +130,11 @@ func handleExecStream(raw []byte) ([]byte, error) {
 	}
 	if quotaHeld(sa.Account.UID) {
 		return nil, quotaFault(fmt.Errorf("account credits exhausted; local cooldown in effect"))
+	}
+	// Same gate as the non-streaming path. The stream entry is what a rotating
+	// host actually calls, so a suspended account must be refused here first.
+	if until, parked := accountSuspensions.suspended(sa.Account.UID); parked {
+		return nil, suspendFault(until)
 	}
 	payload := req.Payload
 	if len(payload) == 0 {

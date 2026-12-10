@@ -66,7 +66,11 @@ func newClient(cfg featureConfig) *client {
 func (c *client) authHeaders(req *http.Request, sa *storedAuth) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream, application/json")
-	req.Header.Set("User-Agent", c.ua)
+	// An empty ua means the operator did not pin a captured value: omit the
+	// header instead of advertising a synthesised client identity.
+	if c.ua != "" {
+		req.Header.Set("User-Agent", c.ua)
+	}
 	req.Header.Set("Authorization", "Bearer "+sa.Auth.AccessToken)
 	req.Header.Set("X-LobsterAI-Client-Capabilities", c.caps)
 	req.Header.Set("X-LobsterAI-Client-Version", currentConfig().clientVersion())
@@ -84,7 +88,11 @@ func newTraceparent() string {
 func (c *client) baseHeaders(req *http.Request) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/plain, */*")
-	req.Header.Set("User-Agent", c.ua)
+	// An empty ua means the operator did not pin a captured value: omit the
+	// header instead of advertising a synthesised client identity.
+	if c.ua != "" {
+		req.Header.Set("User-Agent", c.ua)
+	}
 }
 
 // doJSON performs a request and unwraps the {code,message,data} envelope.

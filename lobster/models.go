@@ -100,19 +100,141 @@ func isModelDenied(uid, model string) bool {
 
 const modelCacheTTL = time.Hour
 
+// modelRefreshFloor is the smallest accepted model_refresh_minutes value: the
+// catalog changes on the order of days, so anything faster is pure risk.
+const modelRefreshFloor = 15
+
+// modelFailBackoffBase / modelFailBackoffCeiling bound the per-account failure
+// back-off. Without it a failing discovery (bad token, upstream hiccup) is
+// retried on the very next call from the host, which turns one failure into a
+// stream of credentialed requests.
+const (
+	modelFailBackoffBase    = 30 * time.Second
+	modelFailBackoffCeiling = 30 * time.Minute
+)
+
+var (
+	// modelFetchMu serialises discovery per account so concurrent callers do not
+	// each miss the cache and multiply the upstream requests.
+	modelFetchMu  sync.Mutex
+	modelFetching = map[string]*sync.Mutex{}
+	// modelFailUntil parks discovery per account after a failure.
+	modelFailMu    sync.Mutex
+	modelFailUntil = map[string]time.Time{}
+	modelFailCount = map[string]int{}
+)
+
+// modelRefreshWindow is the effective success TTL: model_refresh_minutes when
+// configured, the historical hour otherwise.
+func modelRefreshWindow() time.Duration {
+	cfg := currentConfig()
+	if cfg.ModelRefreshMin == nil {
+		return modelCacheTTL
+	}
+	if *cfg.ModelRefreshMin <= 0 {
+		return 0
+	}
+	minutes := *cfg.ModelRefreshMin
+	if minutes < modelRefreshFloor {
+		minutes = modelRefreshFloor
+	}
+	return time.Duration(minutes) * time.Minute
+}
+
+// modelFetchLock returns the per-account discovery mutex.
+func modelFetchLock(key string) *sync.Mutex {
+	modelFetchMu.Lock()
+	defer modelFetchMu.Unlock()
+	mu, ok := modelFetching[key]
+	if !ok {
+		mu = &sync.Mutex{}
+		modelFetching[key] = mu
+	}
+	return mu
+}
+
+// modelBackoffActive reports whether discovery is parked for this account.
+func modelBackoffActive(key string) bool {
+	modelFailMu.Lock()
+	defer modelFailMu.Unlock()
+	until, ok := modelFailUntil[key]
+	if !ok {
+		return false
+	}
+	if time.Now().After(until) {
+		delete(modelFailUntil, key)
+		return false
+	}
+	return true
+}
+
+// noteModelFetchFailure escalates the per-account back-off.
+func noteModelFetchFailure(key string) time.Duration {
+	modelFailMu.Lock()
+	defer modelFailMu.Unlock()
+	modelFailCount[key]++
+	wait := backoffStep(modelFailBackoffBase, modelFailBackoffCeiling, modelFailCount[key])
+	modelFailUntil[key] = time.Now().Add(wait)
+	return wait
+}
+
+// clearModelFetchFailure resets the back-off after a successful discovery.
+func clearModelFetchFailure(key string) {
+	modelFailMu.Lock()
+	defer modelFailMu.Unlock()
+	delete(modelFailUntil, key)
+	delete(modelFailCount, key)
+}
+
 // modelsForAuth returns the model list for one credential, refreshing the live
 // list from upstream when the cache is cold or stale. Discovery failures fall
 // back to the static table so the provider never becomes unusable.
+//
+// Traffic shape matters as much as correctness here: the upstream answered a
+// per-5-minute catalog poll with an account suspension (LobsterAI#2936), so the
+// refresh is jittered (no fleet-wide burst), serialised per account (no
+// concurrent duplicates) and backed off after a failure (no retry storm while
+// the account is already unhealthy).
 func modelsForAuth(ctx context.Context, sa *storedAuth) []modelSpec {
 	key := strings.ToLower(sa.Account.UID)
 	if key == "" {
 		key = "default"
 	}
+	window := modelRefreshWindow()
+	if window == 0 {
+		// model_refresh_minutes: 0 pins the plugin to the static table and never
+		// contacts upstream for a catalog.
+		modelCacheMu.Lock()
+		entry, ok := modelCache[key]
+		modelCacheMu.Unlock()
+		if ok && len(entry.models) > 0 {
+			return entry.models
+		}
+		return staticModels
+	}
 	modelCacheMu.Lock()
 	entry, ok := modelCache[key]
 	modelCacheMu.Unlock()
-	if ok && time.Since(entry.fetchedAt) < modelCacheTTL && len(entry.models) > 0 {
+	if ok && time.Since(entry.fetchedAt) < window && len(entry.models) > 0 {
 		return entry.models
+	}
+
+	// Serialise per account: a second caller re-checks the cache instead of
+	// issuing a duplicate request while the first is still in flight.
+	mu := modelFetchLock(key)
+	mu.Lock()
+	defer mu.Unlock()
+	modelCacheMu.Lock()
+	entry, ok = modelCache[key]
+	modelCacheMu.Unlock()
+	if ok && time.Since(entry.fetchedAt) < window && len(entry.models) > 0 {
+		return entry.models
+	}
+	if modelBackoffActive(key) {
+		if ok && len(entry.models) > 0 {
+			return entry.models
+		}
+		return staticModels
 	}
 
 	fetchCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -120,9 +242,11 @@ func modelsForAuth(ctx context.Context, sa *storedAuth) []modelSpec {
 	upstream, err := newClient(currentConfig()).fetchModels(fetchCtx, sa)
 	if err != nil || len(upstream) == 0 {
 		if err != nil {
+			wait := noteModelFetchFailure(key)
 			logWarn("model discovery failed, using static table", map[string]any{
-				"uid":   key,
-				"error": truncate(err.Error(), 200),
+				"uid":        key,
+				"retry_in_s": int(wait.Seconds()),
+				"error":      truncate(err.Error(), 200),
 			})
 		}
 		if ok && len(entry.models) > 0 {
@@ -130,6 +254,7 @@ func modelsForAuth(ctx context.Context, sa *storedAuth) []modelSpec {
 		}
 		return staticModels
 	}
+	clearModelFetchFailure(key)
 
 	specs := make([]modelSpec, 0, len(upstream))
 	for _, m := range upstream {

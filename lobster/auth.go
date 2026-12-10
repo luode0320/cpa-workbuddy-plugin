@@ -64,6 +64,15 @@ func parseStored(raw []byte) (*storedAuth, error) {
 			Auth:    flat.storedTokens,
 			Account: storedAccount{UID: flat.UID, UserID: flat.UserID, Nickname: flat.Nickname},
 		}
+		// The flat form keeps the remark at top level. Dropping it here made the
+		// credit-note shortcut unable to read its own previous write on such
+		// credentials, so every background round rewrote the file.
+		var flatNote struct {
+			Note string `json:"note"`
+		}
+		if err := json.Unmarshal(raw, &flatNote); err == nil {
+			sa.Note = flatNote.Note
+		}
 	}
 	if strings.TrimSpace(sa.Auth.AccessToken) == "" {
 		return nil, fmt.Errorf("parse_error: missing accessToken")

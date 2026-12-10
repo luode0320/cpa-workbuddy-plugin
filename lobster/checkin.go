@@ -137,9 +137,11 @@ func (c *client) checkin(ctx context.Context, sa *storedAuth) (*checkinResult, e
 	// The daily reward refills the balance, so a local quota hold from an earlier
 	// 40201 must not keep the account parked.
 	clearQuotaHold(sa.Account.UID)
-	if q, errQuota := c.fetchQuota(ctx, sa); errQuota == nil {
-		out.Balance = q.TotalCreditsRemaining
-	}
+	// The post-claim balance is deliberately not fetched here. That would be a
+	// second credentialed request whose only purpose is one dashboard number,
+	// and the background note refresher (or the panel's own "refresh credits")
+	// already owns that call. Repeating it per account per day is exactly the
+	// automated traffic pattern that upstream treated as abuse.
 	return out, nil
 }
 
@@ -269,6 +271,12 @@ func autoCheckinTick(cfg featureConfig) []map[string]any {
 			continue
 		}
 		if !g.lastAttempt.IsZero() && now.Sub(g.lastAttempt) < interval {
+			continue
+		}
+		// A suspended account must not be signed in either: every request it
+		// makes inside the recovery window is another violation upstream
+		// explicitly warns about (see suspend.go).
+		if _, parked := accountSuspensions.suspended(uidForAuthEntry(e)); parked {
 			continue
 		}
 		pending = append(pending, e)

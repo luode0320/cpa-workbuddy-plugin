@@ -114,7 +114,7 @@ Claude Code 等 Anthropic 协议客户端把 BaseURL 指到 `http://localhost:83
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/accounts` | 账号 + 积分 + 签到（`?refresh=1` 强制回源） |
+| GET | `/accounts` | 账号 + 积分 + 签到（`?refresh=1` 强制回源，不受后台刷新节奏影响） |
 | POST | `/refresh` | 刷新全部积分并写回凭据备注 |
 | GET | `/credits` | 积分快照（兼容接口） |
 | POST | `/checkin` | 签到；body `{auth_index}` 可指定单账号 |
@@ -135,10 +135,14 @@ Claude Code 等 Anthropic 协议客户端把 BaseURL 指到 `http://localhost:83
 | `login_portal` | `https://lobsterai.youdao.com` | 浏览器登录入口 |
 | `client_version` | `2026.11.30` | 上报的桌面客户端版本，与官方最新构建同步 |
 | `client_capabilities` | 官方五元组 | `X-LobsterAI-Client-Capabilities` 取值；上游改版可在此覆盖 |
-| `user_agent` | Electron 默认形态 | 出站 UA；留空按 `client_version` 推导，抓到官方值可精确覆盖 |
+| `user_agent` | 空（不发送） | 出站 UA；留空即不发送该头。抓到官方客户端的真实 UA 后可整串覆盖 |
 | `proxy_url` | 空 | 插件级代理（空=直连） |
 | `force_stream` | `true` | 上游拒绝非流式，保持开启 |
-| `quota_refresh_minutes` | `30` | 积分备注刷新周期；`0` 关闭 |
+| `quota_refresh_minutes` | `30` | 管理端点读取积分的缓存有效期；`0` 关闭缓存（不再是「关闭后台刷新」的开关） |
+| `note_refresh_minutes` | `180` | 后台积分备注刷新周期（分钟）；`0` 完全关闭后台刷新 |
+| `note_refresh_jitter_percent` | `20` | 每个账号在周期内的随机错峰比例；负数关闭错峰 |
+| `note_refresh_retry_minutes` | `30` | 某账号刷新失败后的首次退避（最小 5），每次连续失败翻倍，上限为刷新周期 |
+| `model_refresh_minutes` | `60` | 模型目录刷新周期；`0` 只用静态表不再回源，下限 15 |
 | `checkin_auto` | `true` | 自动每日签到；面板开关写入状态文件后优先于本项 |
 | `checkin_interval_minutes` | `30` | 未签到时的重试间隔（最小 5） |
 | `callback_port` | `0` | OAuth 回调固定端口（0=随机）；固定端口单飞，新登录接管旧会话 |
@@ -146,6 +150,39 @@ Claude Code 等 Anthropic 协议客户端把 BaseURL 指到 `http://localhost:83
 | `alias_models` | `[]` | 需要加前缀暴露的模型 id |
 | `alias_prefix` | `lobster-` | 别名前缀 |
 | `exclude_models` | `[]` | 隐藏并拒绝的模型（精确或 `kimi-*`） |
+
+### 后台积分备注刷新
+
+后台刷新只为让管理中心的凭据备注显示当前余额。它**不再**按固定周期对每个账号强制回源：
+
+- 每轮先读凭据文件里已保存的备注（宿主的本地读取，不打上游）。备注中的余额与上一轮观测到的余额一致时，
+  该账号本轮**不发任何请求、也不重写凭据文件**；余额变了、备注被清空、或凭据无法读取时才真正回源。
+- 每个账号的上游读取按 `note_refresh_minutes` 错峰（`note_refresh_jitter_percent`），
+  避免整批账号在同一时刻集中请求。
+- 某个账号回源失败后按 `note_refresh_retry_minutes` 退避，连续失败逐次翻倍（上限为刷新周期），
+  不会每轮重新打同一个失败账号。
+- `note_refresh_minutes: 0` 时后台循环完全不发请求。
+
+面板「刷新积分」与管理端点的 `?refresh=1` / `POST /refresh` **语义不变**：仍然强制回源并写回备注。
+
+### 上游风控停用
+
+上游判定账号被滥用时返回一段固定文案，点名恢复时刻并警告「再次出现异常使用可能导致永久停用」。
+插件把它识别成账号级终止态，而不是普通限流：
+
+- 在该账号上**不再发出任何带凭据请求**（对话、模型目录、积分查询、签到全部跳过）；
+- 请求直接返回 `credential_suspended`（`http_status=403`），文案提示等待恢复时间、勿换号重试；
+- 停放截止时刻取自上游文案里的恢复时间，解析失败时保守按 24 小时；
+- 停放写入状态文件，重启/热重载后继续生效，不会把惩罚窗口从头再走一遍。
+
+> 换号重试是上游升级处罚的触发条件，因此这条路径必须阻断；普通 429/400 不会被误判为停用
+> （识别要求「硬性文案」或「策略句 + 明确恢复时间」）。
+
+### 出站用户代理
+
+默认**不发送** `User-Agent`。早期版本按可观测值拼了一个 Electron 形态的 UA 却缺
+`Electron/<version>`，这种形态浏览器与 Electron 都不会发出，属于自造的强识别特征。
+如果需要复刻官方值，用 `user_agent` 整串覆盖。
 
 积分用尽时上游返回 `40201 / 免费额度已用完`。插件把它转成携带 `http_status=402` 的
 `credential_quota` 错误信封，宿主据此把该凭据停放 30 分钟；流式请求无法把状态码带回宿主，
@@ -162,6 +199,8 @@ Claude Code 等 Anthropic 协议客户端把 BaseURL 指到 `http://localhost:83
 | `checkin_auto` | 面板开关的显式取值；存在时优先于 `config.yaml` |
 | `checkin` | 每账号的已签日期、上次尝试时间 / 状态 / 错误 |
 | `last_run` / `last_result` | 上次调度时间与结果，供面板显示 |
+| `installation_uuid` / `installation_keyfrom` | 一次安装一次的安装指纹，重登不轮换 |
+| `suspensions` | 被上游风控停用的账号与恢复时刻（墙钟绝对时间，重载后继续生效） |
 
 文件用临时文件 + `rename` 原子写、权限 `0600`；损坏或缺失时按空状态启动，行为退化为
 「每个账号多一次 context 查询」，不会重复领取积分——上游的 `claimedToday` 与
