@@ -83,6 +83,10 @@ func configure(raw []byte) {
 	nextFailoverDisableEnabled := false
 	nextMinRoutableCredits := defaultMinRoutableCredits
 	nextLowCreditDisableBelow := defaultLowCreditDisableBelow
+	// credit_abundance_*: session 模式新会话分配的积分充裕度分档下限。
+	// 缺键时保持当前值，避免一次无关重载把已有覆盖悄悄抹掉。
+	nextCreditAbundanceHigh, nextCreditAbundanceMedium := loadedCreditAbundanceThresholds()
+	creditAbundanceSeen := false
 	// client_version: 人工钉死上报给上游的客户端版本号。留空表示交给每日
 	// 自动更新；填合法三段版本号则固定使用该值（见 client_version.go）。
 	nextClientVersion := ""
@@ -213,6 +217,28 @@ func configure(raw []byte) {
 					v = strings.Trim(v, "\"'")
 					if n, err := strconv.ParseInt(v, 10, 64); err == nil && n >= 0 {
 						nextMinRoutableCredits = n
+					}
+				}
+				if strings.HasPrefix(line, "credit_abundance_high:") {
+					v := strings.TrimSpace(strings.TrimPrefix(line, "credit_abundance_high:"))
+					v = strings.Trim(v, "\"'")
+					if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+						nextCreditAbundanceHigh = n
+						if !creditAbundanceSeen {
+							nextCreditAbundanceMedium, _ = loadedCreditAbundanceThresholds()
+						}
+						creditAbundanceSeen = true
+					}
+				}
+				if strings.HasPrefix(line, "credit_abundance_medium:") {
+					v := strings.TrimSpace(strings.TrimPrefix(line, "credit_abundance_medium:"))
+					v = strings.Trim(v, "\"'")
+					if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+						nextCreditAbundanceMedium = n
+						if !creditAbundanceSeen {
+							nextCreditAbundanceHigh, _ = loadedCreditAbundanceThresholds()
+						}
+						creditAbundanceSeen = true
 					}
 				}
 				if strings.HasPrefix(line, "low_credit_disable_below:") {
@@ -392,6 +418,12 @@ func configure(raw []byte) {
 	minRoutableCreditsMu.Lock()
 	minRoutableCredits = nextMinRoutableCredits
 	minRoutableCreditsMu.Unlock()
+
+	// 积分充裕度分档写回。只在配置里真的出现该键时才覆盖：缺键时保持当前值，
+	// 让用户手工设过的阈值不会被一次无关重载重置。
+	if creditAbundanceSeen {
+		setCreditAbundanceThresholds(nextCreditAbundanceHigh, nextCreditAbundanceMedium)
+	}
 
 	// 两条阈值必须保持「禁用线 < 保活线」的合法关系：配反时以保活线为准，
 	// 把禁用线压到它下面——宁可少禁几个号，也不能让「高于保活线却被禁用」

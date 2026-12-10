@@ -152,6 +152,86 @@ func setMinRoutableCredits(n int64) func() {
 	}
 }
 
+// 积分充裕度分档阈值（可配置，口径与 traework 一致）。
+//
+// 分档而不是连续排序：连续排序会让积分最高的单号独占全部新会话，把并发推到
+// 上游槽位之上；分档只在档与档之间让位，同档内仍按真实绑定数平摊。
+//
+// workbuddy 与 Trae 同属「日额度」模型（每天签到补量、白天被消耗），因此沿用
+// traework 的取值口径：按日额度 100 的 70% / 30% 取 70 / 30，而不是按累计额度
+// 取大值——后者会让全池落进同一档，分档静默失效。
+const (
+	// defaultCreditAbundanceHigh 充裕档默认下限。
+	defaultCreditAbundanceHigh int64 = 70
+	// defaultCreditAbundanceMedium 中等档默认下限。
+	defaultCreditAbundanceMedium int64 = 30
+	// maxCreditAbundanceRank 是未测档（无积分缓存）的档位序号，档位遍历上界。
+	maxCreditAbundanceRank = 3
+)
+
+var (
+	creditAbundanceHighThreshold   int64 = defaultCreditAbundanceHigh
+	creditAbundanceMediumThreshold int64 = defaultCreditAbundanceMedium
+	creditAbundanceMu              sync.RWMutex
+)
+
+// loadedCreditAbundanceThresholds 返回当前生效的充裕/中等分档下限。
+// [参数] 无。
+// [返回] high：充裕档下限；medium：中等档下限。
+// 最近修改时间：2026-12-11；改动原因：新增，session 模式新会话分配引入积分档位。
+func loadedCreditAbundanceThresholds() (high, medium int64) {
+	creditAbundanceMu.RLock()
+	defer creditAbundanceMu.RUnlock()
+	return creditAbundanceHighThreshold, creditAbundanceMediumThreshold
+}
+
+// setCreditAbundanceThresholds 更新分档下限并返回清理函数，供配置与单测使用。
+// 负值按 0 处理，避免笔误留下无效阈值。
+// [参数] high：充裕档下限；medium：中等档下限。
+// [返回] 恢复原值的清理函数。
+// 最近修改时间：2026-12-11；改动原因：新增，阈值改为可配置。
+func setCreditAbundanceThresholds(high, medium int64) func() {
+	if high < 0 {
+		high = 0
+	}
+	if medium < 0 {
+		medium = 0
+	}
+	creditAbundanceMu.Lock()
+	oldHigh, oldMedium := creditAbundanceHighThreshold, creditAbundanceMediumThreshold
+	creditAbundanceHighThreshold, creditAbundanceMediumThreshold = high, medium
+	creditAbundanceMu.Unlock()
+	return func() {
+		creditAbundanceMu.Lock()
+		creditAbundanceHighThreshold, creditAbundanceMediumThreshold = oldHigh, oldMedium
+		creditAbundanceMu.Unlock()
+	}
+}
+
+// creditAbundanceRank 把剩余积分压成「充裕度档位」，作为会话分配的第一优先级。
+//
+// 为什么需要它：session 模式的新会话分配原先只按「未绑定账号数」平摊，与各自
+// 额度存量无关——额度小的号会和额度大的号承担同样多的会话，于是小号先被磨到
+// 底。引入档位后，低积分号退化为「溢出档」：只有当较高档的账号都分不到时才轮到
+// 它，从而把有限额度留给真正需要它的会话。
+// [参数] authID：宿主账号标识。
+// [返回] 0 充裕 / 1 中等 / 2 偏低 / 3 未测（无缓存，排最后）。
+// 最近修改时间：2026-12-11；改动原因：新增，修复低积分账号在均摊调度下先耗尽。
+func creditAbundanceRank(authID string) int {
+	remain, _ := cachedCreditsScore(authID)
+	high, medium := loadedCreditAbundanceThresholds()
+	switch {
+	case remain < 0:
+		return 3
+	case remain >= high:
+		return 0
+	case remain >= medium:
+		return 1
+	default:
+		return 2
+	}
+}
+
 // isCreditsRoutable 判定账号积分是否仍允许承载新请求。
 //
 // 三档语义（2026-10-23）：低于硬禁用线或已知耗尽 → 不可路由；

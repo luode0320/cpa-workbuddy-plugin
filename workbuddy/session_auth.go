@@ -169,9 +169,10 @@ func headerSessionPrefix(header string) string {
 //   - a fresh, still-usable binding is reused unchanged (1h stickiness);
 //   - a stale binding (expired) or a binding whose account became
 //     disabled/exhausted/cooling-down/测试失败 is re-assigned;
-//   - new assignments prefer accounts with no live bindings, then round-robin
-//     across all usable accounts (the candidate slice is already ordered
-//     HIGH-CREDIT-FIRST — healthiest first — by handleSchedulerPick);
+//   - new assignments lock the highest credit-abundance tier first, then spread
+//     inside that tier by unbound-account count; lower tiers only take overflow
+//     (the candidate slice is ordered HIGH-CREDIT-FIRST by handleSchedulerPick);
+//     最近修改时间：2026-12-11；改动原因：新分配注释同步积分档位优先口径。
 //   - when every account is unavailable, "" is returned so the scheduler
 //     defers to the host's built-in scheduler (cross-provider failover); the
 //     binding is kept for sticky recovery.
@@ -220,17 +221,62 @@ func pickSessionAuth(sessionKey string, candidates []activeAuthCandidate) string
 		return ""
 	}
 
-	// Fresh assignment: prefer accounts with no live bindings (spreads
-	// conversations across accounts), then round-robin.
+	// Fresh assignment: 积分充裕度档位优先，档内按「未绑定会话数」平摊。
+	//
+	// 分档修正的是「额度小的号先被磨光」：原先只按未绑定账号数平摊，与各自
+	// 额度存量无关，于是小额度号和大额度号承担同样多的会话。现在先锁定可用
+	// 账号中的最高档位，只在该档内平摊；低积分号退化为溢出档，只在较高档都
+	// 分不出来时才承接新会话。未测积分（-1）单独占最后一档，不参与优先。
+	//
+	// 粘性命中在上面已经直接返回，因此这里只影响新绑定，粘性行为保持不变。
 	boundCounts := make(map[string]int, len(usable))
 	for _, b := range sessionAuthBindings {
 		if now.Before(b.ExpiresAt) {
 			boundCounts[b.AuthID]++
 		}
 	}
+
+	// 锁定最高积分档位作为候选集：档位只在档与档之间让位，档内仍按未绑定数
+	// 平摊，避免把全部新会话堆到积分最高的单号上。
+	tier := usable
+	minRank := -1
+	for _, id := range usable {
+		if r := creditAbundanceRank(id); minRank < 0 || r < minRank {
+			minRank = r
+		}
+	}
+	if minRank >= 0 {
+		// 优先取「最高档且仍有空闲容量」的账号；该档全部已绑定满时依次降档，
+		// 这样新会话不会在低额度号空闲时仍硬塞给已被占用的高积分号。
+		for rank := minRank; rank <= 3; rank++ {
+			filtered := make([]string, 0, len(usable))
+			for _, id := range usable {
+				if creditAbundanceRank(id) != rank {
+					continue
+				}
+				filtered = append(filtered, id)
+			}
+			if len(filtered) == 0 {
+				continue
+			}
+			// 该档存在未绑定账号就锁定它；否则继续看下一档。
+			free := false
+			for _, id := range filtered {
+				if boundCounts[id] == 0 {
+					free = true
+					break
+				}
+			}
+			if free || rank == maxCreditAbundanceRank {
+				tier = filtered
+				break
+			}
+		}
+	}
+
 	next := ""
-	for i := 0; i < len(usable); i++ {
-		candID := usable[(int(sessionRR)+i)%len(usable)]
+	for i := 0; i < len(tier); i++ {
+		candID := tier[(int(sessionRR)+i)%len(tier)]
 		if boundCounts[candID] == 0 {
 			next = candID
 			sessionRR++
@@ -238,7 +284,7 @@ func pickSessionAuth(sessionKey string, candidates []activeAuthCandidate) string
 		}
 	}
 	if next == "" {
-		next = usable[int(sessionRR%uint64(len(usable)))]
+		next = tier[int(sessionRR%uint64(len(tier)))]
 		sessionRR++
 	}
 

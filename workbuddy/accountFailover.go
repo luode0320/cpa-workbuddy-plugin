@@ -599,9 +599,106 @@ func isAccountCoolingDown(authID string) bool {
 	if failoverStateIsDisabled(authID) {
 		return true
 	}
+	// 第三层：内存阶梯冷却。判据与 isAccountCooldownLevel 共用，避免两份实现
+	// 漂移（后者供账号×模型判定使用，不能看禁用，故此函数保留禁用两层）。
 	failoverMu.Lock()
 	defer failoverMu.Unlock()
-	now := time.Now()
+	return accountCooldownLocked(authID, time.Now())
+}
+
+// coolingDownLocked 判定账号在指定模型上是否处于冷却，调用方必须已持有 failoverMu。
+//
+// 为什么拆出锁内版本：isAuthModelCoolingDown 需要「先判账号级、再判模型级」，
+// 而账号级判据 isAccountCoolingDown 自己会取 failoverMu。若在持锁状态下调用它
+// 就会自锁死；若像历史实现那样先持锁再调用，只要账号级判据为真就会在返回前
+// 再次取锁——单测与生产都会挂住。因此只保留一个真正读状态的函数，两把锁的
+// 先后由外层显式安排。
+//
+// [参数] authID：已去空白的账号标识；model：已去空白的上游模型名，非空；
+// now：判定时刻。
+// [返回] true 表示该账号不应承载该模型的请求。
+// 最近修改时间：2026-12-11；改动原因：新增，修掉 isAuthModelCoolingDown 的重复取锁死锁。
+func coolingDownLocked(authID, model string, now time.Time) bool {
+	for _, k := range failoverKeysLocked(authID) {
+		st := failoverStates[k]
+		if st == nil {
+			continue
+		}
+		if ms := st.modelStates[model]; ms != nil && now.Before(ms.cooldownUntil) {
+			return true
+		}
+	}
+	return false
+}
+// isAuthModelCoolingDown 判定账号在指定模型上是否处于冷却中。
+//
+// 路由与换号必须使用本函数而非 isAccountCoolingDown：账号级冷却会让该账号
+// 在所有模型上让位，而账号×模型级冷却只应让位给同一个模型。模型名为空时
+// 退化为账号级判定，保证调用方尚未传模型时行为与历史一致。
+//
+// 三层判据的顺序是刻意的（2026-12-11 修正）：账号级冷却 / 本进程禁用 / 盘上禁用
+// 让位在任何模型上都成立；但 11128 双写禁用（见 model_circuit.go）只是把号从
+// 路由里摘掉，它并不代表「该号的每一个模型都被拦」——所以模型维度只认
+// modelStates 里真正记下来的那个模型，不能用账号级禁用去牵连同账号其它模型。
+//
+// 早期实现直接复用 isAccountCoolingDown 作为第一层，这会让「任一模型被 11128
+// 命中」把所有模型都判成不可用；本函数因此改为展开账号级判据的三层来源，
+// 把侧车/盘上禁用限定在 isAccountCoolingDown 语义内，模型维度只看 modelStates。
+//
+// [参数] authID：账号唯一标识；model：已归一化的上游模型名，可为空。
+// [返回] true 表示该账号不应承载该模型的请求。
+// 最近修改时间：2026-12-11；改动原因：账号级禁用不再牵连同账号其它模型。
+func isAuthModelCoolingDown(authID, model string) bool {
+	if isAccountCooldownLevel(authID) {
+		return true
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return false
+	}
+	if !failoverActive() {
+		return false
+	}
+	authID = strings.TrimSpace(authID)
+	if authID == "" {
+		return false
+	}
+	failoverMu.Lock()
+	defer failoverMu.Unlock()
+	return coolingDownLocked(authID, model, time.Now())
+}
+
+// isAccountCooldownLevel 报告账号是否处于「账号级」冷却，供 isAuthModelCoolingDown
+// 与 isAccountCoolingDown 共用。
+//
+// 与 isAccountCoolingDown 的差别只有一条：它不看本机制写的禁用（本地集合与
+// 侧车），因为调用方要的是「这个号在所有模型上都坏了」的结论。
+//
+// 调用方必须已释放 failoverMu：内部会自行取锁。
+//
+// [参数] authID：账号唯一标识。
+// [返回] true 表示该账号在所有模型上都应让位。
+// 最近修改时间：2026-12-11；改动原因：新增，拆出纯冷却阶梯判定以避免重复取锁死锁。
+func isAccountCooldownLevel(authID string) bool {
+	if !failoverActive() {
+		return false
+	}
+	authID = strings.TrimSpace(authID)
+	if authID == "" {
+		return false
+	}
+	failoverMu.Lock()
+	defer failoverMu.Unlock()
+	return accountCooldownLocked(authID, time.Now())
+}
+
+// accountCooldownLocked 是 isAccountCooldownLevel 的锁内版本，调用方必须已持有
+// failoverMu。
+//
+// [参数] authID：已去空白的账号标识；now：判定时刻。
+// [返回] true 表示该账号的账号级冷却尚未到期。
+// 最近修改时间：2026-12-11；改动原因：新增，供 isAccountCoolingDown 复用同一段阶梯判据。
+func accountCooldownLocked(authID string, now time.Time) bool {
 	if st := failoverStates[authID]; st != nil && now.Before(st.cooldownUntil) {
 		return true
 	}
@@ -618,45 +715,6 @@ func isAccountCoolingDown(authID string) bool {
 		}
 		normK := normalizeFailoverKey(k)
 		if normK == target || strings.Contains(normK, target) || strings.Contains(target, normK) {
-			return true
-		}
-	}
-	return false
-}
-
-// isAuthModelCoolingDown 判定账号在指定模型上是否处于冷却中。
-//
-// 路由与换号必须使用本函数而非 isAccountCoolingDown：账号级冷却会让该账号
-// 在所有模型上让位，而账号×模型级冷却只应让位给同一个模型。模型名为空时
-// 退化为账号级判定，保证调用方尚未传模型时行为与历史一致。
-//
-// [参数] authID：账号唯一标识；model：已归一化的上游模型名，可为空。
-// [返回] true 表示该账号不应承载该模型的请求。
-// 最近修改时间：2026-10-19 00:40:00；改动原因：新增账号×模型双层判定。
-func isAuthModelCoolingDown(authID, model string) bool {
-	if isAccountCoolingDown(authID) {
-		return true
-	}
-	model = strings.TrimSpace(model)
-	if model == "" {
-		return false
-	}
-	if !failoverActive() {
-		return false
-	}
-	authID = strings.TrimSpace(authID)
-	if authID == "" {
-		return false
-	}
-	failoverMu.Lock()
-	defer failoverMu.Unlock()
-	now := time.Now()
-	for _, k := range failoverKeysLocked(authID) {
-		st := failoverStates[k]
-		if st == nil {
-			continue
-		}
-		if ms := st.modelStates[model]; ms != nil && now.Before(ms.cooldownUntil) {
 			return true
 		}
 	}

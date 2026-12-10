@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.1.0 (2026-12-11)
+
+### 变更：session 模式新会话分配引入积分充裕度分档（对齐 traework）
+
+背景：`scheduler_mode=session` 的新会话分配原先只看「该账号是否已有绑定」，与各自额度存量无关——额度小的号和额度大的号承担同样多的会话，于是小号先被磨到底。traework 已上线同类机制，本版将 workbuddy 对齐。
+
+- 新增 `creditAbundanceRank` 四档判定：充裕(0) / 中等(1) / 偏低(2) / 未测(3)。阈值 `defaultCreditAbundanceHigh = 70`、`defaultCreditAbundanceMedium = 30`（沿用 traework 按日额度 100 的 70%/30% 口径），负值按 0 处理。
+- 新增会话分配先锁定可用账号中的最高积分档位，再在该档内按未绑定会话数平摊；该档全部已绑定满时依次降档，低积分号退化为溢出档。**粘性命中路径不变**（仍在档位逻辑之前直接返回），会话仍按 1h TTL 固定在其账号上。
+- 面板选中账号不再无条件直通：`pickActiveAuth` 仅在池中不存在档位更高的健康账号时才保留选中，避免选中项绕过排序独占流量。workbuddy 无在跑请求数记账，因此以积分档位作为唯一客观判据。
+- 订正 `active_auth.go` 注释矛盾：`ensureDefaultActiveAuth` 原注释写「选 LOWEST-credit」，而 `accountHigherCredits` 实际选最高积分，已统一为 HIGH-CREDIT-FIRST 口径。
+- 新增可配置键 `credit_abundance_high` / `credit_abundance_medium`（`config_yaml`），缺键时保持当前值，不会被无关重载重置。
+- 新增单测 8 个：档位边界、阈值可配置、高积分优先、档内平摊、档满降档、粘性命中不变、全档满载退化。
+- 涉及文件: policy.go / session_auth.go / active_auth.go / usage_config.go / session_auth_credit_tier_test.go / VERSION / main.go
+
+### 修复：模型冷却不再牵连同账号其它模型
+
+- 现象：某个模型命中上游 11128 拦截后，同账号的其它模型也被判定冷却，路由无法切到健康模型。
+- 根因：`isAuthModelCoolingDown` 第一层直接复用账号级判据 `isAccountCoolingDown`，任一模型被 11128 双写禁用即让该账号所有模型让位。
+- 改动：拆出锁内判据 `coolingDownLocked`（调用方须持 `failoverMu`，避免重复取锁死锁），账号级来源展开为三层内联判定；模型维度只认 `modelStates` 中真正记录的那个模型。
+- 涉及文件: accountFailover.go / model_circuit.go
+
+### 升级提示
+
+- `scheduler_mode=session`（默认）的部署升级后，新会话分配结果会变化：高积分账号优先承接，低积分账号只在较高档分不出来时补位。粘性会话不受影响。
+- 如需关闭分档优先，可把 `credit_abundance_high` 与 `credit_abundance_medium` 都设为 0——此时所有可测账号同属充裕档，行为退化为档内平摊。
 ## 1.0.4 (2026-12-10)
 
 ### 变更：上下文字符预算默认关闭（全量透传），三插件统一口径
