@@ -21,7 +21,7 @@
 
 ## 项目概况
 
-- **当前会话（2026-12-12 00:40 - ）：minimax-provider 0.2.9：面板数据持久化，打开面板直读落盘快照，已发布并热重载**：
+- **当前会话（2026-12-12 00:40 - 01:30）：minimax-provider 0.2.9/0.2.10：面板数据持久化，打开面板直读落盘快照，已发布并热重载**：
   - **需求**：用户「面板数据，例如授权时间，积分等信息都应该参考 workbuddy 一样持久化，打开面板直接从持久化数据中读取就行」。
   - **根因**：面板额度与探活结果原存在纯内存 `panelCache`（panel.go），进程重启即清空，只有用户手动点「刷新/探活」才填充；重启后打开面板积分、授权到期、签到状态全空。
   - **实现**：新增 `minimax/internal/plugin/panel_snapshot.go`——sidecar `data/minimax-panel.json`（版本化结构、载入一次、键级合并、唯一临时名+原子重命名），参照同仓库 `workbuddy/credits_snapshot.go`；新增后台刷新任务，启动时立即刷新一次、随后每小时刷新全部账号额度并落盘，随插件停止关闭；`panel.go` 的 `buildDashboard` 改为先读落盘快照（缺失才回退内存镜像），刷新/测试/删除三处写入点回写落盘；`refreshQuota` 改为接收调用方 `ctx` 使任务可取消。
@@ -29,6 +29,9 @@
   - **验证**：go build ./...、go test ./internal/plugin/ ./internal/config/ -count=1 全绿（plugin 17.2s）；go test -race 持久化用例全绿；新增 5 例单测（往返、磁盘独有条目合并、取回时刻取新、删除清理、坏文件容错）；OCR `[ocr-evidence-ok] files=7`（快照 sha256:df28de89…2ade3）、6-review STYLE: PASS、7 改动文件 CRLF。
   - **发布与生产**：代码 commit 58d8bf5（8 文件 +709/−8）→ dispatch run 48826715918（Release job success、5 平台、darwin/arm64 cancelled 常态，run 顶层 cancelled 属预期）→ ALL CHECKSUMS OK → registry 034a7df → 远端验证 ALL PASS → 生产 install?version=0.2.9&source=source-636fa01121af 200 restart_required=false → plugin hot reloaded active_version=0.2.9 retired_version=0.2.8（00:51:08）；落盘 .so sha256 8ef6d276…59bb07 与本地 Release zip 内逐字节一致；accounts version=0.2.9 HTTP 200（5 个 OAuth 账号均有 credit/fetched_at）、panel HTTP 200、sidecar 已生成 1685B（version=1、5 账号、不含任何凭据字段）、启用态 install 前后全 True 不变、容器 restarts=0 未重启。
   - **过程中修掉的两个真实缺陷**：① `ensurePanelCacheLoaded` 自带加锁而 `buildDashboard`/`handleLifecycle` 原调用点已持有 `panelCache.mu`，sync.Mutex 不可重入会死锁（测试曾挂起）→ 改为调用点在锁外；② `refreshQuota` 硬编码 `context.Background()` 使后台任务无法取消 → 改为接收调用方 ctx 并向下透传。
+  - **0.2.10 边界修复（0.2.9 OCR/6-review 复审后）**：① **遍历超时后不落盘**——`runPanelSnapshotTask` 在 `ctx.Err() != nil` 时直接 `return`，本轮已取回的数据被整体丢弃（账号数增长到单轮超时后快照长期写不进磁盘）→ 改为 `break`，已取回部分仍落盘；② **已删账号被退役实例写回**——宿主热重载不调用退役实例 shutdown，旧实例内存仍持有已删账号键，合并时会被写回磁盘 → `persistPanelSnapshot(live map[string]struct{})` 新增宿主账号清单剔除（磁盘与内存两侧都剔），`panel.go` 三处调用点传 `nil`（拿不到全量清单时不剔除）；③ 新增 `TestBuildDashboardReadsQuotaFromDisk`，锁定「打开面板直读持久化数据」这条核心路径（此前无任何用例经过 `buildDashboard`）。
+  - **0.2.10 验证**：go build ./...、go test ./internal/plugin/ ./internal/config/ -count=1 全绿、go test -race 持久化用例全绿；6 个新增用例全 PASS（往返、磁盘独有条目合并、取回时刻取新、删除清理、坏文件容错、面板直读磁盘）；OCR `[ocr-evidence-ok] files=7`（快照 sha256:07336d73…201643）、`doc/6-review/2026-12-12_0125_面板快照边界修复_6-review.md` 结论 STYLE: PASS、7 改动文件 CRLF。
+  - **0.2.10 发布与生产**：代码 commit 847129f → dispatch run 48831473045（Release job success、5 平台）→ ALL CHECKSUMS OK → registry 5836c19 → 远端验证 ALL PASS → 生产 install?version=0.2.10&source=source-636fa01121af 200 restart_required=false → plugin loaded / plugin registered / hot reloaded active_version=0.2.10 retired_version=0.2.9（01:18:11）；落盘 .so sha256 e9472b87…dcb6cf52 与本地 Release zip 内逐字节一致；启用态 install 前后全 True 不变、容器 restarts=0 未重启。6-review 归档 commit 67a4d2b 已推送。
   - **仍未打通（承接 0.2.7，独立待定位链路）**：OAuth 账号真实推理端点协议未接入 executor.go——唯一实测成功的是 `agent.minimax.cn/mavis/api/v1/llm/v1/messages`（Anthropic 兼容、HTTP 200 含 pong），但 executor.go 未接该端点，且依赖 AuthAttributes 的 api_key 字段而 `parseOAuthRecord` 未写该字段。
 - **历史会话（2026-12-11）：minimax-provider 0.2.7/0.2.6/0.2.5/0.2.4/0.2.3 均已发布并热重载**（细节见 minimax/CHANGELOG.md 与 PROJECT_HISTORY.md）：0.2.7 拆分 model.static/model.for_auth 修复宿主原生「支持的模型」弹窗对 OAuth 账号为空（models_count=2）；0.2.6 面板「测试模型」弹窗 + 顶部汇总精简；0.2.5 access_token 自动续期 + 24h 保底（已由 0.2.8 的 8h 自动任务覆盖）；0.2.4 授权保存失败 + 积分/签到/检查；0.2.3 国内区登录失败 + OAuth 默认 cn（教训：darwin/arm64 取消是长期态、allow_partial 需 dispatch、raw CDN 有缓存延迟）。
 - **当前会话（2026-11-29 17:15 - ）：发布链路「假发布」根因 —— registry artifacts 未更新，插件字节从未真正升级**：
