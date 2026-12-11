@@ -135,10 +135,10 @@ func (m *Manager) startDeviceLogin(ctx context.Context, region string, do func(c
 	if do == nil {
 		return pluginapi.AuthLoginStartResponse{}, errors.New("宿主 HTTP 通道不可用")
 	}
-	// 未指定时跟随插件配置；配置也没有时默认国内版（用户客户端为国内版）。
+	// 未指定时跟随显式配置的区域；未显式配置时默认国内版（用户客户端为国内版）。
 	if strings.TrimSpace(region) == "" {
 		m.mu.RLock()
-		region = m.cfg.Region
+		region = m.cfg.LoginRegion()
 		m.mu.RUnlock()
 	}
 	normalized, ok := config.NormalizeRegion(orDefaultStr(region, config.RegionCN))

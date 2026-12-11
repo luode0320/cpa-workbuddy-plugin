@@ -138,6 +138,92 @@ func TestUnknownManagementPathReturns404(t *testing.T) {
 	}
 }
 
+// TestManagementLoginStartResolvesRegion 校验面板登录起点按请求区域打向对应账号站，
+// 缺省时落到国内站；两条路径都要给出授权页地址与会话标识。
+func TestManagementLoginStartResolvesRegion(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		body     []byte
+		wantHost string
+	}{
+		{"no region", mustJSON(map[string]string{}), "https://account.minimax.cn/oauth2/device/code"},
+		{"explicit cn", mustJSON(map[string]string{"region": "cn"}), "https://account.minimax.cn/oauth2/device/code"},
+		{"explicit global", mustJSON(map[string]string{"region": "global"}), "https://account.minimax.io/oauth2/device/code"},
+	} {
+		var gotURL string
+		m, _ := newTestManager(func(method string, payload []byte) ([]byte, error) {
+			if method != pluginabi.MethodHostHTTPDo {
+				return hostOK(map[string]any{}), nil
+			}
+			var req pluginapi.HTTPRequest
+			if json.Unmarshal(payload, &req) == nil {
+				gotURL = req.URL
+			}
+			body := `{"device_code":"dev-code","user_code":"ABCD-EFGH","verification_uri":"https://account.minimax.cn/oauth-authorize","verification_uri_complete":"https://account.minimax.cn/oauth-authorize?user_code=ABCD-EFGH","expires_in":300,"interval":3}`
+			return hostOK(pluginapi.HTTPResponse{StatusCode: http.StatusOK, Body: []byte(body)}), nil
+		})
+		raw := mustHandle(t, m, pluginabi.MethodManagementHandle, mustJSON(pluginapi.ManagementRequest{
+			Method: http.MethodPost,
+			Path:   "/plugins/" + pluginName + "/login/start",
+			Body:   tc.body,
+		}))
+		var resp pluginapi.ManagementResponse
+		decodeResult(t, raw, &resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: status = %d", tc.name, resp.StatusCode)
+		}
+		if gotURL != tc.wantHost {
+			t.Fatalf("%s: device code url = %q, want %q", tc.name, gotURL, tc.wantHost)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(resp.Body, &out); err != nil {
+			t.Fatalf("%s: decode body: %v", tc.name, err)
+		}
+		if out["ok"] != true || out["url"] == "" || out["state"] == "" {
+			t.Fatalf("%s: login start payload = %+v", tc.name, out)
+		}
+	}
+}
+
+// TestManagementLoginPollReportsFailure 校验轮询路由对未知会话返回 error 终态，
+// 避免面板把失败会话一直当作等待。
+func TestManagementLoginPollReportsFailure(t *testing.T) {
+	m, _ := newTestManager(func(method string, payload []byte) ([]byte, error) {
+		return hostOK(map[string]any{}), nil
+	})
+	raw := mustHandle(t, m, pluginabi.MethodManagementHandle, mustJSON(pluginapi.ManagementRequest{
+		Method: http.MethodPost,
+		Path:   "/plugins/" + pluginName + "/login/poll",
+		Body:   mustJSON(map[string]string{"state": "missing"}),
+	}))
+	var resp pluginapi.ManagementResponse
+	decodeResult(t, raw, &resp)
+	var out map[string]any
+	if err := json.Unmarshal(resp.Body, &out); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if out["ok"] == true || out["phase"] != "error" {
+		t.Fatalf("unknown session must report error, got %+v", out)
+	}
+}
+
+// TestPanelLoginUsesPluginRoutes 校验面板登录按钮走插件自有管理路由，
+// 不再请求宿主 auth-url，也不再用裸 resp.json() 解析空响应。
+func TestPanelLoginUsesPluginRoutes(t *testing.T) {
+	body := string(panelHTML)
+	if strings.Contains(body, "/auth-url") {
+		t.Fatal("panel still calls the host auth-url entry")
+	}
+	if strings.Contains(body, "await resp.json()") {
+		t.Fatal("panel still parses a management response without a text fallback")
+	}
+	for _, want := range []string{`api("/login/start"`, `api("/login/poll"`, "regionSel"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("panel missing %q", want)
+		}
+	}
+}
+
 // TestDeleteRejectsForeignRecord 校验删除只针对本插件自建账号。
 func TestDeleteRejectsForeignRecord(t *testing.T) {
 	m, dir := panelFixture(t)

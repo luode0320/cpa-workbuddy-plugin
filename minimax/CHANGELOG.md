@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.3 (2026-12-11)
+
+### Fix - 面板登录恢复可用，登录默认落到国内站
+
+- **面板「登录授权」报 JSON 解析错误**：按钮此前请求
+  `POST /v0/management/plugins/minimax-provider/auth-url?region=cn`，该路径既不是插件注册的管理路由，
+  也不是宿主插件 OAuth 入口（宿主契约为 `GET /v0/management/<plugin-id>-auth-url`），
+  宿主返回空 404，前端裸 `resp.json()` 因此抛 `Unexpected end of JSON input`。
+- **修复**：插件新增 `POST /plugins/minimax-provider/login/start` 与 `POST /login/poll` 两条管理路由，
+  面板直接调用，由插件完成设备码申请、轮询与 `AuthSave` 落盘，不再依赖宿主 auth-url 入口及其
+  query→metadata 行为；轮询成功后自动刷新账号列表。
+- **登录默认区域**：`region` 只有显式配置时才作为登录默认值，未配置时回落国内版
+  `account.minimax.cn`。此前 `Config.Region` 恒被 API Key 转发的默认值 `global` 覆盖，
+  导致宿主 OAuth 页始终打开国际站。
+- 测试：新增配置层 `LoginRegion` 用例、管理路由 `login/start` 默认国内站与显式区域用例、
+  面板登录入口断言（禁止再出现 `/auth-url` 与裸 `resp.json()`）。
+
 ## 0.2.2 (2026-12-11)
 
 ### Fix - 面板登录的区域参数改走 query，真正落到国内版

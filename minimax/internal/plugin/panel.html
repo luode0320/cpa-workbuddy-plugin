@@ -415,27 +415,43 @@ document.getElementById("btnRefresh").addEventListener("click", async (ev) => {
 
 document.getElementById("btnReload").addEventListener("click", load);
 
-// 登录授权：按所选区域走 OAuth 设备码，宿主会打开授权页并自动轮询。
+// 登录授权：按所选区域走设备码流程，插件自行轮询并在成功后落盘账号。
 document.getElementById("btnLogin").addEventListener("click", async () => {
   const region = document.getElementById("regionSel").value;
+  const btn = document.getElementById("btnLogin");
+  btn.disabled = true;
   try {
-    // 宿主 OAuth 入口固定为 /v0/management/<provider>-auth-url，
-    // region 通过 query 传递，插件在 auth.login.start 里读取。
-    // 宿主 ServePluginAuthURL 会把 URL query 原样转成 metadata 交给插件，
-    // 因此区域必须放在 query 上（POST body 不会被读取）。
-    const url = BASE + "/auth-url?region=" + encodeURIComponent(region);
-    const k = getKey();
-    const resp = await fetch(url, { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, authHeaders(k)), body: "{}" });
-    const data = await resp.json();
-    const target = (data && (data.url || (data.result && data.result.url))) || "";
-    if (target) {
-      window.open(target, "_blank");
-      toast("已打开授权页，完成登录后刷新");
-    } else {
-      toast("未能获取授权地址：" + JSON.stringify(data).slice(0, 120));
+    // 1. 申请授权页地址，区域随请求体下发，不依赖宿主 auth-url 入口。
+    const start = await api("/login/start", { region: region });
+    if (!start || !start.ok || !start.url) {
+      toast("登录失败：" + ((start && start.error) || "未返回授权地址"));
+      return;
     }
+    window.open(start.url, "_blank");
+    toast("已打开授权页，完成登录后会自动写入账号");
+    // 2. 每 3 秒轮询一次会话，成功或失败即停止，最长 5 分钟。
+    const state = start.state;
+    const deadline = Date.now() + 5 * 60 * 1000;
+    const timer = setInterval(async () => {
+      if (Date.now() > deadline) { clearInterval(timer); return; }
+      try {
+        const poll = await api("/login/poll", { state: state });
+        if (poll.phase === "success") {
+          clearInterval(timer);
+          toast("登录成功，账号已写入");
+          await load();
+        } else if (poll.phase === "error") {
+          clearInterval(timer);
+          toast("登录失败：" + (poll.message || "授权未完成"));
+        }
+      } catch (e) {
+        // 轮询期间的鉴权或网络错误保持等待，由截止时间兜底。
+      }
+    }, 3000);
   } catch (e) {
     toast("登录失败：" + e.message);
+  } finally {
+    btn.disabled = false;
   }
 });
 

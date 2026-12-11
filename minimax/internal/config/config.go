@@ -92,6 +92,7 @@ type Config struct {
 	Models           []ModelOverride
 	Region           string
 	BaseURL          string
+	regionExplicit   bool // 区分显式配置的 region 与默认值
 	baseURLDefaulted bool // distinguish a region-derived default from a shared override
 	ModelPrefix      ModelPrefix
 	APIKeys          []APIKey
@@ -245,6 +246,7 @@ func Load(yamlBytes []byte) (Config, error) {
 	c := Config{
 		Models:           raw.Models,
 		Region:           region,
+		regionExplicit:   regionExplicit(raw.Region),
 		BaseURL:          normalizeBaseURL(orDefault(raw.BaseURL, defaultBaseURL(region))),
 		baseURLDefaulted: raw.BaseURL == nil,
 		ModelPrefix: ModelPrefix{
@@ -303,6 +305,24 @@ func ResolveKeyType(key, declared string) (string, bool) {
 		return KeyTypeAPI, true
 	}
 	return "", false
+}
+
+// LoginRegion 返回登录授权使用的区域。
+// [返回] 已显式配置的区域；未配置时返回空串，由 OAuth 流程回落到国内版。
+// 最近修改时间：2026-12-11 14:10:00；改动原因：登录默认区域不再继承 API Key 的 global 默认。
+func (c Config) LoginRegion() string {
+	if c.regionExplicit {
+		return c.Region
+	}
+	return ""
+}
+
+// regionExplicit 判断 YAML 是否显式声明了非空 region。
+// [参数] raw：原始 region 指针，nil 表示未配置。
+// [返回] 显式声明时为 true。
+// 最近修改时间：2026-12-11 14:10:00；改动原因：新增，供登录区域回落判断。
+func regionExplicit(raw *string) bool {
+	return raw != nil && strings.TrimSpace(*raw) != ""
 }
 
 // UpstreamBaseURL resolves a key override, then an explicit shared base-url,

@@ -260,6 +260,28 @@ func TestNormalizeRegion(t *testing.T) {
 	}
 }
 
+// TestLoginRegionFollowsExplicitConfig 校验登录默认区域只跟随显式配置的 region，
+// 未配置时不继承 API Key 转发的 global 默认值。
+func TestLoginRegionFollowsExplicitConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{"implicit default", "", ""},
+		{"explicit cn", "region: cn\n", RegionCN},
+		{"explicit global", "region: global\n", RegionGlobal},
+	} {
+		c, err := Load([]byte(tc.yaml + withKey))
+		if err != nil {
+			t.Fatalf("%s: Load failed: %v", tc.name, err)
+		}
+		if got := c.LoginRegion(); got != tc.want {
+			t.Errorf("%s: LoginRegion() = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestPerKeyRegionOverridesDefault(t *testing.T) {
 	c, err := Load([]byte("region: china\napi-keys:\n  - value: a\n  - value: b\n    region: global\n  - value: c\n    region: \" \"\n"))
 	if err != nil {

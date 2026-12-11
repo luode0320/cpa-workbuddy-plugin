@@ -152,14 +152,14 @@ func (m *Manager) HandleCall(method string, request []byte) (resp []byte, err er
 		if json.Unmarshal(request, &req) != nil {
 			return ErrEnvelope("invalid_request", "malformed auth login request body"), nil
 		}
-		// 区域优先级：请求 metadata.region（面板选择）> 插件配置 region > 国内版。
+		// 区域优先级：请求 metadata.region（面板选择）> 显式配置 region > 国内版。
 		region := ""
 		if v, ok := req.Metadata["region"]; ok {
 			region = strings.TrimSpace(fmt.Sprint(v))
 		}
 		m.mu.RLock()
 		if region == "" {
-			region = m.cfg.Region
+			region = m.cfg.LoginRegion()
 		}
 		m.mu.RUnlock()
 		startResp, startErr := m.startDeviceLogin(m.workContext(), region, m.hostDoFunc())
