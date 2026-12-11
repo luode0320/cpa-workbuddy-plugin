@@ -195,6 +195,8 @@ func handleExecExecute(raw []byte) ([]byte, error) {
 		publishUsage(req.Model, upstreamModel, authUID, started, usage.Detail{}, true, http.StatusBadRequest, verr.Error(), "", 0, authUID, sessionKey)
 		return nil, fmt.Errorf("invalid request: %w", verr)
 	}
+	// Codex 的 system prompt 用 developer 角色发出，上游在角色层拒绝，构造请求体前归一化为 system。
+	normalizeDeveloperRoleInPlace(oa.Messages)
 	messages := toTraeMessages(oa.Messages)
 	if len(messages) == 0 {
 		publishUsage(req.Model, upstreamModel, authUID, started, usage.Detail{}, true, 0, "empty messages", "", 0, authUID, sessionKey)
@@ -346,6 +348,8 @@ func handleExecStream(raw []byte) ([]byte, error) {
 		publishUsage(req.Model, upstreamModel, authUID, started, usage.Detail{}, true, http.StatusBadRequest, verr.Error(), "", 0, authUID, sessionKey)
 		return nil, fmt.Errorf("invalid request: %w", verr)
 	}
+	// Codex 的 system prompt 用 developer 角色发出，上游在角色层拒绝，构造请求体前归一化为 system。
+	normalizeDeveloperRoleInPlace(oa.Messages)
 	messages := toTraeMessages(oa.Messages)
 	if len(messages) == 0 {
 		publishUsage(req.Model, upstreamModel, authUID, started, usage.Detail{}, true, 0, "empty messages", "", 0, authUID, sessionKey)

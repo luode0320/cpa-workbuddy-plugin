@@ -1,5 +1,15 @@
 # TraeWork Plugin Changelog
 
+## 1.0.5 (2026-12-12)
+
+### 修复：Codex developer 角色归一化，消除空响应重试风暴
+
+- 现象：Codex（wire_api=responses，system prompt 用 developer 角色）经 traework 的请求被上游在角色层拒绝，返回 HTTP 200 + 0 token 空响应，客户端 1~2 秒一次无限重试；生产 feed 窗口内 Codex×traework 空响应 333/357（93.3%）。
+- 根因：traework 全链路缺少 workbuddy 已有的 developer→system 归一化，toTraeMessages 把 developer 原样透传给上游。
+- 改动：新增 `role_normalize.go`（`normalizeDeveloperRoleInPlace`，EqualFold + TrimSpace，只改 role 字段），在非流式/流式两条出站路径构造请求体前调用；新增 `role_normalize_test.go` 覆盖大小写/多消息/非 developer 不改/端到端护栏。
+- 验证：CGO_ENABLED=0 build+vet+test 全绿，新增 7 用例全部 PASS。
+- 涉及文件: role_normalize.go / role_normalize_test.go / executor.go / rpc.go / VERSION
+
 ## 1.0.4 (2026-12-10)
 
 ### 变更：上下文字符预算默认关闭（全量透传），三插件统一口径

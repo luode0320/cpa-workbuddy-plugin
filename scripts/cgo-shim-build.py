@@ -200,7 +200,12 @@ def main() -> int:
     workdir = temp_root / root.name
     shutil.copytree(root, workdir, ignore=shutil.ignore_patterns(".git", "dist"))
     copy_mirrored_tests(root, workdir)
-    shim_main(workdir / "main.go")
+    if (workdir / "host_nocgo.go").exists():
+        # 插件自带 !cgo 纯 Go seam（hostAPI/main/hostCall），再 shim main.go 会重复声明符号；
+        # CGO_ENABLED=0 下宿主桥文件自动排除，seam 已补齐入口，直接 build/vet/test 即可。
+        print(f"[cgo-shim] detected host_nocgo.go seam, skip main.go shim ({root.name})", flush=True)
+    else:
+        shim_main(workdir / "main.go")
     print(f"[cgo-shim] shim dir: {workdir}", flush=True)
 
     env = dict(os.environ, CGO_ENABLED="0")
