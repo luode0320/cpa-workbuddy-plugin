@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.9 (2026-12-12)
+
+### Feat - 面板数据持久化，打开面板直接读落盘快照
+
+- 新增插件自有 sidecar `data/minimax-panel.json`，把每个账号的额度快照（积分余额、
+  订阅到期、Token Plan 额度窗口）与探活结果持久化；参照 workbuddy 的 credits_snapshot.go，
+  磁盘是跨重启的唯一真相源。
+- 新增后台刷新任务，每小时刷新全部账号额度并落盘；插件注册时立即载入磁盘快照，
+  随插件停止关闭。打开面板不再需要先手动点「刷新」，重启后数据不丢。
+- 面板数据读取路径改为「先读落盘快照、缺失才回退内存镜像」，进面板不主动打上游。
+- 手动刷新、模型测试、账号删除三处写入点同步落盘；删除场景直接移除条目，
+  不走键级合并，避免旧数据残留。
+- 快照缺失、文件损坏、版本不认识一律按「未刷新」处理，不伪造 0 积分。
+- 测试：新增 `TestPanelSnapshotRoundTrip`、`TestPanelSnapshotMergeKeepsDiskOnlyAccounts`、
+  `TestDeletePanelSnapshotEntry`、`TestPanelSnapshotCorruptFileTreatedAsEmpty`。
+
 ## 0.2.8 (2026-12-11)
 
 ### Feat - 授权账号每 8 小时自动续期并签到

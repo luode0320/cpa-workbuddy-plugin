@@ -108,12 +108,13 @@ type dashboardCount struct {
 }
 
 // panelCache 缓存每个账号的额度快照与探活结果。
-// 键为 auth_index；进程重启后清空，面板会按需重新拉取。
+// 键为 auth_index；首次访问时从 sidecar 载入，进程重启后数据不丢。
 var panelCache = struct {
 	mu      sync.Mutex
 	quota   map[string]*quotaSnapshot
 	test    map[string]*testResult
 	working map[string]struct{}
+	loaded  bool // 磁盘快照是否已载入内存，由 ensurePanelCacheLoaded 维护
 }{
 	quota:   map[string]*quotaSnapshot{},
 	test:    map[string]*testResult{},
@@ -139,6 +140,8 @@ func (m *Manager) buildDashboard() dashboardResponse {
 	cfg := m.cfg
 	m.mu.RUnlock()
 
+	// 1. 先把磁盘快照灌入内存镜像，保证打开面板直接读到持久化数据。
+	ensurePanelCacheLoaded()
 	panelCache.mu.Lock()
 	defer panelCache.mu.Unlock()
 	for _, entry := range entries {
@@ -221,11 +224,15 @@ func (m *Manager) handleRefresh(req pluginapi.ManagementRequest) map[string]any 
 	}
 	okCount, failed := 0, []map[string]string{}
 	for _, target := range targets {
-		if err := m.refreshQuota(target); err != nil {
+		if err := m.refreshQuota(context.Background(), target); err != nil {
 			failed = append(failed, map[string]string{"label": target.Label, "error": err.Error()})
 			continue
 		}
 		okCount++
+	}
+	// 1. 刷新完成后统一落盘一次，避免逐账号写盘放大 IO。
+	if err := persistPanelSnapshot(); err != nil {
+		debugTrace("panel refresh persist failed err=%v", err)
 	}
 	return map[string]any{"ok": true, "refreshed": okCount, "failed": failed}
 }
@@ -250,6 +257,10 @@ func (m *Manager) handleTest(req pluginapi.ManagementRequest) map[string]any {
 	panelCache.mu.Lock()
 	panelCache.test[target.AuthIndex] = &result
 	panelCache.mu.Unlock()
+	// 1. 探活结果一并落盘，重启后仍能看到最近一次检查时间。
+	if err := persistPanelSnapshot(); err != nil {
+		debugTrace("panel test persist failed err=%v", err)
+	}
 	return map[string]any{"ok": result.OK, "result": result}
 }
 
@@ -329,6 +340,10 @@ func (m *Manager) handleDelete(req pluginapi.ManagementRequest) map[string]any {
 	delete(panelCache.quota, target.AuthIndex)
 	delete(panelCache.test, target.AuthIndex)
 	panelCache.mu.Unlock()
+	// 1. 删除场景不走键级合并，直接从落盘快照移除该账号。
+	if err := deletePanelSnapshotEntry(target.AuthIndex); err != nil {
+		debugTrace("panel delete persist failed err=%v", err)
+	}
 	return map[string]any{"ok": true, "deleted": target.Label}
 }
 
@@ -424,11 +439,13 @@ func (m *Manager) singleTarget(authIndex string) (pluginapi.HostAuthFileEntry, e
 
 // refreshQuota 拉取一个账号的额度并写入缓存。
 // 授权账号没有 API Key，走账号侧额度链路；其余账号走开放平台按密钥鉴权的链路。
-// 最近修改时间：2026-12-11 16:14:00；改动原因：新增授权账号分支，此前一律报「凭据文件不可读」。
-func (m *Manager) refreshQuota(entry pluginapi.HostAuthFileEntry) error {
+// [参数] ctx：调用上下文，供后台任务取消时中断上游请求；entry：宿主账号条目。
+// [返回] 拉取与写入错误。
+// 最近修改时间：2026-12-12 00:40:00；改动原因：改为接收调用方上下文，使后台刷新任务可被取消。
+func (m *Manager) refreshQuota(ctx context.Context, entry pluginapi.HostAuthFileEntry) error {
 	record := readAuthRecord(entry.Path)
 	if isOAuthRecord(record) {
-		snapshot, err := m.fetchOAuthQuota(context.Background(), record)
+		snapshot, err := m.fetchOAuthQuota(ctx, record)
 		if err != nil {
 			return err
 		}
@@ -440,7 +457,7 @@ func (m *Manager) refreshQuota(entry pluginapi.HostAuthFileEntry) error {
 	if record.APIKey == "" {
 		return fmt.Errorf("凭据文件不可读")
 	}
-	quota, err := m.FetchQuota(context.Background(), pluginapi.QuotaFetchRequest{
+	quota, err := m.FetchQuota(ctx, pluginapi.QuotaFetchRequest{
 		AuthIndex: entry.AuthIndex,
 		AuthID:    entry.ID,
 		Provider:  ProviderID,

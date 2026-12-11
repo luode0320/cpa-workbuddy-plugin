@@ -85,6 +85,9 @@ type Manager struct {
 	// autoStop/autoDone 管理授权保活定时器，空闲时均为 nil。
 	autoStop chan struct{}
 	autoDone chan struct{}
+	// snapshotStop/snapshotDone 管理面板快照落盘定时器，空闲时均为 nil。
+	snapshotStop chan struct{}
+	snapshotDone chan struct{}
 }
 
 // NewManager returns a dispatcher whose outbound traffic flows through bridge.
@@ -394,6 +397,9 @@ func (m *Manager) handleLifecycle(request []byte) ([]byte, error) {
 	if oldAutoDone := m.closeOAuthAutoTask(); oldAutoDone != nil {
 		<-oldAutoDone
 	}
+	if oldSnapshotDone := m.closePanelSnapshotTask(); oldSnapshotDone != nil {
+		<-oldSnapshotDone
+	}
 
 	m.mu.Lock()
 	m.cfg = cfg
@@ -423,11 +429,16 @@ func (m *Manager) handleLifecycle(request []byte) ([]byte, error) {
 	m.stop, m.done = stop, done
 	autoStop, autoDone := make(chan struct{}), make(chan struct{})
 	m.autoStop, m.autoDone = autoStop, autoDone
+	snapshotStop, snapshotDone := make(chan struct{}), make(chan struct{})
+	m.snapshotStop, m.snapshotDone = snapshotStop, snapshotDone
 	interval := cfg.Catalog.RefreshInterval
 	m.mu.Unlock()
 
+	// 1. 注册即载入磁盘快照，使面板首次打开直接读到持久化数据。
+	ensurePanelCacheLoaded()
 	m.startRefreshLoop(cfg, mgr, interval, stop, done)
 	m.startOAuthAutoTask(autoStop, autoDone)
+	m.startPanelSnapshotTask(snapshotStop, snapshotDone)
 	// Install the new membership first: a cleanup failure must not keep the
 	// old configuration. Files left by a failed cleanup are retried on reload.
 	cleanupCtx, cancelCleanup := context.WithTimeout(m.workContext(), registerRefreshTimeout)
@@ -616,6 +627,9 @@ func (m *Manager) handleQuiesce(shutdown bool) ([]byte, error) {
 	}
 	if autoDone := m.closeOAuthAutoTask(); autoDone != nil {
 		<-autoDone
+	}
+	if snapshotDone := m.closePanelSnapshotTask(); snapshotDone != nil {
+		<-snapshotDone
 	}
 	if m.bridge != nil {
 		// The host closes HTTP resources before shutdown. Never return over a

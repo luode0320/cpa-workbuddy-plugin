@@ -137,7 +137,7 @@ func TestRefreshQuotaAcceptsOAuthRecordWithoutApiKey(t *testing.T) {
 		t.Fatalf("write record: %v", err)
 	}
 
-	if err := m.refreshQuota(pluginapi.HostAuthFileEntry{AuthIndex: "idx-oauth", Name: "minimax-oauth-sample.json", Path: path}); err != nil {
+	if err := m.refreshQuota(context.Background(), pluginapi.HostAuthFileEntry{AuthIndex: "idx-oauth", Name: "minimax-oauth-sample.json", Path: path}); err != nil {
 		t.Fatalf("refreshQuota rejected an oauth record: %v", err)
 	}
 	panelCache.mu.Lock()
