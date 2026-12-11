@@ -1,7 +1,8 @@
-# 6-review：tag 触发的发布容忍被 runner 取消的平台
+# 6-review：tag 触发的发布容忍被取消的平台作业
 
 - doc_id: "STYLE-tag-release-tolerate-cancelled-runner-2026-12-11"
 - 来源对象：minimax-provider 0.2.3 发布连续 3 次 `Release` skipped（darwin/arm64 每次 0 秒 cancelled）
+- 语义边界：Actions 只暴露 `cancelled`，**不区分 runner 池拿不到机器 / 手动取消 / concurrency 取消**。本轮实测到的形态是 `started_at == completed_at`、`runner_name` 为空、无日志；放行条件无法把范围收窄到仅该形态，这一点在评审中被明确记录，不声称更窄。
 - 检查范围：`.github/workflows/build.yml`
 - 真实测试：`python -c "import yaml;yaml.safe_load(open('.github/workflows/build.yml'))"` → jobs 五段齐全；行尾统计 CRLF 661 / LF-only 0；实际效果由 Actions run 48730277536 验证（Release success）
 - 结论：**STYLE: PASS**
