@@ -21,6 +21,13 @@
 
 ## 项目概况
 
+- **当前会话（2026-12-11 16:00 - ）：minimax-provider 0.2.4：授权保存失败 + 授权账号积分/签到/检查，已发布并热重载**：
+  - **三个反馈**：① 授权确认后仍报「保存登录凭据失败：宿主拒绝了该凭据」；② 授权账号看不到积分余额；③ 没有单独签到按钮、没有账户模型测试。
+  - **根因**：宿主 `host.auth.save` 先调插件 `ParseAuth`，报错即整次保存失败；`ParseAuth` 只认 `api_key`，OAuth 记录（只剩 `access_token`）必然失败，又被 `HostBridge.AuthSave` 脱敏成「宿主拒绝了该凭据」。`ResolveKeyType` 不认识 `oauth`，把授权账号抹成「即付即用」，`key_type === "oauth"` 才渲染的「签到」按钮因此永不显示。
+  - **额度真相**：授权账号无开放平台 API Key，不能走 `/v1/token_plan/remains`；官方账号侧链路是 `POST /matrix/api/v1/commerce/get_membership_info`（`agent.minimaxi.com|io`）取 `op_credit_summary.total_remaining_amount` 与 `op_group_id`，再带 `X-Group-Id` 查 `www.minimaxi.com/v1/api/openplatform/coding_plan/remains?business=Agent&device_platform=desktop`。
+  - **边界**：授权账号不走开放平台推理且官方源码未给出其推理端点 ⇒ 「探活」改名「检查授权」，用签到状态验证登录有效性，不声称可做模型推理。`POST /v0/management/auth-files` 不经过 `ParseAuth`，不能代理验证 `host.auth.save`。
+  - **发布与生产**：commit `5d3bd57` → tag `v0.2.4` → run `48739957384` Release success（darwin/arm64 仍 cancelled）→ ALL CHECKSUMS OK → `publish-assets.py --allow-missing`（5 artifacts）→ registry `825b146` → `install?version=0.2.4` 200 `restart_required=false` → `hot reloaded active_version=0.2.4 retired_version=0.2.3`，落盘 `.so` sha256 `36af5dbd…b7595`（7694880B）与 Release zip 一致。
+  - **未取证**：真实授权是浏览器内设备码登录，本机无法端到端复现；仍需用户点一次「登录授权」最终确认。
 - **当前会话（2026-12-11 14:00 - ）：minimax-provider 0.2.3：面板国内区登录失败 + OAuth 默认国际站，已发布生产并热重载**：
   - **两个用户反馈**：① 面板「国内区」点登录报 `Failed to execute 'json' on 'Response': Unexpected end of JSON input`；② MiniMax OAuth 默认打开国际站 `account.minimax.io`。
   - **根因**：① 面板请求 `POST /v0/management/plugins/minimax-provider/auth-url?region=cn` —— 该路径既未在 `managementRegistration()` 注册，也不是宿主插件 OAuth 入口（宿主契约是 `GET /v0/management/<plugin-id>-auth-url`），宿主回空 404，前端裸 `resp.json()` 抛错；② `plugin.go` 的 `auth.login.start` 无 region 时回落 `m.cfg.Region`，而 `DefaultRegion = RegionGlobal`，覆盖了 0.2.1 承诺的默认国内版。
