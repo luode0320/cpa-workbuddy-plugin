@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.12 (2026-12-12)
+
+### Test - 补齐授权账号令牌续期重试的用例覆盖
+
+- 0.2.11 只在实现里给出 401/403 续期重试，没有任何用例保护；本次补 `oauth_retry_test.go`：
+  `TestExecuteOAuthRenewsRejectedToken` 锁定「403 → 续期 → 用新令牌重发一次并成功」，
+  `TestExecuteOAuthRenewFailureKeepsRejectedStatus` 锁定「续期被拒不再用同一令牌重发、直接交给宿主熔断」，
+  `TestOAuthTokenStubSplitsRenewAndInference` 锁定测试桩把续期端点与推理端点分开计数。
+- 测试隔离：续期去重缓存按凭据 ID 全局共享，续期失败用例改用独立凭据 ID，
+  避免命中上一条用例缓存导致「没有真实重试」的假通过。
+- 无代码行为改动，仅新增用例。
+
 ## 0.2.11 (2026-12-12)
 
 ### Fix - 授权账号（OAuth 登录）无法推理，请求全部失败
