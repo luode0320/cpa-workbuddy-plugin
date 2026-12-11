@@ -138,8 +138,9 @@ type signinEnvelope struct {
 }
 
 // fetchSignin 调用一次签到接口。
-// [参数] record：授权账号凭据；claim：true 表示领取。
+// [参数] ctx：调用上下文；record：授权账号凭据；claim：true 表示领取。
 // [返回] 归一化后的签到状态。
+// 最近修改时间：2026-12-11 16:28:00；改动原因：401/403 时先续期并重试一次。
 func (m *Manager) fetchSignin(ctx context.Context, record authRecord, claim bool) (signinPanel, error) {
 	if record.AccessToken == "" {
 		return signinPanel{}, errors.New("该账号不是登录授权账号，无法签到")
@@ -148,6 +149,8 @@ func (m *Manager) fetchSignin(ctx context.Context, record authRecord, claim bool
 	if do == nil {
 		return signinPanel{}, errors.New("宿主 HTTP 通道不可用")
 	}
+	// 1. 令牌临近到期或距上次续期满一天时先续期。
+	record = m.ensureOAuthToken(ctx, record)
 	now := time.Now()
 	path := signinStatusPath
 	method := http.MethodGet
@@ -162,19 +165,33 @@ func (m *Manager) fetchSignin(ctx context.Context, record authRecord, claim bool
 	if err != nil {
 		return signinPanel{}, errors.New("签到地址构造失败")
 	}
-	header := signinHeaders(parsed.RequestURI(), body, record.AccessToken, now)
-	reqCtx, cancel := context.WithTimeout(ctx, signinRequestTimeout)
-	defer cancel()
-	req := pluginapi.HTTPRequest{Method: method, URL: full, Headers: header}
-	if body != "" {
-		req.Body = []byte(body)
+	// 2. 同一请求可按不同令牌重发，供续期后重试一次。
+	send := func(accessToken string) (pluginapi.HTTPResponse, error) {
+		reqCtx, cancel := context.WithTimeout(ctx, signinRequestTimeout)
+		defer cancel()
+		req := pluginapi.HTTPRequest{Method: method, URL: full, Headers: signinHeaders(parsed.RequestURI(), body, accessToken, now)}
+		if body != "" {
+			req.Body = []byte(body)
+		}
+		return do(reqCtx, req)
 	}
-	resp, err := do(reqCtx, req)
+	resp, err := send(record.AccessToken)
 	if err != nil {
 		return signinPanel{}, errors.New("签到请求失败：无法连接网关")
 	}
-	if resp.StatusCode == http.StatusUnauthorized {
-		return signinPanel{}, errors.New("登录已过期，请重新授权")
+	// 3. 上游拒绝令牌时续期一次并重试，续期失败才提示重新授权。
+	if isOAuthRejected(resp.StatusCode) {
+		refreshed, ok := m.renewOAuthTokenForRetry(ctx, record)
+		if !ok {
+			return signinPanel{}, errOAuthExpired
+		}
+		resp, err = send(refreshed.AccessToken)
+		if err != nil {
+			return signinPanel{}, errors.New("签到请求失败：无法连接网关")
+		}
+		if isOAuthRejected(resp.StatusCode) {
+			return signinPanel{}, errOAuthExpired
+		}
 	}
 	if resp.StatusCode >= 400 {
 		return signinPanel{}, fmt.Errorf("签到请求失败（http %d）", resp.StatusCode)

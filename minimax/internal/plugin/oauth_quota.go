@@ -69,8 +69,10 @@ func oauthOpenPlatformOrigin(region string) string {
 // fetchOAuthQuota 查询一个授权账号的积分余额与 Token Plan 剩余额度。
 // [参数] ctx：调用上下文；record：授权账号凭据。
 // [返回] 面板额度快照；账号缺少 access_token 或上游全部不可用时返回错误。
-// 最近修改时间：2026-12-11 16:10:00；改动原因：新增，此前授权账号额度只能显示「未查询」。
+// 最近修改时间：2026-12-11 16:30:00；改动原因：查询前先按需续期令牌。
 func (m *Manager) fetchOAuthQuota(ctx context.Context, record authRecord) (*quotaSnapshot, error) {
+	// 1. 令牌临近到期或距上次续期满一天时先续期。
+	record = m.ensureOAuthToken(ctx, record)
 	token := strings.TrimSpace(record.AccessToken)
 	if token == "" {
 		return nil, errors.New("该账号没有 access_token，请重新登录授权")
@@ -99,7 +101,7 @@ func (m *Manager) fetchOAuthQuota(ctx context.Context, record authRecord) (*quot
 		}
 	}
 	if memberErr == nil && member.OpGroupID != "" {
-		groups, remainsErr := m.fetchOAuthRemains(ctx, do, region, member.OpGroupID, token, cfg.Quota.UsageCount, now)
+		groups, remainsErr := m.fetchOAuthRemains(ctx, do, region, member.OpGroupID, record, cfg.Quota.UsageCount, now)
 		if remainsErr != nil {
 			debugTrace("oauth quota remains failed region=%s err=%v", region, remainsErr)
 		} else {
@@ -125,6 +127,7 @@ func (m *Manager) fetchOAuthQuota(ctx context.Context, record authRecord) (*quot
 // fetchOAuthMembership 读取授权账号的会员与积分信息。
 // [参数] ctx：调用上下文；do：宿主 HTTP 通道；region：账号区域；record：凭据；token：access_token。
 // [返回] 会员信息；上游拒绝或响应异常时返回错误。
+// 最近修改时间：2026-12-11 16:30:00；改动原因：401/403 时先续期并重试一次。
 func (m *Manager) fetchOAuthMembership(ctx context.Context, do func(context.Context, pluginapi.HTTPRequest) (pluginapi.HTTPResponse, error), region string, record authRecord, token string) (oauthMembership, error) {
 	now := time.Now()
 	full := signinURL(region, oauthMembershipPath, record.RealUserID, now)
@@ -133,19 +136,34 @@ func (m *Manager) fetchOAuthMembership(ctx context.Context, do func(context.Cont
 		return oauthMembership{}, errors.New("会员信息地址构造失败")
 	}
 	body := "{}"
-	reqCtx, cancel := context.WithTimeout(ctx, oauthQuotaTimeout)
-	defer cancel()
-	resp, err := do(reqCtx, pluginapi.HTTPRequest{
-		Method:  http.MethodPost,
-		URL:     full,
-		Headers: signinHeaders(parsed.RequestURI(), body, token, now),
-		Body:    []byte(body),
-	})
+	// 1. 同一请求可按不同令牌重发，供续期后重试一次。
+	send := func(accessToken string) (pluginapi.HTTPResponse, error) {
+		reqCtx, cancel := context.WithTimeout(ctx, oauthQuotaTimeout)
+		defer cancel()
+		return do(reqCtx, pluginapi.HTTPRequest{
+			Method:  http.MethodPost,
+			URL:     full,
+			Headers: signinHeaders(parsed.RequestURI(), body, accessToken, now),
+			Body:    []byte(body),
+		})
+	}
+	resp, err := send(token)
 	if err != nil {
 		return oauthMembership{}, errors.New("会员信息请求失败：无法连接网关")
 	}
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return oauthMembership{}, errors.New("登录已过期，请重新授权")
+	// 2. 上游拒绝令牌时续期一次并重试，续期失败才提示重新授权。
+	if isOAuthRejected(resp.StatusCode) {
+		refreshed, ok := m.renewOAuthTokenForRetry(ctx, record)
+		if !ok {
+			return oauthMembership{}, errOAuthExpired
+		}
+		resp, err = send(refreshed.AccessToken)
+		if err != nil {
+			return oauthMembership{}, errors.New("会员信息请求失败：无法连接网关")
+		}
+	}
+	if isOAuthRejected(resp.StatusCode) {
+		return oauthMembership{}, errOAuthExpired
 	}
 	if resp.StatusCode >= 400 {
 		return oauthMembership{}, fmt.Errorf("会员信息请求失败（http %d）", resp.StatusCode)
@@ -192,27 +210,44 @@ func parseOAuthMembership(raw []byte) oauthMembership {
 // [参数] ctx：调用上下文；do：宿主 HTTP 通道；region：账号区域；groupID：op_group_id；
 // token：access_token；usageCount：上游计数字段口径；now：请求时间。
 // [返回] 面板额度分组；上游拒绝或无可读窗口时返回错误。
-func (m *Manager) fetchOAuthRemains(ctx context.Context, do func(context.Context, pluginapi.HTTPRequest) (pluginapi.HTTPResponse, error), region, groupID, token, usageCount string, now time.Time) ([]quotaGroupView, error) {
+// 最近修改时间：2026-12-11 16:30:00；改动原因：改收凭据以便 401/403 时续期重试。
+func (m *Manager) fetchOAuthRemains(ctx context.Context, do func(context.Context, pluginapi.HTTPRequest) (pluginapi.HTTPResponse, error), region, groupID string, record authRecord, usageCount string, now time.Time) ([]quotaGroupView, error) {
 	query := url.Values{}
 	query.Set("business", "Agent")
 	query.Set("device_platform", "desktop")
 	full := oauthOpenPlatformOrigin(region) + oauthRemainsPath + "?" + query.Encode()
-	reqCtx, cancel := context.WithTimeout(ctx, oauthQuotaTimeout)
-	defer cancel()
-	resp, err := do(reqCtx, pluginapi.HTTPRequest{
-		Method: http.MethodGet,
-		URL:    full,
-		Headers: http.Header{
-			"Accept":        {"application/json"},
-			"Authorization": {"Bearer " + token},
-			"X-Group-Id":    {groupID},
-		},
-	})
+	token := strings.TrimSpace(record.AccessToken)
+	// 1. 同一请求可按不同令牌重发，供续期后重试一次。
+	send := func(accessToken string) (pluginapi.HTTPResponse, error) {
+		reqCtx, cancel := context.WithTimeout(ctx, oauthQuotaTimeout)
+		defer cancel()
+		return do(reqCtx, pluginapi.HTTPRequest{
+			Method: http.MethodGet,
+			URL:    full,
+			Headers: http.Header{
+				"Accept":        {"application/json"},
+				"Authorization": {"Bearer " + accessToken},
+				"X-Group-Id":    {groupID},
+			},
+		})
+	}
+	resp, err := send(token)
 	if err != nil {
 		return nil, errors.New("额度请求失败：无法连接开放平台")
 	}
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, errors.New("登录已过期，请重新授权")
+	// 2. 上游拒绝令牌时续期一次并重试，续期失败才提示重新授权。
+	if isOAuthRejected(resp.StatusCode) {
+		refreshed, ok := m.renewOAuthTokenForRetry(ctx, record)
+		if !ok {
+			return nil, errOAuthExpired
+		}
+		resp, err = send(refreshed.AccessToken)
+		if err != nil {
+			return nil, errors.New("额度请求失败：无法连接开放平台")
+		}
+	}
+	if isOAuthRejected(resp.StatusCode) {
+		return nil, errOAuthExpired
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("额度请求失败（http %d）", resp.StatusCode)

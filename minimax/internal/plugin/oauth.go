@@ -314,6 +314,7 @@ func (m *Manager) pollDeviceLogin(ctx context.Context, state string, do func(con
 // completeDeviceLogin 把 token 转成宿主账号记录并清理会话。
 // [参数] state：会话标识；region：账号区域；token：上游返回的令牌。
 // [返回] status=success 的轮询响应。
+// 最近修改时间：2026-12-11 16:26:00；改动原因：登录成功同时记录续期基准时间。
 func (m *Manager) completeDeviceLogin(state, region string, token oauthTokenResponse) pluginapi.AuthLoginPollResponse {
 	oauthLoginSessions.mu.Lock()
 	delete(oauthLoginSessions.sessions, state)
@@ -330,6 +331,7 @@ func (m *Manager) completeDeviceLogin(state, region string, token oauthTokenResp
 		AccessToken:  token.AccessToken,
 		RefreshToken: token.RefreshToken,
 		ExpiresAt:    now.Add(time.Duration(token.ExpiresIn) * time.Second).Format(time.RFC3339),
+		RefreshedAt:  now.Format(time.RFC3339),
 		RealUserID:   realUserID,
 	}
 	name := record.ID + ".json"

@@ -33,7 +33,9 @@ type authRecord struct {
 	AccessToken  string `json:"access_token,omitempty"`
 	RefreshToken string `json:"refresh_token,omitempty"`
 	ExpiresAt    string `json:"expires_at,omitempty"`
-	RealUserID   string `json:"real_user_id,omitempty"`
+	// RefreshedAt 是最近一次续期成功的时间，用于保证每天主动续期一次。
+	RefreshedAt string `json:"refreshed_at,omitempty"`
+	RealUserID  string `json:"real_user_id,omitempty"`
 }
 
 // credentialID is the stable, non-secret identity of a plugin-created record.

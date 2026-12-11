@@ -39,6 +39,8 @@ type panelAccount struct {
 	KeySuffix   string          `json:"key_suffix"`
 	CreatedAt   string          `json:"created_at,omitempty"`
 	ModTime     string          `json:"modtime,omitempty"`
+	// TokenExpiresAt 是授权账号令牌自身的到期时间，与订阅到期分开维护。
+	TokenExpiresAt string      `json:"token_expires_at,omitempty"`
 	Quota       *quotaSnapshot  `json:"quota,omitempty"`
 	Test        *testResult     `json:"test,omitempty"`
 	Error       string          `json:"error,omitempty"`
@@ -55,7 +57,7 @@ type quotaSnapshot struct {
 	Credit string `json:"credit,omitempty"`
 	// CreditNote 说明积分口径，例如「签到积分」。
 	CreditNote string `json:"credit_note,omitempty"`
-	// ExpiresAt 是授权账号的订阅到期时间，上行未返回时为空。
+	// ExpiresAt 是授权账号的订阅到期时间（token_plan_expires_at），不是令牌到期。
 	ExpiresAt string `json:"expires_at,omitempty"`
 }
 
@@ -158,6 +160,10 @@ func (m *Manager) buildDashboard() dashboardResponse {
 		account.KeyType = orDefaultKeyType(record.KeyType)
 		account.Priority = resolvePanelPriority(cfg, record, account.KeyType)
 		account.KeySuffix = keySuffix(record.APIKey)
+		// 令牌到期只对授权账号有意义，订阅到期由额度快照单独承载。
+		if account.KeyType == config.KeyTypeOAuth {
+			account.TokenExpiresAt = record.ExpiresAt
+		}
 		if !entry.ModTime.IsZero() {
 			account.ModTime = entry.ModTime.UTC().Format(time.RFC3339)
 		}

@@ -334,6 +334,8 @@ function renderCard(a){
     '<div class="uid">' + esc(a.name) + (a.key_suffix ? ' · …' + esc(a.key_suffix) : '') + '</div>' +
     '<div class="row"><span>套餐类型</span><b>' + typeBadge + " " + offBadge + '</b></div>' +
     '<div class="row"><span>优先级</span><b>' + esc(a.priority) + '</b></div>' +
+    // 授权账号单独展示令牌到期，与额度区的订阅到期区分。
+    (a.token_expires_at ? '<div class="row"><span>令牌到期</span><b>' + esc(fmtTime(a.token_expires_at)) + '</b></div>' : "") +
     (a.status ? '<div class="row"><span>状态</span><b>' + esc(a.status) + '</b></div>' : "") +
     renderTest(a.test, a.key_type) + renderQuota(a.quota) +
     '<div class="acts">' +

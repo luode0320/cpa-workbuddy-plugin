@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.2.5 (2026-12-11)
+
+### Feat - 授权账号令牌自动续期（含 401 续期重试与每日主动续期）
+
+- **续期契约**：按 MiniMax Code 官方开源仓库 `packages/oauth-core/src/oauth-client.ts` 的
+  `refreshToken()` 实现：`POST {account}/oauth2/token`，请求体为
+  `application/x-www-form-urlencoded`，字段 `grant_type=refresh_token`、`refresh_token`、
+  `client_id=mcode-public`、`scope=agent.default`、`audience=agent-backend`；
+  响应缺少 `refresh_token` 时沿用旧值（与官方 `parseTokenGrant` 口径一致）。
+- **写回**：续期成功后更新凭据的 `access_token` / `refresh_token` / `expires_at` 并记录
+  `refreshed_at`，经宿主 `AuthSave` 写回同名凭据文件，使新令牌重新被账号索引。
+- **401/403 续期重试**：签到（`fetchSignin`）、会员信息（`fetchOAuthMembership`）、
+  Token Plan 剩余额度（`fetchOAuthRemains`）在收到 401/403 时先续期一次并重试原请求；
+  续期失败仍返回「登录已过期，请重新授权」。
+- **主动提前续期**：令牌进入到期前 10 分钟窗口，或距上次续期满 24 小时，会在签到、
+  额度刷新、检查授权前先续期，不再等到 401 才发现过期；并发续期按凭据收敛为一次请求。
+- **面板区分两个时间口径**：授权账号卡片新增「令牌到期」（`expires_at`），额度区保留
+  「订阅到期」（`token_plan_expires_at`），两者不再共用同一字段。
+- **脱敏**：`refresh_token` 与新 `access_token` 不写入任何日志与错误信息。
+- 测试：新增 `TestOAuthRefreshWritesBackAndRetriesOnce`（续期成功写回并重试一次）、
+  `TestOAuthRefreshFailureKeepsExpiredMessage`（续期失败保留原文案）、
+  `TestOAuthRefreshSkippedWithoutRefreshToken`（缺少 refresh_token 不发起续期）、
+  `TestOAuthRefreshBeforeExpiry`、`TestOAuthRefreshDailyBaseline`、
+  `TestOAuthRefreshSkippedWhenFresh`。
 ## 0.2.4 (2026-12-11)
 
 ### Fix - OAuth 授权确认后仍提示「宿主拒绝了该凭据」
