@@ -215,6 +215,27 @@ func TestOAuthRefreshDailyBaseline(t *testing.T) {
 	}
 }
 
+// TestOAuthRefreshEightHourBaseline 验证距上次续期满 8 小时即主动续期；
+// 判据防止保底周期改小后仍按 24 小时才续期导致令牌过期；无外部副作用。
+func TestOAuthRefreshEightHourBaseline(t *testing.T) {
+	fx := &oauthRefreshFixture{
+		signinStatuses: []int{http.StatusOK},
+		tokenStatus:    http.StatusOK,
+		tokenBody:      `{"access_token":"eight-hour-token","expires_in":43200}`,
+	}
+	m := oauthRefreshManager(t, fx)
+	record := oauthRefreshRecord("minimax-oauth-refresh-8h", "old-token", "rt-1")
+	record.ExpiresAt = time.Now().UTC().Add(48 * time.Hour).Format(time.RFC3339)
+	record.RefreshedAt = time.Now().UTC().Add(-9 * time.Hour).Format(time.RFC3339)
+
+	if _, err := m.fetchSignin(context.Background(), record, false); err != nil {
+		t.Fatalf("fetchSignin returned error: %v", err)
+	}
+	if fx.tokenCalls != 1 {
+		t.Fatalf("refresh attempts = %d, want the 8-hour refresh", fx.tokenCalls)
+	}
+}
+
 // TestOAuthRefreshSkippedWhenFresh 验证未到续期条件时不做多余请求；
 // 判据防止每次面板操作都换令牌；无外部副作用。
 func TestOAuthRefreshSkippedWhenFresh(t *testing.T) {

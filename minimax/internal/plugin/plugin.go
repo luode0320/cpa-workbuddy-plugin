@@ -82,6 +82,9 @@ type Manager struct {
 	// when no loop is running.
 	stop chan struct{}
 	done chan struct{}
+	// autoStop/autoDone 管理授权保活定时器，空闲时均为 nil。
+	autoStop chan struct{}
+	autoDone chan struct{}
 }
 
 // NewManager returns a dispatcher whose outbound traffic flows through bridge.
@@ -388,6 +391,9 @@ func (m *Manager) handleLifecycle(request []byte) ([]byte, error) {
 	if oldDone := m.closeStop(); oldDone != nil {
 		<-oldDone
 	}
+	if oldAutoDone := m.closeOAuthAutoTask(); oldAutoDone != nil {
+		<-oldAutoDone
+	}
 
 	m.mu.Lock()
 	m.cfg = cfg
@@ -415,10 +421,13 @@ func (m *Manager) handleLifecycle(request []byte) ([]byte, error) {
 	}
 	stop, done := make(chan struct{}), make(chan struct{})
 	m.stop, m.done = stop, done
+	autoStop, autoDone := make(chan struct{}), make(chan struct{})
+	m.autoStop, m.autoDone = autoStop, autoDone
 	interval := cfg.Catalog.RefreshInterval
 	m.mu.Unlock()
 
 	m.startRefreshLoop(cfg, mgr, interval, stop, done)
+	m.startOAuthAutoTask(autoStop, autoDone)
 	// Install the new membership first: a cleanup failure must not keep the
 	// old configuration. Files left by a failed cleanup are retried on reload.
 	cleanupCtx, cancelCleanup := context.WithTimeout(m.workContext(), registerRefreshTimeout)
@@ -604,6 +613,9 @@ func (m *Manager) handleQuiesce(shutdown bool) ([]byte, error) {
 	defer m.lifeMu.Unlock()
 	if done := m.closeStop(); done != nil {
 		<-done
+	}
+	if autoDone := m.closeOAuthAutoTask(); autoDone != nil {
+		<-autoDone
 	}
 	if m.bridge != nil {
 		// The host closes HTTP resources before shutdown. Never return over a

@@ -30,8 +30,8 @@ const (
 	oauthRefreshGrantType = "refresh_token"
 	// oauthRefreshSkew 是到期前提前续期的提前量。
 	oauthRefreshSkew = 10 * time.Minute
-	// oauthRefreshDailyInterval 是主动续期的最长间隔，保证每天至少续期一次。
-	oauthRefreshDailyInterval = 24 * time.Hour
+	// oauthRefreshDailyInterval 是主动续期的最长间隔，保证每 8 小时至少续期一次。
+	oauthRefreshDailyInterval = 8 * time.Hour
 	// oauthRefreshDedup 是并发续期的去重窗口，避免同一 refresh_token 被重复使用。
 	oauthRefreshDedup = 30 * time.Second
 	// oauthRefreshTimeout 限定单次续期请求。
@@ -93,13 +93,13 @@ func parseOAuthTime(value string) time.Time {
 // oauthTokenNeedsRefresh 判断授权账号是否应当在发起请求前主动续期。
 // [参数] record：授权账号凭据；now：当前时间。
 // [返回] true 表示需要续期。
-// 最近修改时间：2026-12-11 16:24:00；改动原因：新增，按到期前提前量与每日保底续期判断。
+// 最近修改时间：2026-12-11 19:30:00；改动原因：保底续期间隔由每天改为每 8 小时。
 func oauthTokenNeedsRefresh(record authRecord, now time.Time) bool {
 	// 1. 没有 refresh_token 的凭据无法续期，只能提示重新授权。
 	if strings.TrimSpace(record.RefreshToken) == "" {
 		return false
 	}
-	// 2. 距上次续期满 24 小时即主动续期，保证每天至少续期一次。
+	// 2. 距上次续期满 8 小时即主动续期，保证每 8 小时至少续期一次。
 	if refreshedAt := parseOAuthTime(record.RefreshedAt); !refreshedAt.IsZero() &&
 		now.Sub(refreshedAt) >= oauthRefreshDailyInterval {
 		return true
