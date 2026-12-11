@@ -231,7 +231,7 @@ func (m *Manager) handleRefresh(req pluginapi.ManagementRequest) map[string]any 
 		okCount++
 	}
 	// 1. 刷新完成后统一落盘一次，避免逐账号写盘放大 IO。
-	if err := persistPanelSnapshot(); err != nil {
+	if err := persistPanelSnapshot(nil); err != nil {
 		debugTrace("panel refresh persist failed err=%v", err)
 	}
 	return map[string]any{"ok": true, "refreshed": okCount, "failed": failed}
@@ -258,7 +258,7 @@ func (m *Manager) handleTest(req pluginapi.ManagementRequest) map[string]any {
 	panelCache.test[target.AuthIndex] = &result
 	panelCache.mu.Unlock()
 	// 1. 探活结果一并落盘，重启后仍能看到最近一次检查时间。
-	if err := persistPanelSnapshot(); err != nil {
+	if err := persistPanelSnapshot(nil); err != nil {
 		debugTrace("panel test persist failed err=%v", err)
 	}
 	return map[string]any{"ok": result.OK, "result": result}

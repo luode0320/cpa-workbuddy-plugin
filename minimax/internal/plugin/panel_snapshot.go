@@ -195,10 +195,10 @@ func newerTestResult(candidate, current *testResult) bool {
 // persistPanelSnapshot 把内存镜像与磁盘按账号键合并后原子写回。
 // 合并按取回时刻取新者：磁盘有、内存没有的条目保留下来；两边都有时取更新者，
 // 避免多实例并存时用旧数据覆盖新数据。临时名带 pid 与纳秒防止并发写者互删。
-// [参数] 无。
+// [参数] live：宿主当前仍存在的账号索引集合；为 nil 表示不剔除（调用方拿不到全量清单时）。
 // [返回] 写盘错误；成功返回 nil。
-// 最近修改时间：2026-12-12 00:40:00；改动原因：新增，持久化面板数据供跨重启读取。
-func persistPanelSnapshot() error {
+// 最近修改时间：2026-12-12 01:20:00；改动原因：增加 live 剔除，宿主已删除的账号不再被写回。
+func persistPanelSnapshot(live map[string]struct{}) error {
 	path := panelSnapshotPath()
 	file := panelSnapshotFile{
 		Version:   panelSnapshotVersion,
@@ -210,6 +210,13 @@ func persistPanelSnapshot() error {
 		var disk panelSnapshotFile
 		if json.Unmarshal(raw, &disk) == nil && disk.Version == panelSnapshotVersion {
 			for authIndex, entry := range disk.Accounts {
+				// 1. 宿主已删除的账号不再保留：否则退役实例仍持有该键，
+				//    合并时会把已删账号写回磁盘。
+				if live != nil {
+					if _, ok := live[authIndex]; !ok {
+						continue
+					}
+				}
 				file.Accounts[authIndex] = entry
 			}
 		}
@@ -217,6 +224,11 @@ func persistPanelSnapshot() error {
 	// 2. 叠加内存镜像，缩短持锁时间；同键时只保留取回更新的一方。
 	panelCache.mu.Lock()
 	for authIndex, quota := range panelCache.quota {
+		if live != nil {
+			if _, ok := live[authIndex]; !ok {
+				continue
+			}
+		}
 		entry := file.Accounts[authIndex]
 		if newerQuotaSnapshot(quota, entry.Quota) {
 			entry.Quota = quota
@@ -224,6 +236,11 @@ func persistPanelSnapshot() error {
 		file.Accounts[authIndex] = entry
 	}
 	for authIndex, test := range panelCache.test {
+		if live != nil {
+			if _, ok := live[authIndex]; !ok {
+				continue
+			}
+		}
 		entry := file.Accounts[authIndex]
 		if newerTestResult(test, entry.Test) {
 			entry.Test = test
@@ -350,17 +367,23 @@ func (m *Manager) runPanelSnapshotTask() {
 		debugTrace("panel snapshot list failed err=%v", err)
 		return
 	}
+	live := make(map[string]struct{}, len(entries))
 	for _, entry := range entries {
-		// 1. 任务被取消时立即停止遍历，不继续打上游。
+		live[entry.AuthIndex] = struct{}{}
+	}
+	for _, entry := range entries {
+		// 1. 任务被取消时停止遍历，不继续打上游；已取回的部分仍要落盘，
+		// 否则账号数增长到单轮超时后，快照会长期写不进磁盘。
 		if ctx.Err() != nil {
 			debugTrace("panel snapshot canceled err=%v", ctx.Err())
-			return
+			break
 		}
 		if err := m.refreshQuota(ctx, entry); err != nil {
 			debugTrace("panel snapshot refresh failed index=%s err=%v", entry.AuthIndex, err)
 		}
 	}
-	if err := persistPanelSnapshot(); err != nil {
+	// 2. 落盘时按宿主当前账号清单剔除已删除的账号。
+	if err := persistPanelSnapshot(live); err != nil {
 		debugTrace("panel snapshot persist failed err=%v", err)
 	}
 }

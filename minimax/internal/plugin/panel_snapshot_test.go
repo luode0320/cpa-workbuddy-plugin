@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -65,7 +66,7 @@ func TestPanelSnapshotRoundTrip(t *testing.T) {
 	base := withTempPanelSnapshotDir(t)
 	resetPanelCacheForTest()
 	setPanelCacheForTest("idx-a", &quotaSnapshot{Credit: "1200", FetchedAt: "2026-12-11T12:00:00Z"}, &testResult{OK: true, At: "2026-12-11T12:00:00Z"})
-	if err := persistPanelSnapshot(); err != nil {
+	if err := persistPanelSnapshot(nil); err != nil {
 		t.Fatalf("persist: %v", err)
 	}
 	// 1. 落盘文件应含版本与账号数据。
@@ -122,7 +123,7 @@ func TestPanelSnapshotMergeKeepsDiskOnlyAccounts(t *testing.T) {
 	}
 	// 2. 内存里只有 A，落盘后 B 必须仍在。
 	setPanelCacheForTest("idx-a", &quotaSnapshot{Credit: "100", FetchedAt: "2026-12-11T12:00:00Z"}, nil)
-	if err := persistPanelSnapshot(); err != nil {
+	if err := persistPanelSnapshot(nil); err != nil {
 		t.Fatalf("persist: %v", err)
 	}
 	resetPanelCacheForTest()
@@ -160,7 +161,7 @@ func TestPanelSnapshotMergeKeepsNewerFetchTime(t *testing.T) {
 	}
 	// 2. 内存里是旧实例的旧数据，落盘后必须保留磁盘上的新值。
 	setPanelCacheForTest("idx-a", &quotaSnapshot{Credit: "old", FetchedAt: "2026-12-12T00:00:00Z"}, nil)
-	if err := persistPanelSnapshot(); err != nil {
+	if err := persistPanelSnapshot(nil); err != nil {
 		t.Fatalf("persist: %v", err)
 	}
 	resetPanelCacheForTest()
@@ -180,7 +181,7 @@ func TestDeletePanelSnapshotEntry(t *testing.T) {
 	resetPanelCacheForTest()
 	setPanelCacheForTest("idx-a", &quotaSnapshot{Credit: "100", FetchedAt: "2026-12-11T12:00:00Z"}, nil)
 	setPanelCacheForTest("idx-b", &quotaSnapshot{Credit: "200", FetchedAt: "2026-12-11T12:00:00Z"}, nil)
-	if err := persistPanelSnapshot(); err != nil {
+	if err := persistPanelSnapshot(nil); err != nil {
 		t.Fatalf("persist: %v", err)
 	}
 	if err := deletePanelSnapshotEntry("idx-a"); err != nil {
@@ -213,5 +214,57 @@ func TestPanelSnapshotCorruptFileTreatedAsEmpty(t *testing.T) {
 	quota, _ := getPanelCacheForTest("idx-a")
 	if quota != nil {
 		t.Fatalf("corrupt file should load as empty, got %+v", quota)
+	}
+}
+
+// TestBuildDashboardReadsQuotaFromDisk 验证打开面板直接读持久化数据：
+// 磁盘已有快照时，buildDashboard 返回的账号额度必须来自磁盘而非空。
+// [参数] t：测试上下文。
+// [返回] 无。
+// 最近修改时间：2026-12-12 01:20:00；改动原因：新增，锁定「打开面板读盘」这条核心路径。
+func TestBuildDashboardReadsQuotaFromDisk(t *testing.T) {
+	base := withTempPanelSnapshotDir(t)
+	resetPanelCacheForTest()
+	m, dir := panelFixture(t)
+	_ = dir
+	// 1. 先从磁盘写入一条快照：只认宿主真实存在的账号索引。
+	entries, err := m.minimaxAuthEntries(context.Background())
+	if err != nil {
+		t.Fatalf("list auth entries: %v", err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("panel fixture produced no auth entry")
+	}
+	authIndex := entries[0].AuthIndex
+	setPanelCacheForTest(authIndex, &quotaSnapshot{Credit: "4242", FetchedAt: "2026-12-12T01:00:00Z"}, nil)
+	if err := persistPanelSnapshot(nil); err != nil {
+		t.Fatalf("persist: %v", err)
+	}
+	// 2. 清空内存镜像后打开面板，额度必须仍能从磁盘读到。
+	resetPanelCacheForTest()
+	dashboard := m.buildDashboard()
+	if dashboard.Total == 0 {
+		t.Fatal("dashboard has no account")
+	}
+	found := false
+	for _, account := range dashboard.Accounts {
+		if account.AuthIndex != authIndex {
+			continue
+		}
+		found = true
+		if account.Quota == nil {
+			t.Fatalf("quota not read from disk: %+v", account)
+		}
+		if account.Quota.Credit != "4242" {
+			t.Fatalf("quota credit = %q, want the persisted value 4242", account.Quota.Credit)
+		}
+	}
+	if !found {
+		t.Fatalf("account %s not present in dashboard", authIndex)
+	}
+	// 3. 落盘文件应确实存在于 sidecar 路径。
+	path := filepath.Join(base, "data", defaultPanelSnapshotName)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("sidecar not written: %v", err)
 	}
 }
