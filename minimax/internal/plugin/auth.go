@@ -43,6 +43,12 @@ func credentialID(key string) string {
 	return authIDPrefix + hex.EncodeToString(digest[:])
 }
 
+// authParsePayload 是凭据文件字段加上可选的 provider 声明，供 ParseAuth 解析。
+type authParsePayload struct {
+	authRecord
+	Provider string `json:"provider"`
+}
+
 type authProvider struct{ cfg config.Config }
 
 var _ pluginapi.AuthProvider = authProvider{}
@@ -51,10 +57,7 @@ func (authProvider) Identifier() string { return ProviderID }
 
 func (p authProvider) ParseAuth(_ context.Context, req pluginapi.AuthParseRequest) (pluginapi.AuthParseResponse, error) {
 	debugTrace("auth parse request provider=%s file=%s raw_bytes=%d", req.Provider, req.FileName, len(req.RawJSON))
-	var raw struct {
-		authRecord
-		Provider string `json:"provider"`
-	}
+	var raw authParsePayload
 	if err := json.Unmarshal(req.RawJSON, &raw); err != nil {
 		if req.Provider == ProviderID {
 			return pluginapi.AuthParseResponse{}, fmt.Errorf("minimax auth record has invalid JSON")
@@ -66,6 +69,12 @@ func (p authProvider) ParseAuth(_ context.Context, req pluginapi.AuthParseReques
 	}
 	key := strings.TrimSpace(raw.APIKey)
 	if key == "" {
+		// OAuth 登录授权账号没有 API Key。宿主保存凭据（host.auth.save）时会先
+		// 调本方法解析，若这里按「缺少 api_key」拒绝，整次保存都会失败，
+		// 用户只能看到一句「宿主拒绝了该凭据」。
+		if token := strings.TrimSpace(raw.AccessToken); token != "" {
+			return p.parseOAuthRecord(req, raw, token)
+		}
 		return pluginapi.AuthParseResponse{}, fmt.Errorf("minimax auth record has no api key")
 	}
 	if raw.ID == "" {
@@ -80,6 +89,31 @@ func (p authProvider) ParseAuth(_ context.Context, req pluginapi.AuthParseReques
 		Provider: ProviderID, ID: raw.ID, FileName: req.FileName, Label: accountLabel(p.cfg, key, raw.Label, entry), StorageJSON: req.RawJSON,
 		// A file-level priority set through CPA still wins over this default.
 		Attributes: map[string]string{"api_key": key, "region": entry.Region, "key_type": entry.Type, "priority": strconv.Itoa(entry.Priority), "base_url": entry.BaseURL},
+	}}, nil
+}
+
+// parseOAuthRecord 把 OAuth 登录授权账号解析成宿主可登记的账号。
+// [参数] req：宿主解析请求；record：凭据文件字段；token：access_token。
+// [返回] Handled=true 的解析响应；区域非法时返回错误。
+// 最近修改时间：2026-12-11 15:40:00；改动原因：新增，OAuth 账号没有 API Key，此前被「缺少 api_key」判据挡在宿主保存之外。
+func (p authProvider) parseOAuthRecord(req pluginapi.AuthParseRequest, record authParsePayload, token string) (pluginapi.AuthParseResponse, error) {
+	region, ok := config.NormalizeRegion(orDefaultStr(record.Region, orDefaultStr(p.cfg.LoginRegion(), config.RegionCN)))
+	if !ok {
+		return pluginapi.AuthParseResponse{}, fmt.Errorf("minimax auth record has an unsupported region")
+	}
+	id := strings.TrimSpace(record.ID)
+	if id == "" {
+		id = oauthCredentialID(record.RealUserID, token)
+	}
+	label := orDefaultStr(record.Label, oauthAccountLabel(region, record.RealUserID))
+	debugTrace("auth parse handled oauth provider=%s file=%s id=%s region=%s token_length=%d", req.Provider, req.FileName, id, region, len(token))
+	return pluginapi.AuthParseResponse{Handled: true, Auth: pluginapi.AuthData{
+		Provider: ProviderID, ID: id, FileName: req.FileName, Label: label, StorageJSON: req.RawJSON,
+		Attributes: map[string]string{
+			"region":   region,
+			"key_type": config.KeyTypeOAuth,
+			"priority": strconv.Itoa(config.DefaultPriority[config.KeyTypeOAuth]),
+		},
 	}}, nil
 }
 
@@ -171,4 +205,15 @@ func defaultLabel(entry config.APIKey) string {
 		label += " CN"
 	}
 	return label
+}
+
+// isOAuthRecord 判断一个凭据是否是登录授权账号。
+// [参数] record：凭据记录。
+// [返回] true 表示该账号只有 access_token、没有 API Key。
+// 最近修改时间：2026-12-11 16:12:00；改动原因：新增，供额度刷新与账号检查分流授权账号。
+func isOAuthRecord(record authRecord) bool {
+	if strings.TrimSpace(record.KeyType) == config.KeyTypeOAuth {
+		return true
+	}
+	return strings.TrimSpace(record.APIKey) == "" && strings.TrimSpace(record.AccessToken) != ""
 }

@@ -139,6 +139,27 @@ func TestMaterializedRecordCarriesRegionTypeAndBaseURL(t *testing.T) {
 	}
 }
 
+// TestAuthParseAcceptsOAuthRecord 校验 OAuth 授权账号（无 api_key、有 access_token）
+// 能被解析成宿主账号：宿主 host.auth.save 会先调 ParseAuth，这里若拒绝，
+// 整次凭据保存都会失败，用户只能看到「宿主拒绝了该凭据」。
+func TestAuthParseAcceptsOAuthRecord(t *testing.T) {
+	record := `{"type":"minimax","id":"minimax-oauth-abc","label":"MiniMax Code CN","region":"cn","key_type":"oauth","access_token":"aaa.bbb.ccc","refresh_token":"rt","expires_at":"2026-12-11T08:00:00Z","real_user_id":"u-1"}`
+	parsed, err := parseRecord(t, config.Config{}, record)
+	if err != nil || !parsed.Handled {
+		t.Fatalf("oauth parse = %+v, %v", parsed, err)
+	}
+	if parsed.Auth.Attributes["key_type"] != config.KeyTypeOAuth || parsed.Auth.Attributes["region"] != config.RegionCN {
+		t.Fatalf("oauth attributes = %v", parsed.Auth.Attributes)
+	}
+	if parsed.Auth.ID != "minimax-oauth-abc" || parsed.Auth.Label != "MiniMax Code CN" {
+		t.Fatalf("oauth identity = %+v", parsed.Auth)
+	}
+	// 既没有 api_key 也没有 access_token 的记录仍然必须被拒绝。
+	if parsed, err := parseRecord(t, config.Config{}, `{"type":"minimax","region":"cn"}`); err == nil || parsed.Handled {
+		t.Fatalf("empty record accepted: %+v, %v", parsed, err)
+	}
+}
+
 func TestDiscoveryKeyPrefersAPIKey(t *testing.T) {
 	cfg := mustLoad(t, "api-keys:\n  - value: sk-cp-plan\n  - value: api-first\n    region: cn\n  - value: api-second\n")
 	if got := discoveryKey(cfg); got.Value != "api-first" || got.Region != "cn" {

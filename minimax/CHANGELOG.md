@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.2.4 (2026-12-11)
+
+### Fix - OAuth 授权确认后仍提示「宿主拒绝了该凭据」
+
+- **现象**：浏览器授权页已显示「授权已确认」，宿主 OAuth 弹窗仍报
+  `认证失败：保存登录凭据失败：宿主拒绝了该凭据`，授权账号一个都没落盘。
+- **根因**：宿主 `host.auth.save` 先把待保存的 JSON 交给插件 `ParseAuth` 解析并建索引，
+  解析报错就整次保存失败。`ParseAuth` 原先只认 `api_key`，遇到 OAuth 记录（`key_type=oauth`、
+  只有 `access_token`）直接返回 `minimax auth record has no api key`，于是宿主拒绝写入；
+  而 `HostBridge.AuthSave` 出于脱敏会把宿主错误折叠成一句「宿主拒绝了该凭据」，真因不可见。
+- **修复**：`ParseAuth` 增加 OAuth 分支，`access_token` 非空即按授权账号解析并回传
+  `region` / `key_type=oauth` / `priority`；既无 `api_key` 又无 `access_token` 的记录仍然拒绝。
+- **配套**：`config` 新增 `KeyTypeOAuth` 并在 `ResolveKeyType` 识别 `oauth`，凭据类型不再被
+  归一化成「即付即用」；面板徽章与汇总计数单列「授权账号」，`key_type=oauth` 的签到按钮恢复正常显示。
+- 测试：新增 `TestAuthParseAcceptsOAuthRecord`（OAuth 记录可解析、空记录仍拒绝）、
+  `TestResolveKeyTypeOAuthAndConfigRejects`（`oauth` 不进 `api-keys` 配置）。
+
+### Feat - 授权账号可查积分余额、可单独签到、可检查授权
+
+- **积分余额**：授权账号没有开放平台 API Key，额度刷新此前直接报「凭据文件不可读」，
+  面板只能显示「未查询」。现按 MiniMax Code 官方账号侧链路查询：
+  `POST /matrix/api/v1/commerce/get_membership_info`（网关 `agent.minimaxi.com` / `agent.minimax.io`）
+  取 `has_token_plan`、`op_group_id`、`token_plan_tier` 与积分余额
+  `op_credit_summary.total_remaining_amount`；再带 `X-Group-Id` 查
+  `GET https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains?business=Agent&device_platform=desktop`
+  得到 5 小时 / 每周剩余窗口。会员信息没给积分时用签到状态接口补齐，避免只剩一个「未查询」。
+- **单独签到**：`key_type=oauth` 被正确识别后，卡片上的「签到」按钮恢复显示，
+  与「全部签到」一致，只对授权账号生效、API Key 账号跳过。
+- **检查授权**：授权账号不走开放平台推理，卡片按钮由「探活」改为「检查授权」，
+  以签到状态接口验证登录是否仍然有效，并回显「今日已签到 / 今日可签到」。
+- 测试：新增 `TestFetchOAuthQuotaUsesAccountSideEndpoints`（账号侧端点、`X-Group-Id`、积分与额度窗口）、
+  `TestProbeOAuthAccountUsesSigninStatus`、`TestRefreshQuotaAcceptsOAuthRecordWithoutApiKey`。
+
 ## 0.2.3 (2026-12-11)
 
 ### Fix - 面板登录恢复可用，登录默认落到国内站

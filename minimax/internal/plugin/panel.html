@@ -272,7 +272,7 @@ function renderSummary(sum, total){
   const n = (v) => (typeof v === "number" ? v : 0);
   const items = [
     ["账号总数", n(total)], ["启用", n(sum.enabled)], ["停用", n(sum.disabled)],
-    ["订阅 Key", n(sum.subscription)], ["即付即用", n(sum.api)],
+    ["订阅 Key", n(sum.subscription)], ["即付即用", n(sum.api)], ["授权账号", n(sum.oauth)],
     ["区域 国际/中国", n(sum.global) + " / " + n(sum.cn)],
   ];
   document.getElementById("summary").innerHTML = items.map(([k, v]) =>
@@ -286,6 +286,13 @@ function renderQuota(q){
   if (q.tier_name) meta.push(esc(q.tier_name));
   meta.push(esc(fmtTime(q.fetched_at)));
   let html = '<div class="group"><div class="row"><span>额度</span><b>' + meta.join(" · ") + '</b></div>';
+  if (q.credit){
+    html += '<div class="row"><span>积分余额</span><b>' + esc(q.credit) +
+      (q.credit_note ? ' · ' + esc(q.credit_note) : "") + '</b></div>';
+  }
+  if (q.expires_at){
+    html += '<div class="row"><span>订阅到期</span><b>' + esc(fmtTime(q.expires_at)) + '</b></div>';
+  }
   if (q.groups && q.groups.length){
     for (const g of q.groups){
       html += '<div class="gname" style="margin-top:8px">' + esc(g.model || "MiniMax") + '</div>';
@@ -303,10 +310,13 @@ function renderQuota(q){
   return html + '</div>';
 }
 
-function renderTest(t){
+function renderTest(t, keyType){
   if (!t) return "";
+  const isOAuth = keyType === "oauth";
   const cls = t.ok ? "badge" : "badge err";
-  const text = t.ok ? "探活正常 " + (t.latency_ms || 0) + "ms" : "探活失败";
+  const text = t.ok
+    ? (isOAuth ? "授权有效 " : "探活正常 ") + (t.latency_ms || 0) + "ms"
+    : (isOAuth ? "检查失败" : "探活失败");
   return '<div class="row"><span>最近探活</span><span class="' + cls + '">' + esc(text) +
     (t.model ? ' · ' + esc(t.model) : '') + '</span></div>' +
     (t.message ? '<div class="row"><span>详情</span><b>' + esc(t.message) + '</b></div>' : "");
@@ -315,18 +325,19 @@ function renderTest(t){
 function renderCard(a){
   const regionBadge = '<span class="badge ' + (a.region === "cn" ? "cn" : "global") + '">' +
     esc(a.region_name || a.region || "") + '</span>';
-  const typeBadge = '<span class="badge stat-b">' +
-    (a.key_type === "subscription" ? "订阅" : "即付即用") + '</span>';
+  const typeLabel = a.key_type === "subscription" ? "订阅"
+    : (a.key_type === "oauth" ? "授权账号" : "即付即用");
+  const typeBadge = '<span class="badge stat-b">' + typeLabel + '</span>';
   const offBadge = a.disabled ? '<span class="badge off-b">已停用</span>' : "";
-  return '<div class="card' + (a.disabled ? " off" : "") + '" data-idx="' + esc(a.auth_index) + '">' +
+  return '<div class="card' + (a.disabled ? " off" : "") + '" data-idx="' + esc(a.auth_index) + '" data-type="' + esc(a.key_type) + '">' +
     '<h2><span>' + esc(a.label || a.name) + '</span><span>' + regionBadge + '</span></h2>' +
     '<div class="uid">' + esc(a.name) + (a.key_suffix ? ' · …' + esc(a.key_suffix) : '') + '</div>' +
     '<div class="row"><span>套餐类型</span><b>' + typeBadge + " " + offBadge + '</b></div>' +
     '<div class="row"><span>优先级</span><b>' + esc(a.priority) + '</b></div>' +
     (a.status ? '<div class="row"><span>状态</span><b>' + esc(a.status) + '</b></div>' : "") +
-    renderTest(a.test) + renderQuota(a.quota) +
+    renderTest(a.test, a.key_type) + renderQuota(a.quota) +
     '<div class="acts">' +
-      '<button class="sec" data-act="test">探活</button>' +
+      '<button class="sec" data-act="test">' + (a.key_type === "oauth" ? "检查授权" : "探活") + '</button>' +
       '<button class="sec" data-act="refresh">刷新额度</button>' +
       (a.key_type === "oauth" ? '<button class="sec" data-act="checkin">签到</button>' : '') +
       '<button class="sec" data-act="priority">调优先级</button>' +
@@ -368,8 +379,11 @@ document.getElementById("list").addEventListener("click", async (ev) => {
   btn.disabled = true;
   try {
     if (act === "test"){
+      const isOAuth = card.dataset.type === "oauth";
       const r = await api("/test", { auth_index: authIndex });
-      toast(r.ok ? "探活成功" : "探活失败：" + (r.error || (r.result && r.result.message) || ""));
+      toast(r.ok
+        ? (isOAuth ? "授权有效" : "探活成功")
+        : (isOAuth ? "检查失败：" : "探活失败：") + (r.error || (r.result && r.result.message) || ""));
     } else if (act === "checkin"){
       const r = await api("/checkin", { auth_index: authIndex });
       const first = (r.results || [])[0] || {};

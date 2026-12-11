@@ -46,11 +46,17 @@ type panelAccount struct {
 
 // quotaSnapshot 是一个账号最近一次成功查询到的额度。
 type quotaSnapshot struct {
-	Plan       string            `json:"plan,omitempty"`
-	TierName   string            `json:"tier_name,omitempty"`
-	Groups     []quotaGroupView  `json:"groups,omitempty"`
-	FetchedAt  string            `json:"fetched_at"`
-	Stale      bool              `json:"stale,omitempty"`
+	Plan      string           `json:"plan,omitempty"`
+	TierName  string           `json:"tier_name,omitempty"`
+	Groups    []quotaGroupView `json:"groups,omitempty"`
+	FetchedAt string           `json:"fetched_at"`
+	Stale     bool             `json:"stale,omitempty"`
+	// Credit 是授权账号的积分余额，例如 "1200"；空表示上游未返回。
+	Credit string `json:"credit,omitempty"`
+	// CreditNote 说明积分口径，例如「签到积分」。
+	CreditNote string `json:"credit_note,omitempty"`
+	// ExpiresAt 是授权账号的订阅到期时间，上行未返回时为空。
+	ExpiresAt string `json:"expires_at,omitempty"`
 }
 
 // quotaGroupView 是一个模型维度的额度窗口集合。
@@ -94,6 +100,7 @@ type dashboardCount struct {
 	Disabled     int `json:"disabled"`
 	Subscription int `json:"subscription"`
 	API          int `json:"api"`
+	OAuth        int `json:"oauth"`
 	CN           int `json:"cn"`
 	Global       int `json:"global"`
 }
@@ -167,9 +174,12 @@ func (m *Manager) buildDashboard() dashboardResponse {
 		} else {
 			resp.Summary.Enabled++
 		}
-		if account.KeyType == config.KeyTypeSubscription {
+		switch account.KeyType {
+		case config.KeyTypeSubscription:
 			resp.Summary.Subscription++
-		} else {
+		case config.KeyTypeOAuth:
+			resp.Summary.OAuth++
+		default:
 			resp.Summary.API++
 		}
 		if account.Region == config.RegionCN {
@@ -358,8 +368,20 @@ func (m *Manager) singleTarget(authIndex string) (pluginapi.HostAuthFileEntry, e
 }
 
 // refreshQuota 拉取一个账号的额度并写入缓存。
+// 授权账号没有 API Key，走账号侧额度链路；其余账号走开放平台按密钥鉴权的链路。
+// 最近修改时间：2026-12-11 16:14:00；改动原因：新增授权账号分支，此前一律报「凭据文件不可读」。
 func (m *Manager) refreshQuota(entry pluginapi.HostAuthFileEntry) error {
 	record := readAuthRecord(entry.Path)
+	if isOAuthRecord(record) {
+		snapshot, err := m.fetchOAuthQuota(context.Background(), record)
+		if err != nil {
+			return err
+		}
+		panelCache.mu.Lock()
+		panelCache.quota[entry.AuthIndex] = snapshot
+		panelCache.mu.Unlock()
+		return nil
+	}
 	if record.APIKey == "" {
 		return fmt.Errorf("凭据文件不可读")
 	}
@@ -401,12 +423,17 @@ func (m *Manager) refreshQuota(entry pluginapi.HostAuthFileEntry) error {
 }
 
 // probeAccount 对一个账号发起最小推理请求，用于面板探活。
+// 授权账号没有 API Key，改以签到状态接口检查登录是否有效。
+// 最近修改时间：2026-12-11 16:14:00；改动原因：新增授权账号分支，此前点「探活」只会得到「凭据文件不可读」。
 func (m *Manager) probeAccount(entry pluginapi.HostAuthFileEntry) testResult {
 	started := time.Now().UTC()
 	if entry.Disabled {
 		return testResult{OK: false, At: started.Format(time.RFC3339), Message: "账号已停用"}
 	}
 	record := readAuthRecord(entry.Path)
+	if isOAuthRecord(record) {
+		return m.probeOAuthAccount(record)
+	}
 	if record.APIKey == "" {
 		return testResult{OK: false, At: started.Format(time.RFC3339), Message: "凭据文件不可读"}
 	}

@@ -30,6 +30,9 @@ const (
 const (
 	KeyTypeSubscription = "subscription"
 	KeyTypeAPI          = "api"
+	// KeyTypeOAuth 是 OAuth 设备码登录授权账号；这类账号没有 API Key，
+	// 凭 access_token 走签到等授权接口，不参与 API Key 转发。
+	KeyTypeOAuth = "oauth"
 )
 
 // Usage-count semantics for the subscription remains endpoint. MiniMax
@@ -60,7 +63,7 @@ var DefaultQuotaEndpoints = []string{"/v1/token_plan/remains", "/v1/api/openplat
 
 // DefaultPriority ranks subscription keys above pay-as-you-go keys, so CPA
 // spends plan usage first and falls back to the balance while plans cool down.
-var DefaultPriority = map[string]int{KeyTypeSubscription: 1, KeyTypeAPI: 0}
+var DefaultPriority = map[string]int{KeyTypeSubscription: 1, KeyTypeAPI: 0, KeyTypeOAuth: 0}
 
 type ModelPrefix struct {
 	Enabled bool
@@ -215,7 +218,8 @@ func Load(yamlBytes []byte) (Config, error) {
 			}
 		}
 		keyType, ok := ResolveKeyType(value, k.Type)
-		if !ok {
+		// api-keys 代表真实 API Key；oauth 只出现在登录授权账号的凭据文件里。
+		if !ok || keyType == KeyTypeOAuth {
 			return Config{}, fmt.Errorf("api-keys[%d].type: must be %q or %q", i, KeyTypeSubscription, KeyTypeAPI)
 		}
 		baseURL := ""
@@ -303,6 +307,8 @@ func ResolveKeyType(key, declared string) (string, bool) {
 		return KeyTypeSubscription, true
 	case "api", "pay-as-you-go", "payg":
 		return KeyTypeAPI, true
+	case "oauth", "login", "device-code":
+		return KeyTypeOAuth, true
 	}
 	return "", false
 }

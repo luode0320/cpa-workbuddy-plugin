@@ -22,6 +22,17 @@ func requireErrContains(t *testing.T, err error, want string) {
 // later validation check.
 const withKey = "api-keys:\n  - value: sk-dummy\n"
 
+// TestResolveKeyTypeOAuthAndConfigRejects 校验 oauth 只出现在登录授权凭据文件里，
+// 不允许写进 api-keys 配置项（那里代表真实 API Key）。
+func TestResolveKeyTypeOAuthAndConfigRejects(t *testing.T) {
+	if got, ok := ResolveKeyType("", "oauth"); !ok || got != KeyTypeOAuth {
+		t.Fatalf("ResolveKeyType(oauth) = %q, %v", got, ok)
+	}
+	if _, err := Load([]byte("api-keys:\n  - value: sk-dummy\n    type: oauth\n")); err == nil {
+		t.Fatal("api-keys accepted type oauth")
+	}
+}
+
 func TestQuotaBaseURL(t *testing.T) {
 	for _, tc := range []struct {
 		name, yaml, region, override, want string
