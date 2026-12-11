@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.7 (2026-12-11)
+
+### Fix - 授权账号原生「支持的模型」弹窗发布内置模型
+
+- 拆分 `model.static` 与 `model.for_auth`：`model.static` 继续保持 keyless idle 空列表语义；
+  `model.for_auth` 按宿主下发的 AuthID 发布内置与声明模型。宿主 `adapters.go` 确认为
+  OAuth/Both scope 的插件逐账号调用 `ModelsForAuth` 并填 `AuthID`，本插件注册声明
+  `ExecutorModelScopeOAuth`，因此修复后授权账号原生「支持的模型」弹窗不再为空。
+- `handleModelsForAuth` 优先复用已有动态目录；keyless 空闲状态用 `m.cfg` 快照解析内置模型兜底，
+  不丢 `ModelPrefix` 等默认值；无 AuthID 时回退静态视图，兼容既有调用方。
+- 面板 `/models` 对所有账号统一返回 `inference:true` 与可选模型，移除误导性的
+  「授权账号不可推理」降级说明；旧前端兜底分支保留但不再触发。
+- 测试：新增 `TestModelForAuthPublishesBuiltinsKeyless`、`TestModelStaticKeylessStaysEmpty`，
+  改写 `TestHandleModelsOffersInferenceForOAuthAccount`。
+- 说明：本次只解决宿主弹窗模型来源；OAuth 账号真实推理端点协议仍在调试中。
+
 ## 0.2.6 (2026-12-11)
 
 ### Feat - 面板新增「测试模型」弹窗，顶部汇总精简为四项

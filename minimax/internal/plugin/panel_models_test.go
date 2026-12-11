@@ -11,10 +11,10 @@ import (
 )
 
 // 本文件覆盖面板「测试模型」弹窗的数据源 /models：
-// 授权账号没有推理能力，必须返回可读说明而不是空列表；API Key 账号应进入可测状态。
+// 所有账号（含授权账号）统一返回可选模型；缺少 auth_index 时返回错误。
 
-// TestHandleModelsExplainsOAuthAccount 校验授权账号返回不可推理说明。
-func TestHandleModelsExplainsOAuthAccount(t *testing.T) {
+// TestHandleModelsOffersInferenceForOAuthAccount 校验授权账号也返回可选模型。
+func TestHandleModelsOffersInferenceForOAuthAccount(t *testing.T) {
 	m, dir := panelFixture(t)
 	record := authRecord{
 		Type: ProviderID, ID: credentialID("access-token-panel"), Label: "MiniMax Code CN",
@@ -33,21 +33,23 @@ func TestHandleModelsExplainsOAuthAccount(t *testing.T) {
 		Method: http.MethodGet,
 		Query:  map[string][]string{"auth_index": {"idx-" + name}},
 	})
-	if got["ok"] != true {
-		t.Fatalf("ok = %v, want true", got["ok"])
-	}
-	if got["inference"] != false {
-		t.Fatalf("inference = %v, want false", got["inference"])
+	if got["ok"] != true || got["inference"] != true {
+		t.Fatalf("result = %+v, want ok and inference true", got)
 	}
 	models, ok := got["models"].([]string)
-	if !ok || len(models) != 0 {
-		t.Fatalf("models = %v, want empty []string", got["models"])
+	if !ok || len(models) == 0 {
+		t.Fatalf("models = %v, want non-empty []string for oauth account", got["models"])
 	}
-	if reason, _ := got["reason"].(string); reason != oauthNoInferenceNote {
-		t.Fatalf("reason = %q, want %q", reason, oauthNoInferenceNote)
+	found := false
+	for _, model := range models {
+		if model == "MiniMax-M3" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("models = %v, want built-in MiniMax-M3", models)
 	}
 }
-
 // TestHandleModelsOffersInferenceForApiKeyAccount 校验 API Key 账号进入可测状态。
 func TestHandleModelsOffersInferenceForApiKeyAccount(t *testing.T) {
 	m, _ := panelFixture(t)

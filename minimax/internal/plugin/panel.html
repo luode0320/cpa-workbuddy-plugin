@@ -406,7 +406,7 @@ async function load(){
 
 // ---------- 测试模型弹窗 ----------
 // 卡片「测试模型」→ GET /models 拉该账号可选模型 → 点模型 → POST /test 发起一次真实推理。
-// 登录授权账号没有推理能力（服务端只接受开放平台 API Key），弹窗内如实说明并提供「检查授权状态」。
+// 所有账号统一从 /models 拉取可选模型并点选测试。
 let pendingTestIndex = "";
 
 function openTestModal(authIndex, keyType, who){

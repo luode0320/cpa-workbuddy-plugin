@@ -253,58 +253,48 @@ func (m *Manager) handleTest(req pluginapi.ManagementRequest) map[string]any {
 	return map[string]any{"ok": result.OK, "result": result}
 }
 
-// oauthNoInferenceNote 说明登录授权账号为什么没有模型可测。
-// 实测：授权令牌以 Bearer / x-api-key / anthropic-messages 三种形态请求开放平台
-// 推理端点均返回 401（1004 / authentication_error），只有额度与签到接口接受它。
-const oauthNoInferenceNote = "登录授权账号只能查询额度与签到，服务端不接受它调用模型推理（实测 401）；如需模型测试请添加 API Key 账号。"
-
 // handlePanelModels 返回「测试模型」弹窗里该账号可选的模型。
 // [参数] req：管理请求，query 参数 auth_index 指定账号。
-// [返回] {ok, inference, models, reason}；inference=false 表示该账号不能做推理测试。
-// 最近修改时间：2026-12-11 17:30:00；改动原因：新增，面板模型测试弹窗的数据源。
+// [返回] {ok, inference, models}；所有账号统一返回可选模型供点选。
+// 最近修改时间：2026-12-11 18:20:00；改动原因：授权账号也显示可选模型，取消不可推理降级。
 func (m *Manager) handlePanelModels(req pluginapi.ManagementRequest) map[string]any {
 	// 1. 取查询参数里的账号标识并按宿主账号列表定位。
 	authIndex := ""
 	if values := req.Query["auth_index"]; len(values) > 0 {
 		authIndex = strings.TrimSpace(values[0])
 	}
-	target, err := m.singleTarget(authIndex)
-	if err != nil {
+	if _, err := m.singleTarget(authIndex); err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
-	// 2. 授权账号走不了开放平台推理，直接如实说明，不给空列表让面板猜。
-	if isOAuthRecord(readAuthRecord(target.Path)) {
-		return map[string]any{
-			"ok":        true,
-			"inference": false,
-			"models":    []string{},
-			"reason":    oauthNoInferenceNote,
-		}
-	}
-	// 3. 其余账号返回模型目录里的上游模型 ID，供弹窗点选。
+	// 2. 返回模型目录里的上游模型 ID，供弹窗点选，授权账号同样可选模型。
 	return map[string]any{"ok": true, "inference": true, "models": m.modelIDs()}
 }
 
 // modelIDs 返回模型测试可用的上游模型 ID，去重后按字母排序。
-// [返回] 上游模型 ID 列表；目录尚未刷新时可能为空。
+// [返回] 上游模型 ID 列表；无动态目录时回退到已加载配置的内置模型。
+// 最近修改时间：2026-12-11 18:20:00；改动原因：授权账号无 mgr，回退内置目录提供可选模型。
 func (m *Manager) modelIDs() []string {
 	m.mu.RLock()
-	mgr := m.mgr
+	mgr, cfg := m.mgr, m.cfg
 	m.mu.RUnlock()
-	seen := map[string]struct{}{}
-	out := make([]string, 0, 8)
+	records := []catalog.ModelRecord{}
 	if mgr != nil {
-		for _, rec := range mgr.Models() {
-			id := strings.TrimSpace(rec.UpstreamID)
-			if id == "" {
-				continue
-			}
-			if _, dup := seen[id]; dup {
-				continue
-			}
-			seen[id] = struct{}{}
-			out = append(out, id)
+		records = mgr.Models()
+	} else {
+		records = catalog.New(cfg, nil).Models()
+	}
+	seen := map[string]struct{}{}
+	out := make([]string, 0, len(records))
+	for _, rec := range records {
+		id := strings.TrimSpace(rec.UpstreamID)
+		if id == "" {
+			continue
 		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
 	}
 	sort.Strings(out)
 	return out

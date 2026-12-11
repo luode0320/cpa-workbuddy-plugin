@@ -119,8 +119,10 @@ func (m *Manager) HandleCall(method string, request []byte) (resp []byte, err er
 	switch method {
 	case pluginabi.MethodPluginRegister, pluginabi.MethodPluginReconfigure:
 		return m.handleLifecycle(request)
-	case pluginabi.MethodModelStatic, pluginabi.MethodModelForAuth:
+	case pluginabi.MethodModelStatic:
 		return m.handleModels()
+	case pluginabi.MethodModelForAuth:
+		return m.handleModelsForAuth(request)
 	case pluginabi.MethodPluginQuiesce:
 		return m.handleQuiesce(false)
 	case pluginabi.MethodPluginShutdown:
@@ -491,32 +493,69 @@ func (m *Manager) materializeAuthRecords(ctx context.Context, cfg config.Config)
 	return nil
 }
 
-// handleModels implements model.static / model.for_auth (FR-003): the last
-// good catalog snapshot mapped to wire ModelInfos; empty catalog yields an
-// empty slice, not an error.
+// handleModels 实现 model.static：返回上一次成功的模型快照。
+// keyless idle 不发布模型，保持既有空语义。
+// [返回] 成功 envelope，空目录返回空列表。
+// 最近修改时间：2026-12-11 18:10:00；改动原因：拆分 model.static 与 model.for_auth。
 func (m *Manager) handleModels() ([]byte, error) {
 	m.mu.RLock()
 	mgr := m.mgr
 	m.mu.RUnlock()
-	models := make([]pluginapi.ModelInfo, 0)
+	var records []catalog.ModelRecord
 	if mgr != nil {
-		for _, rec := range mgr.Models() {
-			models = append(models, pluginapi.ModelInfo{
-				ID:                        rec.PublicID,
-				Object:                    "model",
-				OwnedBy:                   ProviderID,
-				DisplayName:               rec.DisplayName,
-				Description:               rec.Description,
-				ContextLength:             rec.ContextLimit,
-				MaxCompletionTokens:       rec.OutputLimit,
-				SupportedInputModalities:  rec.InputModes,
-				SupportedOutputModalities: rec.OutputModes,
-				Thinking:                  rec.Thinking,
-				UserDefined:               rec.UserDefined,
-			})
-		}
+		records = mgr.Models()
 	}
-	return okEnvelope(pluginapi.ModelResponse{Provider: ProviderID, Models: models}), nil
+	return okEnvelope(pluginapi.ModelResponse{Provider: ProviderID, Models: modelInfosFromRecords(records)}), nil
+}
+
+// handleModelsForAuth 实现 model.for_auth：按请求账号发布内置与声明模型，
+// 宿主据此把模型登记到该 AuthID，原生「支持的模型」弹窗才有可选模型。
+// [参数] request：宿主账号级模型请求（含 AuthID）。
+// [返回] 成功 envelope；无 AuthID 时回退静态视图，解析失败时返回空列表。
+// 最近修改时间：2026-12-11 19:00:00；改动原因：优先复用动态目录，keyless 时用已加载配置兜底供授权账号弹窗显示。
+func (m *Manager) handleModelsForAuth(request []byte) ([]byte, error) {
+	var req pluginapi.AuthModelRequest
+	if err := json.Unmarshal(request, &req); err != nil {
+		return okEnvelope(pluginapi.ModelResponse{Provider: ProviderID, Models: []pluginapi.ModelInfo{}}), nil
+	}
+	if strings.TrimSpace(req.AuthID) == "" {
+		return m.handleModels()
+	}
+	m.mu.RLock()
+	mgr, cfg := m.mgr, m.cfg
+	m.mu.RUnlock()
+	// 有动态目录时沿用它；无 key 空闲状态下用已加载配置解析内置与声明模型，供授权账号弹窗显示。
+	records := []catalog.ModelRecord{}
+	if mgr != nil {
+		records = mgr.Models()
+	} else {
+		records = catalog.New(cfg, nil).Models()
+	}
+	return okEnvelope(pluginapi.ModelResponse{Provider: ProviderID, Models: modelInfosFromRecords(records)}), nil
+}
+
+// modelInfosFromRecords 把归一化目录记录映射为宿主模型信息。
+// [参数] records：可路由的目录记录，nil 表示无模型。
+// [返回] 映射后的模型信息，始终返回非 nil 切片。
+// 最近修改时间：2026-12-11 18:10:00；改动原因：从 handleModels 抽出供两条路径复用。
+func modelInfosFromRecords(records []catalog.ModelRecord) []pluginapi.ModelInfo {
+	models := make([]pluginapi.ModelInfo, 0, len(records))
+	for _, rec := range records {
+		models = append(models, pluginapi.ModelInfo{
+			ID:                        rec.PublicID,
+			Object:                    "model",
+			OwnedBy:                   ProviderID,
+			DisplayName:               rec.DisplayName,
+			Description:               rec.Description,
+			ContextLength:             rec.ContextLimit,
+			MaxCompletionTokens:       rec.OutputLimit,
+			SupportedInputModalities:  rec.InputModes,
+			SupportedOutputModalities: rec.OutputModes,
+			Thinking:                  rec.Thinking,
+			UserDefined:               rec.UserDefined,
+		})
+	}
+	return models
 }
 
 // Work admission and cancellation share one lock: after quiescing is set,
