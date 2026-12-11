@@ -21,14 +21,23 @@
 
 ## 项目概况
 
-- **当前会话（2026-12-12 01:30 - ）：Codex 走我们渠道「慢」的持续监控与根因定位（只读生产取证，未改生产、未改插件代码）**：
+- **当前会话（2026-12-12 02:10 - ）：minimax-provider 0.2.12（补续期重试用例）+ 发布链两处缺陷修复**：
+  - **registry 历史版本被误裁（已修）**：0.2.11 发布时自写脚本按「只保留最新」重建 `versions`，把 `minimax-provider` 原有 8 条历史版本（0.2.3~0.2.10）全部删掉，`git diff f5600a1..f56fff2` 显示 `-333` 行。宿主按 `versions` 回滚/装旧版会失败。修复 commit `8c85ebe`（恢复 0.2.3~0.2.9）+ `f7a573f`（补回 0.2.10），远端现已 10 条：0.2.12/0.2.11/0.2.10/0.2.3~0.2.9。
+  - **假发布判据补齐（已验）**：本地下载 Release `minimax-provider_0.2.11_linux_amd64.zip` 解包 `.so` sha256 = `507c76ff…1eaa52d4`，与生产落盘 `.so` 完全一致 ⇒ 排除「换文件名/假发布」。0.2.12 同样验：zip 内 `.so` = 生产 `3196ee9b…dac945`。
+  - **续期重试用例（0.2.12）**：0.2.11 的 401/403 续期重试此前**无任何用例覆盖**，新增 `oauth_retry_test.go` 三条用例锁定「403→续期→新令牌重发一次成功」「续期被拒不再用旧令牌重发」「续期端点与推理端点分开计数」。踩坑：续期去重缓存按凭据 ID 全局共享，续期失败用例必须用独立凭据 ID，否则命中上一条用例缓存，出现「没有真实重试」的假通过。
+  - **发布**：代码 commit `c0ac45d` → tag `minimax-provider-v0.2.12` → CI run 48847600914（Test (minimax) success、Release success）→ 仅 4 平台（darwin/amd64 本次被 cancel，与 darwin/arm64 长期缺 runner 同因，无 darwin 产物）→ registry commit `3b33a7d` → 生产 install?version=0.2.12 200 `restart_required=false` → `hot reloaded active_version=0.2.12 retired_version=0.2.11`，容器 `RestartCount=0` 未重启。
+  - **0.2.12 生产真机验收**：`/v1/chat/completions` 200（base_resp.status_code=0、usage 含 thinking_tokens 31）；流式 200 完整 SSE（24 条 data:）；`/v1/messages` 200（stop_reason=end_turn）；`/v1/messages/count_tokens` 200 `{"input_tokens":204}`。
+  - **仍未定位**：`/v1/responses` 实测 400 `invalid params`（非 401/403，与令牌无关），未确认是插件协议转换缺陷还是该网关不支持 Responses，本轮未改。
+  - **Git 推送通道异常**：`ssh://git@ssh.github.com:443` 被本地网络中断（`Connection closed by 198.18.0.30`），HTTPS 推送首包也常 `curl 52`，需重试 1~4 次才成功；临时用 `git -c url.https://github.com/.insteadOf=ssh://git@ssh.github.com:443/ push origin HEAD:refs/heads/main`。`origin` 的 SSH 地址未改动。
+
+- **历史会话（2026-12-12 01:30 - 02:10）：Codex 走我们渠道「慢」的持续监控与根因定位（只读生产取证，未改生产、未改插件代码）**：
   - **报单**：Codex 用我们渠道（CPA 网关 `api.luode.vip/v1`，Codex 侧 `wire_api=responses`）的模型非常慢，同模型其他 agent 不慢。
   - **结论（已证伪「模型慢」）**：严格同条件（同模型 `deepseek-v4.1-flash`、同输入档 150~300k、只看成功请求）TTFT Codex p50=2465ms vs header:1 p50=2278ms，仅差 8~20%；归一化 ms/1k input 互有高低。模型/上游/prefill 假设排除。
   - **真凶**：用户感知的「慢」是 **Codex 请求被会话亲和钉到 `traework-provider` 后 93.3% 的 HTTP 200 + 0token 空响应，触发客户端 1~2 秒一次无限重试**。决定性 2x2 证据（12-11 07:00-09:00 同窗）：同 traework 通道 Codex 357 条请求空响应 333 条（93.3%）、clientreq 222 条仅 1 条（0.5%）；同 Codex 走 workbuddy 通道 164 条空响应 0 条。风暴会话 `codex:01a262dc` 07 点一小时失败 229 次。单条空响应 latency 仅 1~4s，是重试累积放大成「非常慢」。
-  - **代码级候选机制（未证实）**：workbuddy-provider 有 `role_normalize.go`（developer→system，1.0.2 修 11128，生产 v1.1.0 生效）而 traework-provider 无此归一化，traework `executor.go:259-289` 有「200 承载 11128 event:error 帧」分支——这是候选解释。但风暴时段 CPA 容器日志无任何 11128/event:error 记录（近 30h 精确匹配为 0），因果链**未被日志证实**，不得当作结论。
+  - **代码级根因（2026-12-12 深挖坐实）**：Codex 用 `wire_api=responses`、system prompt 以 `developer` 角色发出（一手抓包 `analysis/tmp/v_orig.json` / `codex_trace.log`）；traework `stream.go:1283 toTraeMessages` 把 role 原样透传、`policy.go:360` 把 developer 判合法，**全链路缺 workbuddy 特有的 `normalizeDeveloperRoleInPlace`**（developer→system）。12-03 一手 A/B：developer→`400/11128`、仅改 system→`response.completed` 成功（out.txt/out2.txt）。12-11 风暴错误文案换成 `We're sorry, the param is invalid`（48h 666 次、全 deepseek-v4.1-flash；精确计数 `code:11128`=0、`unapproved channel`=0），被 `isRequestShapeErrorBody` 判为不换号快速失败→客户端无限重试。决定性交叉：333 条失败全来自同一会话 `codex:01a262dc`、换遍 29 账号全败，同期另两会话同模型同通道 24 条全成功且与失败 auth_index 有交集⇒账号/模型/provider 全排除，唯一因子是请求体 developer 角色。日志口径纠错：SSE event:error 在日志里是 `err=upstream 200: <正文>`、无 event:error 字面量，上一轮 grep event:error=0 是错误口径。修复路径明确（移植 developer→system 归一化），属代码改动+发布，本轮未实施。
   - **口径陷阱**：feed 的 `source` 是 API key 来源、不能区分客户端；唯一可靠字段是 `session_key` 前缀（`codex:` / `clientreq:` / `header:`）。12-02/12-03 的 2904 次 400 为整百倍数测试探针，非真实流量。
   - **产物**：生产取证脚本与导出 feed 已全部清理（服务器 /tmp 与本地 `.tmp-*`）；知识库新增《Codex渠道慢的真实根因-traework空响应重试风暴非模型慢》并挂载「插件体系与扩展架构」MOC。
-  - **仍未做（需用户裁定）**：把 workbuddy 的 developer→system 归一化移植到 traework 从而消除空响应风暴，属代码改动+发布，本轮仅定位未实施。
+  - **仍未做**：用户本轮明确选择「深挖代码级根因」而非建定时监控，根因已坐实；把 developer→system 归一化移植到 traework 消除空响应风暴属代码改动+发布，未获实施授权，本轮仅定位未改码。持续监控（cron）机制仍未落地，按用户选择暂缓。
 
 - **当前会话（2026-12-12 00:40 - 01:30）：minimax-provider 0.2.9/0.2.10：面板数据持久化，打开面板直读落盘快照，已发布并热重载**：
   - **需求**：用户「面板数据，例如授权时间，积分等信息都应该参考 workbuddy 一样持久化，打开面板直接从持久化数据中读取就行」。
