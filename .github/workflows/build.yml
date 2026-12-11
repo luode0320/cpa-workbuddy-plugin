@@ -432,7 +432,11 @@ jobs:
         (github.event.inputs.allow_partial == 'true' &&
           needs.build.result != 'skipped' &&
           needs.build-cross.result != 'skipped') ||
-        (needs.build.result == 'success' && needs.build-cross.result == 'success')
+        (needs.build.result == 'success' && needs.build-cross.result == 'success') ||
+        (startsWith(github.ref, 'refs/tags/') &&
+          (needs.build.result == 'success' || needs.build-cross.result == 'success') &&
+          (needs.build.result == 'success' || needs.build.result == 'cancelled') &&
+          (needs.build-cross.result == 'success' || needs.build-cross.result == 'cancelled'))
       ) &&
       (
       (github.event_name == 'workflow_dispatch' && github.event.inputs.version != '') ||
@@ -523,6 +527,7 @@ jobs:
           merge-multiple: true
 
       - name: Assemble checksums.txt (this plugin only)
+        id: assemble
         env:
           PLUGIN: ${{ steps.meta.outputs.plugin }}
           VERSION: ${{ steps.meta.outputs.version }}
@@ -542,8 +547,11 @@ jobs:
             test -f "out/${PLUGIN}_${VERSION}_${t}.zip" || MISSING="${MISSING} ${t}"
           done
           if [ -n "${MISSING}" ]; then
+            echo "missing=${MISSING# }" >> "$GITHUB_OUTPUT"
             if [ "${{ github.event.inputs.allow_partial }}" = "true" ]; then
               echo "WARN partial release: missing${MISSING} (allow_partial=true)"
+            elif [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+              echo "WARN partial release: missing${MISSING} (tag build; cancelled runner tolerated)"
             else
               echo "missing platform artifacts:${MISSING}"; exit 1
             fi
@@ -570,6 +578,7 @@ jobs:
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          MISSING: ${{ steps.assemble.outputs.missing }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.meta.outputs.tag }}
           PLUGIN: ${{ steps.meta.outputs.plugin }}
@@ -600,6 +609,11 @@ jobs:
             minimax-provider)      DISPLAY="MiniMax Provider" ;;
           esac
           TITLE="${DISPLAY:-$PLUGIN} v${VERSION}"
+          # 缺失平台只在个别平台被 runner 取消时出现，写进 notes，避免读者按 6 平台理解本次资产。
+          MISSING_NOTE=""
+          if [ -n "${MISSING:-}" ]; then
+            MISSING_NOTE="> **本次缺失平台**：${MISSING}（runner 不可用，未产出资产）"
+          fi
           # tag 由 gh release create 自动创建（指向当前提交）。
           # 不在这里 git tag + git push：默认 GITHUB_TOKEN 没有 workflows 权限，
           # 只要当前提交改过 .github/workflows/ 就会 push 被拒
@@ -622,6 +636,8 @@ jobs:
           | \`${PLUGIN}_${VERSION}_windows_amd64.zip\` | \`${PLUGIN}.dll\` |
           | \`${PLUGIN}_${VERSION}_windows_arm64.zip\` | \`${PLUGIN}.dll\` |
           | \`checksums.txt\` | SHA256 of zips |
+
+          ${MISSING_NOTE}
 
           ### Manual install (linux/amd64 example)
           \`\`\`bash
