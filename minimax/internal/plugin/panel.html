@@ -288,11 +288,16 @@ function pct(v){
   return Math.max(0, Math.min(100, n));
 }
 
+// 后端一律返回 UTC（RFC3339，带 Z），这里统一换算成浏览器本地时区，
+// 并在括号里补回 UTC 原值：缺少时区标注时，"07:17:44" 会被误读成"已过期"，
+// 实际北京时间晚上 7 点才到期（生产 2026-12-12 实测的误判来源）。
 function fmtTime(iso){
   if (!iso) return "";
   const d = new Date(iso);
   if (isNaN(d.getTime())) return "";
-  return d.toLocaleString("zh-CN", { hour12: false });
+  const local = d.toLocaleString("zh-CN", { hour12: false });
+  const utc = d.toISOString().slice(0, 19).replace("T", " ") + " UTC";
+  return local + "（" + utc + "）";
 }
 
 function esc(s){

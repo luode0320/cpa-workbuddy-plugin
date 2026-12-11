@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.13 (2026-12-12)
+
+### Fix - 面板时间字段缺少时区标注，令牌到期被误读成"已过期"
+
+- 根因：后端 `token_expires_at` / `quota.fetched_at` / `modtime` 一律返回 UTC（RFC3339 带 Z），
+  面板 `fmtTime` 虽已走 `toLocaleString` 换算本地时区，但界面上没有任何时区标注，
+  北京用户看到 `2026/12/12 07:17:44` 会与 UTC 原值 `2026-12-11T23:17:44Z` 混淆，
+  误判为"到期时间已过去、账号却仍 active"（2026-12-12 02:41 实测，实际还剩 4h36m）。
+- 修复：`fmtTime` 保持本地时区渲染，并在括号内补出 UTC 原值，例如
+  `2026/12/12 07:17:44（2026-12-11 23:17:44 UTC）`；覆盖令牌到期、订阅到期、额度刷新时间与页面更新时间。
+- 后端返回契约不变（仍为 UTC RFC3339），只在渲染层补标注。
+- 新增用例：`TestPanelTimeRendersLocalZoneWithUTCNote` 锁住渲染约束，
+  `TestPanelTimeFormatterOutput` 用 Node 实跑面板 `fmtTime` 断言输出形态与空/非法输入。
 ## 0.2.12 (2026-12-12)
 
 ### Test - 补齐授权账号令牌续期重试的用例覆盖

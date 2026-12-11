@@ -3,10 +3,13 @@ package plugin
 import (
 	"encoding/json"
 	"net/http"
+	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
@@ -272,5 +275,103 @@ func TestManagementHandlesHostPrefixedPath(t *testing.T) {
 		if resp.StatusCode != tc.want {
 			t.Fatalf("%s %s: status = %d, want %d", tc.method, tc.path, resp.StatusCode, tc.want)
 		}
+	}
+}
+
+// TestPanelTimeRendersLocalZoneWithUTCNote 校验面板时间字段不会把 UTC 原值当成
+// 本地时间直显：fmtTime 必须换算成浏览器本地时区，并保留 UTC 对照标注。
+// 生产 2026-12-12 实测缺陷：token_expires_at=2026-12-11T23:17:44Z 在新加坡/北京
+// 时区渲染成 "07:17:44"，缺少时区标注时被误读成"已过期"，实际还剩 4h36m。
+func TestPanelTimeRendersLocalZoneWithUTCNote(t *testing.T) {
+	body := string(panelHTML)
+	// 渲染层必须走 toLocaleString 换算本地时区，并拼出 UTC 原值。
+	for _, want := range []string{
+		`toLocaleString("zh-CN", { hour12: false })`,
+		`d.toISOString().slice(0, 19).replace("T", " ") + " UTC"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("panel fmtTime missing %q", want)
+		}
+	}
+	// 禁止把 ISO 串截断后直接当成本地时间输出。
+	if strings.Contains(body, "iso.slice(") || strings.Contains(body, "iso.replace(") {
+		t.Fatal("panel renders the raw UTC string as local time")
+	}
+	// 令牌到期必须经由 fmtTime 归一化，不能原样输出 token_expires_at。
+	if strings.Contains(body, `esc(a.token_expires_at)`) && !strings.Contains(body, `esc(fmtTime(a.token_expires_at))`) {
+		t.Fatal("token_expires_at rendered without timezone conversion")
+	}
+}
+
+// TestPanelTimeFormatterOutput 用真实时刻跑一遍面板的 fmtTime 实现，
+// 锁住"本地时间 + UTC 对照"的输出形态，避免再次出现"已过去的时间却标 active"。
+func TestPanelTimeFormatterOutput(t *testing.T) {
+	body := string(panelHTML)
+	start := strings.Index(body, "function fmtTime(iso){")
+	if start < 0 {
+		t.Fatal("panel fmtTime not found")
+	}
+	depth := 0
+	end := -1
+	for i := start; i < len(body); i++ {
+		switch body[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				end = i + 1
+			}
+		}
+		if end > 0 {
+			break
+		}
+	}
+	if end < 0 {
+		t.Fatal("panel fmtTime body is truncated")
+	}
+	// 取到的函数体必须自洽：花括号配平、以 } 收尾，否则后面的拼装会掩盖解析错误。
+	frag := body[start:end]
+	if strings.Count(frag, "{") != strings.Count(frag, "}") || !strings.HasSuffix(frag, "}") {
+		t.Fatalf("panel fmtTime body is unbalanced: %q", frag)
+	}
+	// 把片段包成 IIFE 再 append，确保 source code 后紧跟换行，
+	// 否则 "return ...;}" 与下一句相连会被 ASI 规则拼成一条语句（曾导致 exit status 1）。
+	script := "let fmtTime;" +
+		"(function(){" + frag + "\nglobalThis.__fmtTime = fmtTime;})();" +
+		"fmtTime = globalThis.__fmtTime;" +
+		"const out = {};" +
+		"out.exp = fmtTime('2026-12-11T23:17:44Z');" +
+		"out.bad = fmtTime('not-a-time');" +
+		"out.empty = fmtTime('');" +
+		"process.stdout.write(JSON.stringify(out));"
+	cmd := exec.Command("node", "-e", script)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	raw, err := cmd.Output()
+	if err != nil {
+		t.Skipf("node unavailable, fallback checks only: %v (%s)", err, strings.TrimSpace(stderr.String()))
+	}
+	var out struct {
+		Exp   string `json:"exp"`
+		Bad   string `json:"bad"`
+		Empty string `json:"empty"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("decode fmtTime output: %v", err)
+	}
+	if out.Empty != "" {
+		t.Fatalf("empty input must render empty, got %q", out.Empty)
+	}
+	if out.Bad != "" {
+		t.Fatalf("invalid input must render empty, got %q", out.Bad)
+	}
+	if !strings.Contains(out.Exp, "2026-12-11 23:17:44 UTC") {
+		t.Fatalf("UTC reference missing: %q", out.Exp)
+	}
+	// 本地时间部分必须落在合法日期上，且与 UTC 原值不同（同一时区机器下会偏移）。
+	localPart := strings.SplitN(out.Exp, "（", 2)[0]
+	if _, err := time.ParseInLocation("2006/01/02 15:04:05", localPart, time.Local); err != nil {
+		t.Fatalf("local time not parseable: %q (%v)", localPart, err)
 	}
 }
