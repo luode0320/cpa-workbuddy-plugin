@@ -21,6 +21,15 @@
 
 ## 项目概况
 
+- **当前会话（2026-12-12 01:30 - ）：Codex 走我们渠道「慢」的持续监控与根因定位（只读生产取证，未改生产、未改插件代码）**：
+  - **报单**：Codex 用我们渠道（CPA 网关 `api.luode.vip/v1`，Codex 侧 `wire_api=responses`）的模型非常慢，同模型其他 agent 不慢。
+  - **结论（已证伪「模型慢」）**：严格同条件（同模型 `deepseek-v4.1-flash`、同输入档 150~300k、只看成功请求）TTFT Codex p50=2465ms vs header:1 p50=2278ms，仅差 8~20%；归一化 ms/1k input 互有高低。模型/上游/prefill 假设排除。
+  - **真凶**：用户感知的「慢」是 **Codex 请求被会话亲和钉到 `traework-provider` 后 93.3% 的 HTTP 200 + 0token 空响应，触发客户端 1~2 秒一次无限重试**。决定性 2x2 证据（12-11 07:00-09:00 同窗）：同 traework 通道 Codex 357 条请求空响应 333 条（93.3%）、clientreq 222 条仅 1 条（0.5%）；同 Codex 走 workbuddy 通道 164 条空响应 0 条。风暴会话 `codex:01a262dc` 07 点一小时失败 229 次。单条空响应 latency 仅 1~4s，是重试累积放大成「非常慢」。
+  - **代码级候选机制（未证实）**：workbuddy-provider 有 `role_normalize.go`（developer→system，1.0.2 修 11128，生产 v1.1.0 生效）而 traework-provider 无此归一化，traework `executor.go:259-289` 有「200 承载 11128 event:error 帧」分支——这是候选解释。但风暴时段 CPA 容器日志无任何 11128/event:error 记录（近 30h 精确匹配为 0），因果链**未被日志证实**，不得当作结论。
+  - **口径陷阱**：feed 的 `source` 是 API key 来源、不能区分客户端；唯一可靠字段是 `session_key` 前缀（`codex:` / `clientreq:` / `header:`）。12-02/12-03 的 2904 次 400 为整百倍数测试探针，非真实流量。
+  - **产物**：生产取证脚本与导出 feed 已全部清理（服务器 /tmp 与本地 `.tmp-*`）；知识库新增《Codex渠道慢的真实根因-traework空响应重试风暴非模型慢》并挂载「插件体系与扩展架构」MOC。
+  - **仍未做（需用户裁定）**：把 workbuddy 的 developer→system 归一化移植到 traework 从而消除空响应风暴，属代码改动+发布，本轮仅定位未实施。
+
 - **当前会话（2026-12-12 00:40 - 01:30）：minimax-provider 0.2.9/0.2.10：面板数据持久化，打开面板直读落盘快照，已发布并热重载**：
   - **需求**：用户「面板数据，例如授权时间，积分等信息都应该参考 workbuddy 一样持久化，打开面板直接从持久化数据中读取就行」。
   - **根因**：面板额度与探活结果原存在纯内存 `panelCache`（panel.go），进程重启即清空，只有用户手动点「刷新/探活」才填充；重启后打开面板积分、授权到期、签到状态全空。
@@ -32,7 +41,9 @@
   - **0.2.10 边界修复（0.2.9 OCR/6-review 复审后）**：① **遍历超时后不落盘**——`runPanelSnapshotTask` 在 `ctx.Err() != nil` 时直接 `return`，本轮已取回的数据被整体丢弃（账号数增长到单轮超时后快照长期写不进磁盘）→ 改为 `break`，已取回部分仍落盘；② **已删账号被退役实例写回**——宿主热重载不调用退役实例 shutdown，旧实例内存仍持有已删账号键，合并时会被写回磁盘 → `persistPanelSnapshot(live map[string]struct{})` 新增宿主账号清单剔除（磁盘与内存两侧都剔），`panel.go` 三处调用点传 `nil`（拿不到全量清单时不剔除）；③ 新增 `TestBuildDashboardReadsQuotaFromDisk`，锁定「打开面板直读持久化数据」这条核心路径（此前无任何用例经过 `buildDashboard`）。
   - **0.2.10 验证**：go build ./...、go test ./internal/plugin/ ./internal/config/ -count=1 全绿、go test -race 持久化用例全绿；6 个新增用例全 PASS（往返、磁盘独有条目合并、取回时刻取新、删除清理、坏文件容错、面板直读磁盘）；OCR `[ocr-evidence-ok] files=7`（快照 sha256:07336d73…201643）、`doc/6-review/2026-12-12_0125_面板快照边界修复_6-review.md` 结论 STYLE: PASS、7 改动文件 CRLF。
   - **0.2.10 发布与生产**：代码 commit 847129f → dispatch run 48831473045（Release job success、5 平台）→ ALL CHECKSUMS OK → registry 5836c19 → 远端验证 ALL PASS → 生产 install?version=0.2.10&source=source-636fa01121af 200 restart_required=false → plugin loaded / plugin registered / hot reloaded active_version=0.2.10 retired_version=0.2.9（01:18:11）；落盘 .so sha256 e9472b87…dcb6cf52 与本地 Release zip 内逐字节一致；启用态 install 前后全 True 不变、容器 restarts=0 未重启。6-review 归档 commit 67a4d2b 已推送。
-  - **仍未打通（承接 0.2.7，独立待定位链路）**：OAuth 账号真实推理端点协议未接入 executor.go——唯一实测成功的是 `agent.minimax.cn/mavis/api/v1/llm/v1/messages`（Anthropic 兼容、HTTP 200 含 pong），但 executor.go 未接该端点，且依赖 AuthAttributes 的 api_key 字段而 `parseOAuthRecord` 未写该字段。
+  - **0.2.11 已打通授权账号真实推理（2026-12-12 02:01）**：根因是 `resolveExecution` 只认 `AuthAttributes["api_key"]`，OAuth 账号没有该属性 → 一律判 `selected auth has no api key`，宿主 failover 到别的 provider（`/v1/models` 能看到模型但请求全部失败）。修复：① 无 `api_key` 时从宿主下发的 `StorageJSON`（凭据原文）读 `access_token`；② 端点固定为账号网关 `agent.minimaxi.{com,io}/mavis/api/v1/llm/v1/messages`（该网关 `/chat/completions` 实测 503 `direct_route_not_configured`）；③ 非流式/流式/count_tokens 三条路径 401/403 先续期再重发一次；④ keyless 空闲态仅对带 `access_token` 的记录用配置快照兜底目录（API Key 记录仍失败、不触达上游，`TestKeylessIdleBlocksUpstreamOperations` 保持绿）；⑤ `resolveCredential` 不再用空 key 匹配已配置键。
+  - **0.2.11 生产验收（真实客户端密钥打到 8317）**：`/v1/chat/completions` MiniMax-M3.1-Flash 非流式 200（含 thinking+text、usage、base_resp.status_code=0）；流式 200 完整 SSE（message_start/ping/content_block_delta…）；`minimax/MiniMax-M3` 200；原生 `/v1/messages` 200；`/v1/messages/count_tokens` 200 `{"input_tokens":204}`。热重载 `active_version=0.2.11 retired_version=0.2.10`，落盘 .so sha256 507c76ff…1eaa52d4。5 个授权账号凭据未被追踪改动（api_key 仍为空、token 长度 60），账号列表全部 active、额度已刷新。
+  - **历史待办（已随 0.2.11 关闭）**：OAuth 账号真实推理端点协议此前未接入 executor.go。
 - **历史会话（2026-12-11）：minimax-provider 0.2.7/0.2.6/0.2.5/0.2.4/0.2.3 均已发布并热重载**（细节见 minimax/CHANGELOG.md 与 PROJECT_HISTORY.md）：0.2.7 拆分 model.static/model.for_auth 修复宿主原生「支持的模型」弹窗对 OAuth 账号为空（models_count=2）；0.2.6 面板「测试模型」弹窗 + 顶部汇总精简；0.2.5 access_token 自动续期 + 24h 保底（已由 0.2.8 的 8h 自动任务覆盖）；0.2.4 授权保存失败 + 积分/签到/检查；0.2.3 国内区登录失败 + OAuth 默认 cn（教训：darwin/arm64 取消是长期态、allow_partial 需 dispatch、raw CDN 有缓存延迟）。
 - **当前会话（2026-11-29 17:15 - ）：发布链路「假发布」根因 —— registry artifacts 未更新，插件字节从未真正升级**：
   - **发现过程**：token-usage 0.2.10 上线后 `.head` 文件未生成 ⇒ 怀疑新逻辑没跑 ⇒ 对比容器内 `.so` sha256：`v0.2.10` 与 `v0.2.9` **完全相同**（`d2ffba80…`），而本地 zip 内是 `46a99d19…`（与 Release checksums.txt 一致）。回查发现 **qwenwork v0.2.34 ≡ v0.2.32（`96a4fda1…`）、safeguard v0.1.16 ≡ v0.1.15（`7dcfc6f4…`）** ⇒ 三个插件的「升级」都只是换了文件名。
