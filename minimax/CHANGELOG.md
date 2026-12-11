@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.6 (2026-12-11)
+
+### Feat - 面板新增「测试模型」弹窗，顶部汇总精简为四项
+
+- **测试模型**：卡片按钮由「探活 / 检查授权」统一改为「测试模型」，点击后按 workbuddy 面板同形态
+  弹窗选择模型（`GET /v0/management/plugins/minimax-provider/models?auth_index=...`），
+  点选模型后经 `POST /test {auth_index, model}` 发起一次真实最小推理，弹窗内就地展示成功 / 失败、
+  模型与耗时；`model` 是可选字段，缺省仍按内置 M3.1-Flash 兜底，向后兼容原有调用。
+- **授权账号如实说明**：登录授权账号无法做推理测试——授权令牌以 `Authorization: Bearer`、
+  `x-api-key`、anthropic-messages 三种形态请求 `api.minimax.io` / `api.minimaxi.com` /
+  `api.minimax.cn` 的推理端点均返回 401（1004 / authentication_error），只有额度与签到接口接受它。
+  因此 `/models` 对该类账号返回 `inference=false` 与原因文案，弹窗内改为提供「检查授权状态」，
+  不再用空列表让用户误以为功能没做完。
+- **顶部汇总精简**：移除「订阅 Key」「即付即用」「区域 国际/中国」三张汇总卡，只保留
+  账号总数 / 启用 / 停用 / 授权账号；这几项本就由卡片徽章表达，首屏改为直接露出账号。
+- 后端保留 `dashboardCount` 的 `subscription` / `api` / `cn` / `global` 字段，兼容其它调用方。
+- 测试：新增 `TestHandleModelsExplainsOAuthAccount`、`TestHandleModelsOffersInferenceForApiKeyAccount`、
+  `TestHandleModelsRequiresAuthIndex`。
 ## 0.2.5 (2026-12-11)
 
 ### Feat - 授权账号令牌自动续期（含 401 续期重试与每日主动续期）

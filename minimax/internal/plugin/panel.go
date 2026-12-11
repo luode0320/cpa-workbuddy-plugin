@@ -230,12 +230,14 @@ func (m *Manager) handleRefresh(req pluginapi.ManagementRequest) map[string]any 
 	return map[string]any{"ok": true, "refreshed": okCount, "failed": failed}
 }
 
-// handleTest 对一个账号发起最小推理探活。
-// [参数] req：管理请求，body 形如 {"auth_index":"..."}。
+// handleTest 对一个账号发起一次最小推理探活。
+// [参数] req：管理请求，body 形如 {"auth_index":"...","model":"..."}；model 为空时按默认策略挑选。
 // [返回] 探活结果或错误。
+// 最近修改时间：2026-12-11 17:30:00；改动原因：支持面板「测试模型」弹窗指定模型。
 func (m *Manager) handleTest(req pluginapi.ManagementRequest) map[string]any {
 	var body struct {
 		AuthIndex string `json:"auth_index"`
+		Model     string `json:"model"`
 	}
 	if err := json.Unmarshal(managementBody(req), &body); err != nil {
 		return map[string]any{"ok": false, "error": "请求体解析失败"}
@@ -244,11 +246,68 @@ func (m *Manager) handleTest(req pluginapi.ManagementRequest) map[string]any {
 	if err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
-	result := m.probeAccount(target)
+	result := m.probeAccountWithModel(target, body.Model)
 	panelCache.mu.Lock()
 	panelCache.test[target.AuthIndex] = &result
 	panelCache.mu.Unlock()
 	return map[string]any{"ok": result.OK, "result": result}
+}
+
+// oauthNoInferenceNote 说明登录授权账号为什么没有模型可测。
+// 实测：授权令牌以 Bearer / x-api-key / anthropic-messages 三种形态请求开放平台
+// 推理端点均返回 401（1004 / authentication_error），只有额度与签到接口接受它。
+const oauthNoInferenceNote = "登录授权账号只能查询额度与签到，服务端不接受它调用模型推理（实测 401）；如需模型测试请添加 API Key 账号。"
+
+// handlePanelModels 返回「测试模型」弹窗里该账号可选的模型。
+// [参数] req：管理请求，query 参数 auth_index 指定账号。
+// [返回] {ok, inference, models, reason}；inference=false 表示该账号不能做推理测试。
+// 最近修改时间：2026-12-11 17:30:00；改动原因：新增，面板模型测试弹窗的数据源。
+func (m *Manager) handlePanelModels(req pluginapi.ManagementRequest) map[string]any {
+	// 1. 取查询参数里的账号标识并按宿主账号列表定位。
+	authIndex := ""
+	if values := req.Query["auth_index"]; len(values) > 0 {
+		authIndex = strings.TrimSpace(values[0])
+	}
+	target, err := m.singleTarget(authIndex)
+	if err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	// 2. 授权账号走不了开放平台推理，直接如实说明，不给空列表让面板猜。
+	if isOAuthRecord(readAuthRecord(target.Path)) {
+		return map[string]any{
+			"ok":        true,
+			"inference": false,
+			"models":    []string{},
+			"reason":    oauthNoInferenceNote,
+		}
+	}
+	// 3. 其余账号返回模型目录里的上游模型 ID，供弹窗点选。
+	return map[string]any{"ok": true, "inference": true, "models": m.modelIDs()}
+}
+
+// modelIDs 返回模型测试可用的上游模型 ID，去重后按字母排序。
+// [返回] 上游模型 ID 列表；目录尚未刷新时可能为空。
+func (m *Manager) modelIDs() []string {
+	m.mu.RLock()
+	mgr := m.mgr
+	m.mu.RUnlock()
+	seen := map[string]struct{}{}
+	out := make([]string, 0, 8)
+	if mgr != nil {
+		for _, rec := range mgr.Models() {
+			id := strings.TrimSpace(rec.UpstreamID)
+			if id == "" {
+				continue
+			}
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // handleDelete 删除一个账号：清掉本插件产物，并尽量删除凭据文件。
@@ -432,6 +491,14 @@ func (m *Manager) refreshQuota(entry pluginapi.HostAuthFileEntry) error {
 // 授权账号没有 API Key，改以签到状态接口检查登录是否有效。
 // 最近修改时间：2026-12-11 16:14:00；改动原因：新增授权账号分支，此前点「探活」只会得到「凭据文件不可读」。
 func (m *Manager) probeAccount(entry pluginapi.HostAuthFileEntry) testResult {
+	return m.probeAccountWithModel(entry, "")
+}
+
+// probeAccountWithModel 是 probeAccount 的带模型版本，「测试模型」弹窗按点选的模型探活。
+// [参数] entry：宿主账号条目；model：上游模型 ID，为空时按默认策略挑选。
+// [返回] 探活结果；授权账号忽略 model，仍以签到状态接口判断登录有效性。
+// 最近修改时间：2026-12-11 17:30:00；改动原因：新增指定模型入口，探活语义保持向后兼容。
+func (m *Manager) probeAccountWithModel(entry pluginapi.HostAuthFileEntry, model string) testResult {
 	started := time.Now().UTC()
 	if entry.Disabled {
 		return testResult{OK: false, At: started.Format(time.RFC3339), Message: "账号已停用"}
@@ -443,7 +510,9 @@ func (m *Manager) probeAccount(entry pluginapi.HostAuthFileEntry) testResult {
 	if record.APIKey == "" {
 		return testResult{OK: false, At: started.Format(time.RFC3339), Message: "凭据文件不可读"}
 	}
-	model := m.probeModel(record)
+	if model = strings.TrimSpace(model); model == "" {
+		model = m.probeModel(record)
+	}
 	if err := m.probeUpstream(context.Background(), record, model); err != nil {
 		return testResult{OK: false, At: started.Format(time.RFC3339), Model: model, Message: err.Error()}
 	}

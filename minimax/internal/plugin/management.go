@@ -78,7 +78,8 @@ func managementRegistration() managementRegistrationResponse {
 		Routes: []managementRoute{
 			{Method: http.MethodGet, Path: base + "/accounts", Description: "列出全部 MiniMax 账号及其额度状态。"},
 			{Method: http.MethodPost, Path: base + "/refresh", Description: "刷新全部账号额度快照（可选 auth_index 只刷一个）。"},
-			{Method: http.MethodPost, Path: base + "/test", Description: "对指定账号发起一次最小推理探活（body: {auth_index}）。"},
+			{Method: http.MethodPost, Path: base + "/test", Description: "对指定账号发起一次最小推理探活（body: {auth_index, model}，model 可选）。"},
+			{Method: http.MethodGet, Path: base + "/models", Description: "列出账号可用于模型测试的模型（query: auth_index）。"},
 			{Method: http.MethodPost, Path: base + "/delete", Description: "删除指定账号及其凭据文件（body: {auth_index}）。"},
 			{Method: http.MethodPost, Path: base + "/priority", Description: "调整账号调度优先级（body: {auth_index, priority}）。"},
 			{Method: http.MethodPost, Path: base + "/checkin", Description: "对登录授权账号执行每日签到（body: {auth_index}，留空表示全部）。"},
@@ -133,6 +134,8 @@ func (m *Manager) handleManagement(raw []byte) ([]byte, error) {
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, m.handleRefresh(req))), nil
 	case req.Method == http.MethodPost && path == base+"/test":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, m.handleTest(req))), nil
+	case req.Method == http.MethodGet && path == base+"/models":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, m.handlePanelModels(req))), nil
 	case req.Method == http.MethodPost && path == base+"/delete":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, m.handleDelete(req))), nil
 	case req.Method == http.MethodPost && path == base+"/priority":
