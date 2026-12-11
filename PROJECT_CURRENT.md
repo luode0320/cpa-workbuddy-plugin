@@ -21,6 +21,17 @@
 
 ## 项目概况
 
+- **当前会话（2026-12-11 16:00 - ）：minimax-provider 0.2.5：授权账号令牌自动续期 + 每日主动续期，已发布并热重载**：
+  - **需求**：登录授权账号的 refresh_token 早已落盘却从未使用，access_token 过期后签到与额度查询只报「登录已过期」，只能人工重新授权；并追加要求「主动提前续期，例如每天都续期」。
+  - **上游契约取证**：以 MiniMax-AI/minimax-code 源码为唯一依据 —— `packages/oauth-core/src/endpoint-config.ts` 的 tokenEndpoint = `{account}/oauth2/token`（cn=`account.minimax.cn`、io=`account.minimax.io`）；`oauth-client.ts` 的 `refreshToken()` 以 `application/x-www-form-urlencoded` 提交 `grant_type=refresh_token` + `refresh_token` + `client_id=mcode-public` + `scope=agent.default` + `audience=agent-backend`，`parseTokenGrant` 在响应缺 refresh_token 时沿用旧值。这是与设备码轮询（JSON）唯一的关键差异。
+  - **实现**：新增 `minimax/internal/plugin/oauth_refresh.go`（`ensureOAuthToken`、`renewOAuthTokenForRetry`、`refreshOAuthToken`、`requestOAuthRefresh`、`saveOAuthRecord`、`oauthTokenNeedsRefresh`）；写回用宿主 `AuthSave`，Name 取 `record.ID + ".json"` 与既有登录/导入口径一致；并发以「全局串行锁 + 30 秒去重 memo」收敛为一次真实请求，避免 refresh_token 互相作废。
+  - **接入三条链路**：`fetchSignin`、`fetchOAuthMembership`、`fetchOAuthRemains` 开头先 ensure；401/403 先续期再重试一次，续期失败统一返回 `errOAuthExpired`「登录已过期，请重新授权」。「每天续期」= 24h 保底条件 + 到期前 10 分钟提前量，不新增后台定时器。
+  - **面板口径分离**：`panelAccount.TokenExpiresAt` 仅 oauth 账号由 `record.ExpiresAt` 填充并单独渲染「令牌到期」，`quotaSnapshot.ExpiresAt` 明确为订阅到期（`token_plan_expires_at`），两者不再混用同一字段。
+  - **脱敏**：refresh_token 与新 access_token 不进日志、不进错误信息。
+  - **验证**：`go build ./...`、`go vet ./internal/plugin/`、`go test ./internal/plugin/ ./internal/config/ -count=1` 全绿（plugin 16.252s / config 0.171s）；新增 `oauth_refresh_test.go` 6 例（写回+重试一次、续期失败保留原文案、缺 refresh_token 不发起续期、到期前主动续期、24h 每日续期、令牌新鲜不续期）；`doc/6-review/2026-12-11_1652_授权账号令牌自动续期_6-review.md` 结论 `STYLE: PASS`。
+  - **发布与生产**：commit `7024e01`（11 文件 +640/−39）→ tag `minimax-provider-v0.2.5` → run `48743114956` Test 矩阵全绿、5 平台 success（darwin/arm64 仍 cancelled）Release success → ALL CHECKSUMS OK → `publish-assets.py --allow-missing`（5 artifacts）→ registry `22783b3` → `install?version=0.2.5` 200 `restart_required=false` → `plugin hot reloaded active_version=0.2.5 retired_version=0.2.4`；落盘 `plugins/linux/amd64/minimax-provider-v0.2.5.so` sha256 `6c0477c2…26b9`（7715616B），与 Release `minimax-provider_0.2.5_linux_amd64.zip`（sha256 `137cfdfe…87ad7`，与 registry 声明一致）内 `.so` 逐字节相同，容器未重启。
+  - **运维要点**：生产插件商店安装需要管理密钥，位于宿主配置 `/usr/local/src/cli-proxy-api/config/config.yaml` 的 `workbuddy-provider.cpa_management_key`；调用必须让远端脚本自读该值并以 `curl --header @-` 从 stdin 传入，密钥不进命令行、不回显。
+  - **未取证**：真实授权账号的「令牌过期 → 自动续期」仍需线上真实过期场景（或手工调早 expires_at）端到端确认；逻辑分支已由单测覆盖。
 - **当前会话（2026-12-11 16:00 - ）：minimax-provider 0.2.4：授权保存失败 + 授权账号积分/签到/检查，已发布并热重载**：
   - **三个反馈**：① 授权确认后仍报「保存登录凭据失败：宿主拒绝了该凭据」；② 授权账号看不到积分余额；③ 没有单独签到按钮、没有账户模型测试。
   - **根因**：宿主 `host.auth.save` 先调插件 `ParseAuth`，报错即整次保存失败；`ParseAuth` 只认 `api_key`，OAuth 记录（只剩 `access_token`）必然失败，又被 `HostBridge.AuthSave` 脱敏成「宿主拒绝了该凭据」。`ResolveKeyType` 不认识 `oauth`，把授权账号抹成「即付即用」，`key_type === "oauth"` 才渲染的「签到」按钮因此永不显示。
