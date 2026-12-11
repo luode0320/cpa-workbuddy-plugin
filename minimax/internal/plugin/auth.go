@@ -122,7 +122,8 @@ func (p authProvider) parseOAuthRecord(req pluginapi.AuthParseRequest, record au
 // resolveCredential merges the configured entry for a key over the record's
 // own fields: configuration wins, then the record, then defaults.
 func resolveCredential(cfg config.Config, key, region, keyType, baseURL string) (config.APIKey, error) {
-	if entry, ok := cfg.Key(key); ok {
+	// 登录授权账号没有 API Key，key 为空串；此时不能按空值去匹配已配置的键。
+	if entry, ok := cfg.Key(key); ok && strings.TrimSpace(key) != "" {
 		return entry, nil
 	}
 	entry := config.APIKey{Value: key, Region: cfg.Region}

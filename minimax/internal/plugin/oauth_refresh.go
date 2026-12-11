@@ -16,7 +16,7 @@ import (
 	"github.com/luode0320/cpa-workbuddy-plugin/minimax/internal/config"
 )
 
-// 本文件实现登录授权账号的 access_token 续期。
+// 本文件实现登录授权账号的 access_token 续期，以及授权账号推理所需的凭据读取。
 //
 // 契约取自 MiniMax-AI/MiniMax-Code 官方开源仓库：
 //   - packages/oauth-core/src/oauth-client.ts：refreshToken() 以表单提交
@@ -73,6 +73,40 @@ func oauthRecordKey(record authRecord) string {
 		return id
 	}
 	return oauthCredentialID(record.RealUserID, record.AccessToken)
+}
+
+// oauthRecordFromStorage 从宿主下发的凭据原文里读出登录授权账号。
+// 宿主把凭据文件原文放进 ExecutorRequest.StorageJSON，OAuth 账号没有
+// api_key 属性，access_token 只能从这里取。
+// [参数] raw：宿主下发的 StorageJSON。
+// [返回] 凭据记录、access_token、是否是可推理的授权账号。
+// 最近修改时间：2026-12-12 01:40:00；改动原因：新增，修复授权账号在 executor 路径被判「缺少 api key」。
+func oauthRecordFromStorage(raw []byte) (authRecord, string, bool) {
+	var record authRecord
+	if len(strings.TrimSpace(string(raw))) == 0 || json.Unmarshal(raw, &record) != nil {
+		return authRecord{}, "", false
+	}
+	token := strings.TrimSpace(record.AccessToken)
+	if token == "" || !isOAuthRecord(record) {
+		return authRecord{}, "", false
+	}
+	return record, token, true
+}
+
+// oauthMessagesPath 是授权账号接入推理模型的 Anthropic 兼容路径。
+// 实测：该网关的 /chat/completions 返回 503 direct_route_not_configured，
+// 只有 mavis 下的 /messages 可用。
+const oauthMessagesPath = "/mavis/api/v1/llm/v1/messages"
+
+// oauthAgentOrigin 返回区域对应的账号网关基址（推理接口挂在这下面）。
+// [参数] region：cn 或 global。
+// [返回] 形如 https://agent.minimaxi.com 的基址。
+// 最近修改时间：2026-12-12 01:40:00；改动原因：新增，授权账号推理端点与开放平台不同域。
+func oauthAgentOrigin(region string) string {
+	if region == config.RegionCN {
+		return signinGatewayCN
+	}
+	return signinGatewayGlobal
 }
 
 // parseOAuthTime 解析凭据里的 RFC3339 时间。

@@ -50,11 +50,15 @@ type resolvedExecution struct {
 	baseURL string
 	suffix  reasoning.Suffix
 	state   *protocol.State
+	// oauth 非 nil 表示本次执行使用的是登录授权账号（没有 API Key），
+	// 需要用 access_token 鉴权，并在上游拒绝令牌时先续期再重试一次。
+	oauth *authRecord
 }
 
 // resolveExecution resolves the requested model against the snapshot and
-// extracts the key selected by CPA. A non-nil second return is a ready-made
-// failure envelope.
+// extracts the credential selected by CPA: an API key attribute for key
+// records, or the OAuth access token carried in the record's storage. A
+// non-nil second return is a ready-made failure envelope.
 func (m *Manager) resolveExecution(req executorRequest) (*resolvedExecution, []byte) {
 	m.mu.RLock()
 	cfg, mgr := m.cfg, m.mgr
@@ -64,8 +68,20 @@ func (m *Manager) resolveExecution(req executorRequest) (*resolvedExecution, []b
 	}
 	key := strings.TrimSpace(req.AuthAttributes["api_key"])
 	debugTrace("executor auth model=%s auth_id=%s provider=%s attr_api_key_present=%t attr_count=%d storage_json_bytes=%d", req.Model, req.AuthID, req.AuthProvider, key != "", len(req.AuthAttributes), len(req.StorageJSON))
+	// 1. 登录授权账号没有 api_key 属性，凭据文件里的 access_token 才是它的密钥；
+	//    宿主只把凭据原文放进 StorageJSON，因此这里从那里取令牌。
+	var oauth *authRecord
 	if key == "" {
-		return nil, classEnvelope(&errclass.Error{Class: errclass.ClassAuth, Message: "selected auth has no api key"})
+		record, token, ok := oauthRecordFromStorage(req.StorageJSON)
+		if !ok {
+			return nil, classEnvelope(&errclass.Error{Class: errclass.ClassAuth, Message: "selected auth has no api key"})
+		}
+		record = m.ensureOAuthToken(m.workContext(), record)
+		if token = strings.TrimSpace(record.AccessToken); token == "" {
+			return nil, classEnvelope(&errclass.Error{Class: errclass.ClassAuth, Message: errOAuthExpired.Error()})
+		}
+		key, oauth = token, &record
+		debugTrace("executor oauth credential id=%s region=%s token_length=%d", oauthRecordKey(record), record.Region, len(token))
 	}
 	// CPA parses a model-name thinking suffix (model(high)) for its own
 	// executors but hands the raw ID to plugins, so resolve the base model and
@@ -87,6 +103,17 @@ func (m *Manager) resolveExecution(req executorRequest) (*resolvedExecution, []b
 			suffix = reasoning.Suffix{}
 		}
 	}
+	// 3. 无 API Key 的空闲状态下不装载动态目录，但登录授权账号没有 API Key
+	//    也能真实推理，因此此时用它自己的令牌解析内置模型；API Key 记录仍按
+	//    空闲语义失败，不触达上游。
+	if !found && oauth != nil && mgr == nil {
+		rec, found = catalog.New(cfg, nil).Lookup(lookupID)
+	}
+	if !found && lookupID != req.Model && oauth != nil && mgr == nil {
+		if rec, found = catalog.New(cfg, nil).Lookup(req.Model); found {
+			suffix = reasoning.Suffix{}
+		}
+	}
 	if !found {
 		return nil, classEnvelope(&errclass.Error{
 			Class:      errclass.ClassInvalidModel,
@@ -96,12 +123,22 @@ func (m *Manager) resolveExecution(req executorRequest) (*resolvedExecution, []b
 	}
 	route := selectRoute(rec, req.inputFormat())
 	debugTrace("executor resolved model lookup=%s suffix_raw=%q suffix_effort=%q route=%s", lookupID, suffix.Raw, suffix.Effort, route.Protocol)
-	entry, err := resolveCredential(cfg, key, req.AuthAttributes["region"], req.AuthAttributes["key_type"], req.AuthAttributes["base_url"])
+	keyType := req.AuthAttributes["key_type"]
+	if oauth != nil {
+		keyType = config.KeyTypeOAuth
+	}
+	entry, err := resolveCredential(cfg, key, req.AuthAttributes["region"], keyType, req.AuthAttributes["base_url"])
 	if err != nil {
 		return nil, classEnvelope(&errclass.Error{Class: errclass.ClassAuth, Message: err.Error()})
 	}
 	baseURL := cfg.UpstreamBaseURL(entry)
-	return &resolvedExecution{cfg: cfg, rec: rec, route: route, key: key, baseURL: baseURL, suffix: suffix, state: &protocol.State{Output: req.outputFormat(), Stream: req.Stream}}, nil
+	// 2. 授权账号的推理接口挂在账号网关（agent.<region>）的 mavis 路径下，
+	//    不是开放平台的 base URL；区域取自凭据，缺省沿用凭据解析结果。
+	if oauth != nil {
+		baseURL = oauthAgentOrigin(orDefaultRegion(entry.Region, cfg.Region))
+		route.EndpointPath = oauthMessagesPath
+	}
+	return &resolvedExecution{cfg: cfg, rec: rec, route: route, key: key, baseURL: baseURL, suffix: suffix, state: &protocol.State{Output: req.outputFormat(), Stream: req.Stream}, oauth: oauth}, nil
 }
 
 // handleExecute implements executor.execute (non-stream). Stream-flagged
@@ -132,15 +169,28 @@ func (m *Manager) handleExecute(request []byte) ([]byte, error) {
 	debugTrace("executor sending non-stream url=%s body_len=%d", url, len(upstreamBody))
 	ctx, cancel := context.WithTimeout(withHostCallbackScope(m.workContext(), req.HostCallbackID), res.cfg.RequestTimeout)
 	defer cancel()
-	resp, err := m.bridge.Do(ctx, pluginapi.HTTPRequest{
-		Method:  http.MethodPost,
-		URL:     url,
-		Headers: upstreamAuthHeaders(res.route.Protocol, res.key),
-		Body:    upstreamBody,
-	})
+	send := func(key string) (pluginapi.HTTPResponse, error) {
+		return m.bridge.Do(ctx, pluginapi.HTTPRequest{
+			Method:  http.MethodPost,
+			URL:     url,
+			Headers: upstreamAuthHeaders(res.route.Protocol, key),
+			Body:    upstreamBody,
+		})
+	}
+	resp, err := send(res.key)
 	if err != nil {
 		debugTrace("executor non-stream network error: %v", err)
 		return classEnvelope(errclass.FromNetwork(err)), nil
+	}
+	// 授权账号的令牌被上游拒绝时续期一次并重发，续期失败才提示重新授权。
+	if res.oauth != nil && isOAuthRejected(resp.StatusCode) {
+		if refreshed, ok := m.renewOAuthTokenForRetry(ctx, *res.oauth); ok {
+			res.key = refreshed.AccessToken
+			if resp, err = send(res.key); err != nil {
+				debugTrace("executor non-stream retry network error: %v", err)
+				return classEnvelope(errclass.FromNetwork(err)), nil
+			}
+		}
 	}
 	debugTrace("executor received non-stream status=%d body_len=%d", resp.StatusCode, len(resp.Body))
 	if resp.StatusCode >= 400 {
@@ -257,12 +307,23 @@ func (m *Manager) executeStream(req executorRequest) ([]byte, error) {
 			cancel(nil)
 		}
 	}()
-	st, headers, id, err := m.bridge.DoStream(ctx, pluginapi.HTTPRequest{
-		Method:  http.MethodPost,
-		URL:     url,
-		Headers: upstreamAuthHeaders(res.route.Protocol, res.key),
-		Body:    upstreamBody,
-	})
+	open := func(key string) (int, http.Header, string, error) {
+		return m.bridge.DoStream(ctx, pluginapi.HTTPRequest{
+			Method:  http.MethodPost,
+			URL:     url,
+			Headers: upstreamAuthHeaders(res.route.Protocol, key),
+			Body:    upstreamBody,
+		})
+	}
+	st, headers, id, err := open(res.key)
+	// 授权账号的令牌被上游拒绝时续期一次并重开，续期失败才提示重新授权。
+	if err == nil && res.oauth != nil && isOAuthRejected(st) {
+		_ = m.bridge.StreamClose(id)
+		if refreshed, ok := m.renewOAuthTokenForRetry(ctx, *res.oauth); ok {
+			res.key = refreshed.AccessToken
+			st, headers, id, err = open(res.key)
+		}
+	}
 	debugTrace("executor stream DoStream status=%d upstreamID=%s err=%v", st, id, err)
 	if err != nil {
 		if cause := openLimitCause(ctx); cause != nil {

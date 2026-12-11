@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.11 (2026-12-12)
+
+### Fix - 授权账号（OAuth 登录）无法推理，请求全部失败
+
+- 根因：`resolveExecution` 只从 `AuthAttributes["api_key"]` 取密钥，而登录授权账号没有该属性，
+  一律被判 `selected auth has no api key`，宿主随即 failover 到其它 provider，
+  表现为 `/v1/models` 能看到 `minimax/MiniMax-M3.1-Flash` 但所有请求都失败。
+- 凭据来源：改为在无 `api_key` 时从宿主下发的 `StorageJSON`（凭据文件原文）读取 `access_token`，
+  并把这次执行标记为授权账号执行。
+- 上游端点：授权账号推理固定走账号网关的 Anthropic 兼容端点
+  `https://agent.minimaxi.{com,io}/mavis/api/v1/llm/v1/messages`（该网关的
+  `/chat/completions` 实测返回 503 `direct_route_not_configured`），鉴权用
+  `Authorization: Bearer <access_token>` + `anthropic-version`；计数走同路径 `/count_tokens`。
+- 令牌续期：非流式、流式、`count_tokens` 三条路径在上游返回 401/403 时先续期一次再重发，
+  续期失败才提示重新授权。
+- 目录兜底：插件在无 API Key 的空闲状态不装载动态目录，此前授权账号会再被判
+  `model not in routable catalog`；现在仅对带 `access_token` 的记录用配置快照解析内置模型。
+  API Key 记录在空闲态仍然不触达上游（`TestKeylessIdleBlocksUpstreamOperations` 保持不变）。
+- 凭据解析：`resolveCredential` 不再用空 key 去匹配已配置的键，避免授权账号拿到别的账号区域或 base-url。
+- 测试：新增 `TestOAuthAuthRecordFromStorage`、`TestExecuteOAuthRecordUsesAccountGateway`（锁定端点与 Bearer）、
+  `TestExecuteOAuthRecordWithoutStorageFails`（无令牌仍按授权失败且不触达上游）。
+
 ## 0.2.10 (2026-12-12)
 
 ### Fix - 面板快照落盘的两处边界缺陷
