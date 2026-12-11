@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.14 (2026-12-12)
+
+### Fix - 上游限流 / 短时断流被放大成整 provider 不可用（全部请求 503）
+
+- 现象：`minimax/MiniMax-M3.1-Flash` 连续失败，连发 8 次非流式请求全部返回
+  `auth_unavailable: no auth available (providers=minimax ... last upstream error: Chat Completions
+  stream ended before a terminal state)`，日志显示 4 个账号在 3 秒内依次各失败一次后被全部冷却。
+- 根因：流式路径里上游返回 HTTP 200 却没给出终结事件（短时断流 / 限流），插件只把一条纯文本
+  错误写给下游，既没有状态码也没有可重试语义；宿主 CPA 对「无状态」失败走默认分支做冷却，
+  于是一次上游抖动就被放大成整个 provider 进入冷却。非流式路径同样缺 `Retryable` / `HTTPStatus`。
+- 修复（①流式）：`pumpStreamContext` 在终结阶段保留错误分类，新增
+  `errclass.StreamTerminatedUpstream`：上游 200 提前结束、且还没有任何事件发往客户端时，
+  归类为「上游过载 / 可重试」并带 HTTP 503，让宿主换号重试而不是冷却账号；
+  已经发过事件的半截流保持原分类，避免重复投递（§7）。新增 `streamLimits.endsShort()`
+  以开流时刻判定短时断流窗口（30s），并记录 `emittedAny` 决定能否重试。
+- 修复（②非流式）：`handleExecute` 里上游状态 < 400 但响应体无法转成客户端协议时，
+  同样补 503 与可重试语义。
+- 新增用例：`TestExecuteStreamShortDropClosesAsOverload`（断流必须以错误收口）、
+  `TestExecuteStreamCompleteClosesClean`（带终结事件的完整流不得被误判为过载），
+  既有 `TestExecuteStreamEOFWithoutTerminalFails` / `TestExecuteStreamCloseAfterFinishFlushesTerminal` 保持通过。
+
 ## 0.2.13 (2026-12-12)
 
 ### Fix - 面板时间字段缺少时区标注，令牌到期被误读成"已过期"

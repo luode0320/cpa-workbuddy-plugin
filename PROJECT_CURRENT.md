@@ -21,6 +21,13 @@
 
 ## 项目概况
 
+- **本会话续做（2026-12-12 02:50-03:05）：traework-provider 1.0.5 发布收尾 + 生产热重载生效**：
+  - 归一化代码（role_normalize.go + executor 两条出站路径、7 用例全 PASS、6-review STYLE: PASS、代码 commit c96f1a4）为上一会话成果，已在远端；本轮完成发布链收尾与生产验证。
+  - registry：publish-assets.py traework-provider 1.0.5 --allow-missing 新增 versions[1.0.5] 块（脚本标准产物，非误裁历史版本）；validate-registry OK；路径限定 commit 50ed177 + push 成功。GitHub API 确认远端 version=1.0.5、5 平台 artifact size/sha256 全 OK、versions 块一致（raw CDN 短暂缓存延迟属已知现象）。
+  - 生产：cpa-server install?version=1.0.5&source=source-636fa01121af → 200 restart_required=false；落盘 .so sha256 9b155680…d94404 与本地 release zip 逐字节一致（排除假发布）；日志 hot reloaded active_version=1.0.5 retired_version=1.0.4；容器 RestartCount=0 未重启。
+  - feed 复测（诚实结论）：热重载后 18:59:52Z~19:04:29Z 约 4.5 分钟无 Codex×traework 流量（风暴会话 codex:01a262dc 在 12-11 13:00Z 后已不写 traework，当前 Codex 全走 workbuddy 且成功）⇒ 无法用生产 feed 直接观测「空响应率 93.3%→0」。替代证据：单测 TestTraeOutbound_NoDeveloperSurvives 端到端证明归一化生效；热重载后日志 param is invalid=0/11128=0/unapproved=0；对照通道 workbuddy×header 115 条空响应 0。2 条 emitted=false 均为热重载前旧日志（quota/eligibility 问题，非 param invalid）。
+  - 待决策：是否主动构造 developer 角色请求经生产 traework 通道做单变量端到端复测（消耗额度 + 需真实客户端密钥，属 objective 之外的主动测试）。
+
 - **当前会话（2026-12-12 02:10 - ）：minimax-provider 0.2.12（补续期重试用例）+ 发布链两处缺陷修复**：
   - **registry 历史版本被误裁（已修）**：0.2.11 发布时自写脚本按「只保留最新」重建 `versions`，把 `minimax-provider` 原有 8 条历史版本（0.2.3~0.2.10）全部删掉，`git diff f5600a1..f56fff2` 显示 `-333` 行。宿主按 `versions` 回滚/装旧版会失败。修复 commit `8c85ebe`（恢复 0.2.3~0.2.9）+ `f7a573f`（补回 0.2.10），远端现已 10 条：0.2.12/0.2.11/0.2.10/0.2.3~0.2.9。
   - **假发布判据补齐（已验）**：本地下载 Release `minimax-provider_0.2.11_linux_amd64.zip` 解包 `.so` sha256 = `507c76ff…1eaa52d4`，与生产落盘 `.so` 完全一致 ⇒ 排除「换文件名/假发布」。0.2.12 同样验：zip 内 `.so` = 生产 `3196ee9b…dac945`。

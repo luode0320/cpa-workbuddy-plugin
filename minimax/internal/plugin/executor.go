@@ -206,6 +206,11 @@ func (m *Manager) handleExecute(request []byte) ([]byte, error) {
 	}
 	converted, eErr := convertNonStream(res.route.Protocol, req.outputFormat(), resp.StatusCode, resp.Body, res.state)
 	if eErr != nil {
+		// 1. 上游 200 但响应体无法转成客户端协议（常见于上游返回半截/空体），
+		//    这不是账号故障；补上 503 与可重试语义，避免宿主把账号冷却掉。
+		if resp.StatusCode < 400 {
+			return classEnvelope(errclass.StreamTerminatedUpstream(eErr, false, false)), nil
+		}
 		return classEnvelope(eErr), nil
 	}
 	return okEnvelope(pluginapi.ExecutorResponse{Payload: converted, Headers: resp.Headers}), nil
@@ -450,6 +455,9 @@ type streamLimits struct {
 	reading  bool      // a read is waiting on the upstream
 	received bool      // the last read returned data
 	deadline time.Time // idle deadline of the current silence
+	// openedAt 是上游事件流建立（opening 阶段结束）的时刻，用来判断一次
+	// 断流是否落在开流窗口内——短时断流通常在上游刚接单就发生。
+	openedAt time.Time
 }
 
 func startStreamLimits(cancel context.CancelCauseFunc, cfg config.Config) *streamLimits {
@@ -490,8 +498,9 @@ func (l *streamLimits) opened(ctx context.Context) error {
 		return nil
 	}
 	l.phase = streamOpen
+	l.openedAt = time.Now()
 	l.open.Stop()
-	l.deadline = time.Now().Add(l.idleFor)
+	l.deadline = l.openedAt.Add(l.idleFor)
 	l.idle = time.AfterFunc(l.idleFor, l.idleExpired)
 	return nil
 }
@@ -538,6 +547,30 @@ func (l *streamLimits) idleExpired() {
 		return
 	}
 	l.cancel(errStreamIdleTimeout)
+}
+
+// streamShortEndWindow bounds the "overload" reading of a truncated stream:
+// an upstream that limits or drops a request does so right after accepting it,
+// while an account-level fault surfaces later in the exchange. The window is
+// measured from the moment the event stream opened.
+const streamShortEndWindow = 30 * time.Second
+
+// endsShort reports whether the stream ended inside the short-end window, i.e.
+// the upstream accepted the request and then dropped it without reaching a
+// terminal event. Reads the phase lock so a late limit cannot race the answer.
+//
+// [返回] true 表示属于开流窗口内的短时断流；未开流或已停止时返回 false。
+// 最近修改时间：2026-12-12；改动原因：配合 StreamTerminatedUpstream 区分短时断流。
+func (l *streamLimits) endsShort() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.openedAt.IsZero() {
+		return false
+	}
+	return time.Since(l.openedAt) <= streamShortEndWindow
 }
 
 func (l *streamLimits) stop() {
@@ -596,6 +629,7 @@ func (m *Manager) pumpStreamContext(ctx context.Context, downID, upstreamID stri
 		total          int64
 		upstreamClosed bool
 		convDone       bool
+		emittedAny     bool // 已有事件真正发往客户端，决定半截流能否重试
 	)
 	for {
 		limits.readStarted()
@@ -625,6 +659,7 @@ func (m *Manager) pumpStreamContext(ctx context.Context, downID, upstreamID stri
 			closeStreams(errclass.Redact(emitErr.Error()))
 			return
 		}
+		emittedAny = emittedAny || len(events) > 0
 		if convErr != nil {
 			closeStreams(errclass.Redact(convErr.Message))
 			return
@@ -641,10 +676,18 @@ func (m *Manager) pumpStreamContext(ctx context.Context, downID, upstreamID stri
 			closeStreams(errclass.Redact(emitErr.Error()))
 			return
 		}
-		if finishErr != nil {
-			closeStreams(errclass.Redact(finishErr.Message))
+		// 1. 只有「上游 200 却提前结束」才是短时断流 / 限流：转换器补齐了终结
+		//    事件时只保留它自己的错误，避免把正常收尾也误判成上游过载。
+		// 2. 短时断流且未向客户端发过任何事件时重新归类为可重试并带 503，让宿主
+		//    换号重试而不是把账号冷却掉；半截流保留原分类，避免重复投递（§7）。
+		// 3. 转换器返回 nil 错误表示终结事件已补齐，本轮正常收口，不能判失败。
+		if finishErr == nil {
 			return
 		}
+		short := limits.endsShort() && !emittedAny
+		terminated := errclass.StreamTerminatedUpstream(finishErr, short, emittedAny)
+		debugTrace("executor stream terminated class=%s status=%d retryable=%t emitted=%t short=%t", terminated.Class, terminated.StatusCode, terminated.Retryable, emittedAny, short)
+		closeStreams(errclass.Redact(terminated.Message))
 	}
 }
 

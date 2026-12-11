@@ -102,6 +102,86 @@ func UpstreamFallback(msg string) *Error {
 	return &Error{Class: ClassUpstream, Message: Redact(msg), Retryable: true}
 }
 
+// terminalStateMarkers are the phrases apix uses when an upstream exchange
+// ends without its terminal event ("Chat Completions stream ended before a
+// terminal state", "Messages stream ended before a terminal state"). Matching
+// them is only a narrowing test: the caller still decides the class from the
+// stream's own outcome, so a wording change degrades to "no reclassification"
+// rather than a wrong verdict.
+var terminalStateMarkers = []string{"ended before a terminal state", "before a terminal state"}
+
+// IsMissingTerminal reports whether an error only says the exchange stopped
+// before its terminal event, i.e. a truncated stream rather than a protocol
+// conversion fault.
+//
+// [参数] err：待判定的分类错误，允许为 nil。
+// [返回] true 表示该错误属于「缺终结态」的断流类错误。
+// 最近修改时间：2026-12-12；改动原因：区分短时断流与真实转换错误。
+func IsMissingTerminal(err *Error) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(err.Message)
+	for _, marker := range terminalStateMarkers {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// RetryableUpstreamStatus is the status code every transient, "try another
+// credential" failure carries to CPA: 503 does not cool the credential down
+// for long, while an absent status falls into CPA's default branch and parks
+// it. Both paths below reuse it so one decision covers every transient class.
+const RetryableUpstreamStatus = 503
+
+// UpstreamOverload classifies a transient upstream short-fall that never
+// returned an error status: the upstream accepted the request (HTTP 200) but
+// ended the exchange before its terminal event, or otherwise answered with
+// nothing the client can consume.
+//
+// [参数] msg：已脱敏的错误描述，只保留可读原因，不含上游原文回显。
+// [返回] 归类为上游可重试的错误，StatusCode 固定 503，供 CPA 换号重试
+//        而不是把账号冷却掉。
+// 最近修改时间：2026-12-12；改动原因：上游限流/短时断流被放大成全 provider
+// 不可用（8 次请求连锁冷却 4 个账号），需要与账号故障分开归类。
+func UpstreamOverload(msg string) *Error {
+	return &Error{Class: ClassUpstream, Message: Redact(msg), StatusCode: RetryableUpstreamStatus, Retryable: true}
+}
+
+// StreamTerminatedUpstream classifies a stream that the upstream closed
+// before reaching its terminal event, decided WITHOUT matching apix wording.
+//
+// endsShort reports that the upstream closed inside the opening window, so
+// even an error that looks like a credential fault is a transient overload
+// signal rather than a verdict on the account; emitted reports whether any
+// event already reached the client, which keeps a half-delivered stream from
+// being retried (§7). An error without a status is always re-declared
+// retryable: a 200 that carried no usable body says nothing about the
+// credential, and leaving the 0 status in place parks the account.
+//
+// [参数] err：终结阶段产生的分类错误，可能来自转换器或上游读取。
+// [参数] endsShort：本次流是否在上游开流窗口内被上游关掉。
+// [参数] emitted：是否已有事件成功发往客户端。
+// [返回] 重新归类后的错误；保留原 Class 与 Message，只纠正状态码与可重试语义。
+// 最近修改时间：2026-12-12；改动原因：同 UpstreamOverload。
+func StreamTerminatedUpstream(err *Error, endsShort, emitted bool) *Error {
+	if err == nil {
+		return UpstreamOverload("upstream stream ended before completion")
+	}
+	kept := *err
+	if endsShort && !emitted {
+		return UpstreamOverload(kept.Message)
+	}
+	if kept.StatusCode != 0 {
+		return &kept
+	}
+	kept.StatusCode = RetryableUpstreamStatus
+	kept.Retryable = true
+	return &kept
+}
+
 // ToEnvelopeError converts to the shared SDK wire type with a redacted
 // message. Re-redacting at the envelope edge is INTENTIONAL defense-in-depth:
 // constructors already redact (so non-envelope consumers — logs, executor
