@@ -21,6 +21,12 @@
 
 ## 项目概况
 
+- **当前会话（2026-12-11 17:00 - ）：minimax-provider 0.2.6：面板「测试模型」弹窗 + 顶部汇总精简，已发布并热重载**：
+  - **需求**：① 顶部红框内「订阅 Key」「即付即用」「区域 国际/中国」三张汇总卡移除；② 账号缺少「测试模型」，参考 workbuddy。
+  - **实现**：卡片按钮统一「测试模型」→ 弹窗选模型 → `POST /test {auth_index, model}` 真实最小推理，新增只读 `GET /models`；`model` 可选、缺省按 M3.1-Flash 兜底；后端保留 `dashboardCount` 的 subscription/api/cn/global 字段。
+  - **授权账号边界（本轮实测）**：授权令牌以 Bearer / `x-api-key` / anthropic-messages 三种形态请求 `api.minimax.io`、`api.minimaxi.com`、`api.minimax.cn` 推理端点全部 401（1004 / authentication_error），只有额度与签到接口接受它；`/models` 对这类账号返回 `inference=false` + 原因，弹窗改为「检查授权状态」，不给空列表。
+  - **宿主「模型」弹窗为空的根因**：宿主 `GetAuthFileModels` 走 `registry.GetModelsForClient(authID)`；本插件 `plugin.go:122` 把 `model.static` 与 `model.for_auth` 合并处理、未按账号登记，故 minimax 凭证恒空（同机 traework 凭证返回 5 个模型）。对授权账号即使登记也不可推理，0.2.6 未改该处。
+  - **验证**：`go build ./...`、`go vet`、`go test ./internal/config/ ./internal/plugin/ -count=1` 全绿（新增 3 个 /models 用例）；浏览器注入真实形态数据确认首屏 4 卡与弹窗两分支；CI run `48751671710` 首轮因既有 `Test (traework)` SSE 偶发失败，`rerun --failed` 后 Release success（5 平台，darwin/arm64 仍 cancelled）→ ALL CHECKSUMS OK → registry `e968058` → `install?version=0.2.6` 200 `restart_required=false` → `hot reloaded active_version=0.2.6 retired_version=0.2.5`；落盘 `.so` sha256 `79b381f305534f1df28dfeebed56283da7486c0e9a641bce42b3f6e10eef4e02`（7730240B）与 Release zip 内逐字节一致；生产 `/models` 对授权账号返回 `inference=false`、缺参返回「缺少 auth_index」。
 - **当前会话（2026-12-11 16:00 - ）：minimax-provider 0.2.5：授权账号令牌自动续期 + 每日主动续期，已发布并热重载**：
   - **需求**：登录授权账号的 refresh_token 早已落盘却从未使用，access_token 过期后签到与额度查询只报「登录已过期」，只能人工重新授权；并追加要求「主动提前续期，例如每天都续期」。
   - **上游契约取证**：以 MiniMax-AI/minimax-code 源码为唯一依据 —— `packages/oauth-core/src/endpoint-config.ts` 的 tokenEndpoint = `{account}/oauth2/token`（cn=`account.minimax.cn`、io=`account.minimax.io`）；`oauth-client.ts` 的 `refreshToken()` 以 `application/x-www-form-urlencoded` 提交 `grant_type=refresh_token` + `refresh_token` + `client_id=mcode-public` + `scope=agent.default` + `audience=agent-backend`，`parseTokenGrant` 在响应缺 refresh_token 时沿用旧值。这是与设备码轮询（JSON）唯一的关键差异。
@@ -137,32 +143,6 @@
   - **生产验证**：`/export` 现返回 `access_token` + `expires_at`(1795896626) + `updated_at`，问题闭环。
   - **registry 校验和踩坑**：CI 多轮 dispatch 会**用同名资产覆盖**上一轮产物（Go 构建非比特级可复现），导致本地下载的 zip 与 GitHub 上现有资产 sha256 不一致（大小相同、内容不同）→ 宿主 install 报 `artifact checksum mismatch`。**解法**：删 `release-assets/<plugin>-<ver>/` 重跑 `download-release-assets.py`（会按 release 的 checksums.txt 校验，输出 ALL CHECKSUMS OK），再 `publish-assets.py` 重同步；用 GitHub API `releases/tags/<tag>` 的 `assets[].digest` 作权威值比对。
   - **并行会话**：同期把模型目录重写为「2 真实模型（GLM-5.3 / GLM-5.3 Flash，由 `if_plus_model` 切换）× 4 模式」，并在 0.3.1 加白名单过滤历史 `chat_mode` 垃圾取值。生产当前 0.3.0，registry 0.3.0，代码 0.3.1 未发。
-
-- **当前会话（2026-11-29 02:15 - 02:40）：glm-provider 0.2.14：面板按 workbuddy 规格重构**（用户「账号面板的功能和 workbuddy 的面板功能还是差距很大，继续调整参考 workbuddy 的面板功能」）：
-  - **差距量化**：workbuddy 面板 87KB / 17 接口，glm 原 30KB / 10 接口。缺：积分进度条、排序、批量操作、低积分筛选、概览积分合计、增量刷新。
-  - **实现**：① `progressHTML` 按 workbuddy 同构渲染「可用 N 分 · 已用 X% · 额度池 · 快照时刻」，>60% 黄 >85% 红，未拉到显示 spinner；额度池按百分比反推（上游只给 percent 不给总额）。② `toggleSort` 四态轮转（创建↓/创建↑/积分↑/积分↓）。③ `testAll` 全部测试 + `refreshAllCredits` 刷新积分，顶部 `#refreshProgress` 显示 n/m。④ 「低积分」筛选，`LOW_CREDIT_THRESHOLD=20` 单一来源供计数与卡片警示共用。⑤ `patchCardProgress` 只替换单卡进度条，不整表重绘。⑥ 单卡「刷积分」`manualRefreshCredits`。
-  - **后端配套**：`accountSummary` 补 `created_at` / `updated_at` —— 否则排序无据（`""` 与 `""` 比较恒等）。
-  - **未移植（有理由）**：`/checkin` 签到、`/trial` 专家试用、`/growth` 成长值（WorkBuddy 平台特有，GLM 无对应端点）、`/keepalive`（GLM refresh_token 长期有效无需保活）、`/select`（无当前账号概念）、`/export/zip`（账号量少暂不需要）。
-  - **验证**：build/vet/test 全绿（34 测试），gofmt 23 文件 PASS，面板 2 script 块 node --check OK；面板 30752→41166 B。生产 `hot reloaded active=0.2.14`，面板 12 个新元素全部在返回 HTML 中出现，`/accounts` 已含 `created_at`。四层版本一致 0.2.14。
-  - **部署**：本次 `plugin-store install` 第 1 次即成功（registry 缓存已刷新），无需手动 docker cp。
-
-- **当前会话（2026-11-29 00:54 - 02:15）：glm-provider 0.2.12/0.2.13：模型档位改为从历史会话动态发现，补 chat_agent**（用户「模型还是对不上...我们希望的是可以动态获取到准确的模型，未来新增模型不用改插件」）：
-  - **`model` 字段是死路**：九组实验（`meta.model` / 顶层 `model` / 真实名 / `glm-4-air` / `glm-5.1` / `totally-bogus-model`）上游全部回报同一内部路由名 `moe_53f`，**传任何值都被忽略**，含不存在的模型名也不报错。
-  - **真开关是 `chat_mode`**：实测 `""` / `zero` / `chat_agent` / `deep_research` 改变 `think` / `tool_call_name` / `answer_type` 形态。
-  - **发现遗漏档位 `chat_agent`**：`GET /chatglm/backend-api/assistant/conversation/list?assistant_id=...&page=1&page_size=50` 每条会话带 `meta_data.chat_mode`；该账号 46 条历史取值 `chat_agent` / `normal` / `zero`。`chat_agent` 旧代码完全没有（只认 zero 与 deep_research），用户网页用智能体档、插件按默认档发 —— 「对不上」的直接原因。
-  - **动态方案**：`discoverChatModes` 扫历史会话（默认 + 自建智能体，各 3 页）收集 `chat_mode` 去重，缓存 10 分钟；`effectiveChatModes` 与基线求并集；**未知取值原样透传**，上游新增档位无需改码。模型名改为 `glm/<chat_mode>`；`resolveAssistantID` 未知名字不再丢弃。
-  - **0.2.13 补丁**：历史把默认档记成 `normal`、请求侧传 `""`，二者同档导致目录重复；新增 `normalizeChatMode` 把 `normal` 归一到 `""`。
-  - **生产实测**：目录 `glm-4-plus`(标准) / `glm/zero`(思考) / `glm/chat_agent`(智能体) / `glm/deep_research`(深度研究) + 两同档别名；四档端到端均 200。单测 29→34 全 PASS。
-  - **部署踩坑**：① `plugin-store install` 因**源缓存**命中旧 registry 报 `direct plugin version not found`，该缓存不在磁盘；② `PUT /plugins/<id>/config` **只卸载不加载**（`metadata` 变 null），**必须带 `"enabled": true` 才触发加载**；③ body 形状 `{"config_yaml":"<yaml>","enabled":true}`；④ 兜底：curl release zip → `python3 zipfile` 解包 → `docker cp` → `PUT config(enabled:true)`。
-
-- **当前会话（2026-11-29 00:30 - 00:55）：glm-provider 0.2.11：模型目录改为接口动态获取 + 档位核实**（用户「好像模型获取得也不对, 我们现在是通过接口动态获取模型的吗?」）：
-  - **答**：此前**不是**动态的，`/models` 只回放 `glm/models.go` 的硬编码数组，从不回源。workbuddy 才是「缓存 → `callModelsAPI` 回源 → 落缓存」。
-  - **更严重**：`resolveAssistantID` 对非 ID 的模型名一律返回 `defaultAssistantID`，所以 `glm-5.1` / `glm-4.7` / `glm-4-plus` 打到**同一智能体同一 chat_mode**，行为完全一致；只有 `think`(`zero`) 与 `deepresearch`(`deep_research`) 有真实差异 —— 五个名字其实三档。
-  - **上游探测**：18 个候选路径只有两条有效 —— `POST /chatglm/backend-api/assistant/list`（用户自建智能体，需 `page`/`page_size`，缺省 400）与 `GET /assistant/info?assistant_id=`。GLM **没有官方模型列表接口**，官方模型由预置智能体承载。
-  - **维度实验**：`(if_plus_model, chat_mode)` 六组合实测 —— `if_plus_model` 取 true/false 对响应形态无影响（均 `text`），真正区分档位的只有 `chat_mode`，故不虚构「Plus/普通」两版。
-  - **实现**：`modelCatalog` 结构化（DisplayName 如实标注「glm-4-plus 同档」）；新增 `assistants.go`（`listUpstreamAssistants` / `dynamicModelInfos` 追加 `glm/<assistant_id>` / 失败降级带 warning）；`resolveAssistantID` 支持 `glm/<id>` 前缀；`Config` 加 `assistant_list_endpoint`；面板下拉显示 DisplayName、value 用 ID、title 挂档位说明。
-  - **验证**：单测 24→29 全 PASS，gofmt 23 文件 PASS，面板 2 script 块 node --check OK；生产 `hot reloaded active=0.2.11`，`/models` 返回 5 条且 DisplayName 已标明同档别名，`warnings` 为空（回源成功，该账号无自建智能体）。
-  - **遗留**：官方模型版本由上游按账号决定、插件无法选择；当前账号自建智能体为空，动态链路已通但无真实数据体现。
 
 - **当前会话（2026-11-28 23:45 - 00:25)：glm-provider 0.2.9/0.2.10：面板测试可选模型 + 积分展示**：
   - 积分端点只有 `GET /chatglm/user-api/user/info` 命中（`result.member_info.left_score`），GLM 无 workbuddy 那套 billing API，只能照搬「懒加载 + 卡片形态」。`/credits?auth_id=` 恒报 `auth_id required`：`normalizeMgmtSubPath` 只从 `url.Parse(req.Path)` 取查询串，宿主可能只下发纯路径、查询在 `req.Query`；0.2.10 加 `mergeRequestQuery` 合并两源。
