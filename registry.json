@@ -1051,6 +1051,49 @@
           }
         },
         {
+          "version": "0.2.10",
+          "install": {
+            "type": "direct",
+            "artifacts": [
+              {
+                "goos": "darwin",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/minimax-provider-v0.2.10/minimax-provider_0.2.10_darwin_amd64.zip",
+                "sha256": "ec16fc49754c35f1b245c12a4ebf49c5ff4b0d8ed3e706ecdf600f7e837916a9",
+                "size": 3059964
+              },
+              {
+                "goos": "linux",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/minimax-provider-v0.2.10/minimax-provider_0.2.10_linux_amd64.zip",
+                "sha256": "261336b1aa7c02d298055ee97767c4c238c13cd221a550c7456533a075780ac1",
+                "size": 3186180
+              },
+              {
+                "goos": "linux",
+                "goarch": "arm64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/minimax-provider-v0.2.10/minimax-provider_0.2.10_linux_arm64.zip",
+                "sha256": "53cf7ada07f9932780cbc535d1832bda0fab86e4a1703415d7f00678d914b90b",
+                "size": 2890565
+              },
+              {
+                "goos": "windows",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/minimax-provider-v0.2.10/minimax-provider_0.2.10_windows_amd64.zip",
+                "sha256": "76a4911beaaed8fb028baaeffe932c7c1d9b90bf2fdb7ea5b812f6a2b4bf5409",
+                "size": 3134404
+              },
+              {
+                "goos": "windows",
+                "goarch": "arm64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/minimax-provider-v0.2.10/minimax-provider_0.2.10_windows_arm64.zip",
+                "sha256": "8ea0349f2437bcacdcbc19a8c23be16f37639c5d9f1668c317475bcae9f28204",
+                "size": 2905347
+              }
+            ]
+          }
+        },
+        {
           "version": "0.2.3",
           "install": {
             "type": "direct",
