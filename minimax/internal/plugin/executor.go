@@ -294,7 +294,8 @@ func (m *Manager) executeStream(req executorRequest) ([]byte, error) {
 		return classEnvelope(eErr), nil
 	}
 
-	conv, eErr := newStreamConverter(res.route.Protocol, req.outputFormat(), res.state)
+	outputFormat := req.outputFormat()
+	conv, eErr := newStreamConverter(res.route.Protocol, outputFormat, res.state)
 	if eErr != nil {
 		return classEnvelope(eErr), nil
 	}
@@ -379,7 +380,7 @@ func (m *Manager) executeStream(req executorRequest) ([]byte, error) {
 		if m.bridge != nil {
 			defer m.bridge.inFlight.Done()
 		}
-		m.pumpStreamContext(ctx, downID, id, res, conv, limits)
+		m.pumpStreamContext(ctx, downID, id, outputFormat, res, conv, limits)
 	}()
 	return okEnvelope(struct{}{}), nil
 }
@@ -603,7 +604,10 @@ func streamStopMessage(ctx context.Context) string {
 	return "stream canceled"
 }
 
-func (m *Manager) pumpStreamContext(ctx context.Context, downID, upstreamID string, res *resolvedExecution, conv streamConverter, limits *streamLimits) {
+func (m *Manager) pumpStreamContext(ctx context.Context, downID, upstreamID, outputFormat string, res *resolvedExecution, conv streamConverter, limits *streamLimits) {
+	// 原生终结观测器：直接看上游原始字节，判定客户端协议要求的终结事件到底有没有
+	// 到达，避免把「上游已完整收尾」误判成断流。
+	term := newTerminalTap(outputFormat)
 	var closeOnce sync.Once
 	closeStreams := func(downErrMsg string) {
 		closeOnce.Do(func() {
@@ -654,6 +658,7 @@ func (m *Manager) pumpStreamContext(ctx context.Context, downID, upstreamID stri
 			closeStreams(errclass.Redact("stream exceeded max-response-bytes"))
 			return
 		}
+		term.observe(payload)
 		events, done, convErr := conv.Feed(payload)
 		if emitErr := m.emitAll(downID, events); emitErr != nil {
 			closeStreams(errclass.Redact(emitErr.Error()))
@@ -674,6 +679,13 @@ func (m *Manager) pumpStreamContext(ctx context.Context, downID, upstreamID stri
 		events, finishErr := conv.Finish()
 		if emitErr := m.emitAll(downID, events); emitErr != nil {
 			closeStreams(errclass.Redact(emitErr.Error()))
+			return
+		}
+		// 0. 上游已经发出客户端协议的原生终结事件：本次交换在语义上完整，转换器
+		//    报出的「缺终结态」是它自己对收尾形状的假设，不能推翻上游的事实。
+		//    此处按正常收口，既不追加错误，也不把账号误判成上游故障。
+		if term.reached() {
+			debugTrace("executor stream terminal observed upstream=%t convDone=%t", upstreamClosed, convDone)
 			return
 		}
 		// 1. 只有「上游 200 却提前结束」才是短时断流 / 限流：转换器补齐了终结

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.2.15 (2026-12-12)
+
+### Fix - 0.2.14 对流式收尾的误补偿（客户端完整答案后追加一条上游错误）
+
+- 现象：0.2.14 上线后，真实流式请求在正常输出之后仍追加
+  `Chat Completions stream ended before a terminal state`；日志出现
+  `upstream execution failed ... err=Chat Completions stream ended before a terminal state`，
+  该账号被宿主按默认分支冷却。
+- 根因：授权账号走 Anthropic Messages 路由，上游以 `message_stop` 收尾后直接关闭、
+  不发 `[DONE]`。插件侧的 `protocol.stream` 依赖 SSE 解码器输出帧，而 apix 的
+  `publicStreamConverter.Finish` 在返回错误时用 `frame(events, err == nil)` 组装收尾帧，
+  事件被写进永不关闭的缓冲；cpa 的 Chat 输出分支因此收不到 `message_stop`，
+  于是 `Finish()` 报「缺终结态」，宿主判定失败并冷却账号。`message_stop` 与报错同时出现
+  是这两个缺陷叠加的结果。
+- 修复：`pumpStreamContext` 新增原生终结观测器 `terminalTap`，直接看上游原始字节，
+  判定客户端协议要求的终结事件（messages 的 `message_stop`、openai 的 `[DONE]` /
+  `finish_reason`、responses 的 `response.completed` / `response.incomplete`）是否已到达。
+  到达时本次交换按正常收口：不追加错误，不把账号判成上游故障。
+- 边界：没有观测到终结事件时保持 0.2.14 的判定，断流仍按上游过载 / 可重试归类，
+  真实断流不会被洗成成功。
+- 新增用例：`TestExecuteStreamTerminalEventClosesCleanWithoutDone`（终结事件后无 `[DONE]`
+  必须干净关闭）、`TestExecuteStreamTerminalMissingStillFails`（缺终结事件仍须失败收口）。
+
 ## 0.2.14 (2026-12-12)
 
 ### Fix - 上游限流 / 短时断流被放大成整 provider 不可用（全部请求 503）
