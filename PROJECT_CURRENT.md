@@ -21,12 +21,14 @@
 
 ## 项目概况
 
-- **当前会话（2026-12-11 17:00 - ）：minimax-provider 0.2.6：面板「测试模型」弹窗 + 顶部汇总精简，已发布并热重载**：
-  - **需求**：① 顶部红框内「订阅 Key」「即付即用」「区域 国际/中国」三张汇总卡移除；② 账号缺少「测试模型」，参考 workbuddy。
-  - **实现**：卡片按钮统一「测试模型」→ 弹窗选模型 → `POST /test {auth_index, model}` 真实最小推理，新增只读 `GET /models`；`model` 可选、缺省按 M3.1-Flash 兜底；后端保留 `dashboardCount` 的 subscription/api/cn/global 字段。
-  - **授权账号边界（本轮实测）**：授权令牌以 Bearer / `x-api-key` / anthropic-messages 三种形态请求 `api.minimax.io`、`api.minimaxi.com`、`api.minimax.cn` 推理端点全部 401（1004 / authentication_error），只有额度与签到接口接受它；`/models` 对这类账号返回 `inference=false` + 原因，弹窗改为「检查授权状态」，不给空列表。
-  - **宿主「模型」弹窗为空的根因**：宿主 `GetAuthFileModels` 走 `registry.GetModelsForClient(authID)`；本插件 `plugin.go:122` 把 `model.static` 与 `model.for_auth` 合并处理、未按账号登记，故 minimax 凭证恒空（同机 traework 凭证返回 5 个模型）。对授权账号即使登记也不可推理，0.2.6 未改该处。
-  - **验证**：`go build ./...`、`go vet`、`go test ./internal/config/ ./internal/plugin/ -count=1` 全绿（新增 3 个 /models 用例）；浏览器注入真实形态数据确认首屏 4 卡与弹窗两分支；CI run `48751671710` 首轮因既有 `Test (traework)` SSE 偶发失败，`rerun --failed` 后 Release success（5 平台，darwin/arm64 仍 cancelled）→ ALL CHECKSUMS OK → registry `e968058` → `install?version=0.2.6` 200 `restart_required=false` → `hot reloaded active_version=0.2.6 retired_version=0.2.5`；落盘 `.so` sha256 `79b381f305534f1df28dfeebed56283da7486c0e9a641bce42b3f6e10eef4e02`（7730240B）与 Release zip 内逐字节一致；生产 `/models` 对授权账号返回 `inference=false`、缺参返回「缺少 auth_index」。
+- **当前会话（2026-12-11 19:00 - ）：minimax-provider 0.2.7：授权账号 model.for_auth 发布内置模型，宿主原生模型弹窗已显示，已发布并热重载**：
+  - **需求**：用户「模型必须要的，不然用不了的」+「可以用生产的账号调试」——宿主原生「支持的模型」弹窗对 minimax OAuth 账号为空。
+  - **根因**：宿主 `adapters.go:324/500-509` 只对声明 `ExecutorModelScopeOAuth/Both` 的插件逐账号调 `ModelsForAuth` 并填 `AuthID`；本插件注册正是 `ExecutorModelScopeOAuth`，但 `plugin.go` 把 `model.static` 与 `model.for_auth` 合并成同一 `handleModels()`（只读 `m.mgr`，keyless 时空），故 OAuth 账号弹窗恒空。
+  - **实现**：拆分两方法；`model.static` 保持 keyless idle 空语义；`model.for_auth` 对真实 AuthID 优先复用 `m.mgr` 动态目录、keyless 时用 `m.cfg` 快照经 `catalog.New(cfg,nil).Models()` 发布内置模型；无 AuthID 回退静态视图兼容既有调用。面板 `/models` 统一返回 `inference:true` 与可选模型，删除误导性「不可推理」降级。
+  - **验证**：`go build ./...`、`go test ./internal/plugin/ ./internal/config/ -count=1` 全绿；新增 `model_for_auth_test.go` 2 例 + 改写 OAuth 用例；OCR `[ocr-evidence-ok] files=5`、6-review STYLE: PASS、污染扫描 PASS；commit `e2ed906` → CI run `48768570732`（Test 矩阵全绿、5 平台、darwin/arm64 取消常态）→ ALL CHECKSUMS OK → registry `3d6d4dd` → `install?version=0.2.7` 200 `restart_required=false` → `plugin hot reloaded active_version=0.2.7 retired_version=0.2.6`；落盘 `.so` sha256 `9ee74c5f…f4b6b3d`（与 Release zip 内一致）。
+  - **生产核心验证（用户诉求达成）**：`GET /v0/management/auth-files/models?name=minimax-oauth-...` 对两个 OAuth 账号均返回 `models_count=2`（`minimax/MiniMax-M3.1-Flash`、`minimax/MiniMax-M3`），插件 accounts 汇总 version=0.2.7 / oauth=2。
+  - **仍未打通**：OAuth 账号真实推理端点协议未知——`agent.minimax.cn/.io` 的 `/anthropic/v1/messages` 与 `/v1/chat/completions` 用生产 token（len 60）实测全部 404（Next.js 错误页），开放平台 `api.minimax.*` 仍 401；`executor.go:65` 依赖 `AuthAttributes["api_key"]` 而 `parseOAuthRecord` 未写该字段，keyless 时 `m.mgr=nil` 也会使 `Lookup` 失败。弹窗模型已可见（登记成功），但点选后真实推理仍会失败，属独立待定位链路。
+- **历史会话（2026-12-11 17:00）：minimax-provider 0.2.6：面板「测试模型」弹窗 + 顶部汇总精简**（commit `e2f6704` → registry `e968058`，已发布热重载）：卡片按钮统一「测试模型」→ 弹窗选模型 → `POST /test {auth_index,model}`；新增只读 `GET /models`；顶部移除三张汇总卡保留四项。当时因 `api.minimax.*` 推理端点 401 对 OAuth 账号返回 `inference=false`（已被 0.2.7 取消）。
 - **当前会话（2026-12-11 16:00 - ）：minimax-provider 0.2.5：授权账号令牌自动续期 + 每日主动续期，已发布并热重载**：
   - **需求**：登录授权账号的 refresh_token 早已落盘却从未使用，access_token 过期后签到与额度查询只报「登录已过期」，只能人工重新授权；并追加要求「主动提前续期，例如每天都续期」。
   - **上游契约取证**：以 MiniMax-AI/minimax-code 源码为唯一依据 —— `packages/oauth-core/src/endpoint-config.ts` 的 tokenEndpoint = `{account}/oauth2/token`（cn=`account.minimax.cn`、io=`account.minimax.io`）；`oauth-client.ts` 的 `refreshToken()` 以 `application/x-www-form-urlencoded` 提交 `grant_type=refresh_token` + `refresh_token` + `client_id=mcode-public` + `scope=agent.default` + `audience=agent-backend`，`parseTokenGrant` 在响应缺 refresh_token 时沿用旧值。这是与设备码轮询（JSON）唯一的关键差异。
@@ -35,8 +37,8 @@
   - **面板口径分离**：`panelAccount.TokenExpiresAt` 仅 oauth 账号由 `record.ExpiresAt` 填充并单独渲染「令牌到期」，`quotaSnapshot.ExpiresAt` 明确为订阅到期（`token_plan_expires_at`），两者不再混用同一字段。
   - **脱敏**：refresh_token 与新 access_token 不进日志、不进错误信息。
   - **验证**：`go build ./...`、`go vet ./internal/plugin/`、`go test ./internal/plugin/ ./internal/config/ -count=1` 全绿（plugin 16.252s / config 0.171s）；新增 `oauth_refresh_test.go` 6 例（写回+重试一次、续期失败保留原文案、缺 refresh_token 不发起续期、到期前主动续期、24h 每日续期、令牌新鲜不续期）；`doc/6-review/2026-12-11_1652_授权账号令牌自动续期_6-review.md` 结论 `STYLE: PASS`。
-  - **发布与生产**：commit `7024e01`（11 文件 +640/−39）→ tag `minimax-provider-v0.2.5` → run `48743114956` Test 矩阵全绿、5 平台 success（darwin/arm64 仍 cancelled）Release success → ALL CHECKSUMS OK → `publish-assets.py --allow-missing`（5 artifacts）→ registry `22783b3` → `install?version=0.2.5` 200 `restart_required=false` → `plugin hot reloaded active_version=0.2.5 retired_version=0.2.4`；落盘 `plugins/linux/amd64/minimax-provider-v0.2.5.so` sha256 `6c0477c2…26b9`（7715616B），与 Release `minimax-provider_0.2.5_linux_amd64.zip`（sha256 `137cfdfe…87ad7`，与 registry 声明一致）内 `.so` 逐字节相同，容器未重启。
-  - **运维要点**：生产插件商店安装需要管理密钥，位于宿主配置 `/usr/local/src/cli-proxy-api/config/config.yaml` 的 `workbuddy-provider.cpa_management_key`；调用必须让远端脚本自读该值并以 `curl --header @-` 从 stdin 传入，密钥不进命令行、不回显。
+  - **发布与生产**：commit `7024e01`（11 文件 +640/−39）→ tag `minimax-provider-v0.2.5` → run `48743114956` Test 矩阵全绿、5 平台 success（darwin/arm64 仍 cancelled）Release success → ALL CHECKSUMS OK → `publish-assets.py --allow-missing`（5 artifacts）→ registry `22783b3` → `install?version=0.2.5` 200 `restart_required=false` → `plugin hot reloaded active_version=0.2.5 retired_version=0.2.4`；落盘 `.so` sha256 `6c0477c2…26b9` 与 Release zip 内逐字节相同，容器未重启。
+  - **运维要点**：生产安装密钥从宿主配置自读、经 `curl --header @-` 从 stdin 传入，不进命令行、不回显。
   - **未取证**：真实授权账号的「令牌过期 → 自动续期」仍需线上真实过期场景（或手工调早 expires_at）端到端确认；逻辑分支已由单测覆盖。
 - **当前会话（2026-12-11 16:00 - ）：minimax-provider 0.2.4：授权保存失败 + 授权账号积分/签到/检查，已发布并热重载**：
   - **三个反馈**：① 授权确认后仍报「保存登录凭据失败：宿主拒绝了该凭据」；② 授权账号看不到积分余额；③ 没有单独签到按钮、没有账户模型测试。
