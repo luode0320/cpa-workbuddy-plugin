@@ -16,7 +16,7 @@ const (
 	// from providerName would silently strand every credential after a rename.
 	authFilePrefix = "lobster-"
 
-	pluginVersion = "0.4.0"
+	pluginVersion = "0.4.1"
 	pluginRepo    = "https://github.com/luode0320/cpa-workbuddy-plugin"
 	// defaultNoteRefreshJitterPct is the per-account spread applied to the
 	// background note refresh cadence when note_refresh_jitter_percent is unset.
@@ -42,10 +42,10 @@ const (
 	// publish the loopback port; 0 keeps the historical random-port behaviour.
 	defaultCallbackPort     = 0
 	defaultCallbackBindHost = "127.0.0.1"
-	// defaultRefreshIntervalSecs is the host-side renewal cadence. 24h leaves 29
+	// defaultRefreshIntervalSecs is the host-side renewal cadence. 8h leaves ~90
 	// retry slots inside the ~30 day access token lifetime, so a run of failed
 	// renewals still recovers long before the token expires.
-	defaultRefreshIntervalSecs = 24 * 60 * 60
+	defaultRefreshIntervalSecs = 8 * 60 * 60
 	// minRefreshIntervalSecs rejects pathological configs that would make the
 	// host hammer the upstream refresh endpoint.
 	minRefreshIntervalSecs = 300
@@ -348,7 +348,7 @@ func (c featureConfig) checkinAuto() bool {
 // checkinIntervalMinutes is the retry cadence while today's reward is unclaimed.
 func (c featureConfig) checkinIntervalMinutes() int {
 	if c.CheckinInterval == nil {
-		return 30
+		return 480
 	}
 	if *c.CheckinInterval < 5 {
 		return 5

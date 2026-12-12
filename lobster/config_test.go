@@ -21,7 +21,7 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.callbackPort() != 0 {
 		t.Fatalf("callback port = %d, want 0 (random)", cfg.callbackPort())
 	}
-	if cfg.checkinIntervalMinutes() != 30 {
+	if cfg.checkinIntervalMinutes() != 480 {
 		t.Fatalf("checkin interval = %d", cfg.checkinIntervalMinutes())
 	}
 }

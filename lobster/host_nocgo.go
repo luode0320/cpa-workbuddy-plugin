@@ -88,3 +88,8 @@ func errorEnvelope(code, message string) []byte {
 	raw, _ := json.Marshal(envelope{OK: false, Error: &envelopeError{Code: code, Message: message}})
 	return raw
 }
+
+// main mirrors the cgo entry point so this pure-Go seam builds as a package main
+// under CGO_ENABLED=0 (the cgo main.go is excluded there). Never ships: the
+// release build is -buildmode=c-shared with CGO_ENABLED=1, where this file is excluded.
+func main() {}

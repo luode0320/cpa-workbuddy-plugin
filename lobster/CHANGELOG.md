@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.1 — 2026-12-12（定时周期调整 + 面板令牌到期展示）
+
+### 变更
+
+- **自动签到调度周期改为 8 小时**：`checkin_interval_minutes` 默认 30 → 480 分钟；调度器每 8 小时跑一轮 catch-up，每个账号每天仍最多签到一次（成功后当日跳过）。
+- **自动续期周期改为 8 小时**：`refresh_interval_seconds` 默认 24h → 8h（28800 秒），宿主据此调度 `RefreshAuth`；~30 天令牌周期内约留 90 次重试机会。
+- **账号面板展示令牌到期时间**：`/accounts` 行数据新增 `token_expiry`（取自凭据 `expiresAt`，回退 JWT `exp`，UTC RFC3339），卡片以「本地时间（UTC 对照）」渲染，不新增任何带凭据的上游请求。
+- 同步更新默认值单测与 `checkin_interval_minutes` 配置项描述。
+
+## 未发布 — 文档补充（待随下一版本进入 CHANGELOG）
+
+### 文档 - 补充「升级后仍被解析为旧版本」的插件商店排障步骤（不含代码变更）
+
+- 现象: 远端 registry 已是 0.4.0，生产执行 `POST /v0/management/plugin-store/lobster-provider/install?version=0.4.0` 仍回 `502 plugin_manifest_invalid` / `direct plugin version "0.4.0" not found`。
+- 根因: 宿主 `install` 的版本解析优先取 `config.yaml` 里已固化的 `plugins.store.lobster-provider` 块（`version` 与 5 个 `artifacts` 上次安装时被写回），远端 registry 更新后不会自动覆盖；`plugins.store-sources` 只决定「去哪儿拉清单」，不覆盖已写回的条目。
+- 修复: README 新增「升级后插件商店仍显示旧版本 / install 报 version not found」一节 —— 区分「本地 store 块过期」与「registry CDN 缓存」两种 not found、给出可直接替换的 store 段（0.4.0 的 5 个平台 url / sha256 / size 均取自 registry.json）、备份命令、`docker restart` 后 install 与 `docker exec sha256sum` 对比 zip 内 `.so` 的核验步骤。
+- 边界: 只改文档，不动生产 `config.yaml`、不改代码逻辑；`darwin/arm64` 缺席是 `allow_partial` 构建的既有事实（该平台在 GitHub 队列被 cancel），文档明确禁止手补。
+
 ## 0.4.0 — 2026-12-10（行为面收敛 + 风控停放）
 
 封号治理：把「自动化流量」压下去，并把上游风控停用升级为账号级终止态。

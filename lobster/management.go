@@ -72,10 +72,14 @@ type accountCredits struct {
 	Checkin map[string]any `json:"checkin,omitempty"`
 	// QuotaHoldUntil is set while a local credit-exhaustion cooldown is active.
 	QuotaHoldUntil string `json:"quota_hold_until,omitempty"`
-	CreatedAt      string `json:"created_at,omitempty"`
-	Success        int64  `json:"success,omitempty"`
-	Failed         int64  `json:"failed,omitempty"`
-	Err            string `json:"error,omitempty"`
+	// TokenExpiry is the access token expiry, RFC3339 in UTC. Sourced from the
+	// stored expiresAt (falling back to the JWT exp claim) so the panel can show
+	// it without any extra credentialed upstream call.
+	TokenExpiry string `json:"token_expiry,omitempty"`
+	CreatedAt   string `json:"created_at,omitempty"`
+	Success     int64  `json:"success,omitempty"`
+	Failed      int64  `json:"failed,omitempty"`
+	Err         string `json:"error,omitempty"`
 	// Source says where Credits came from: a live upstream read, the short TTL
 	// cache, or the persisted note (stale fallback).
 	Source creditSource `json:"source,omitempty"`
@@ -476,6 +480,11 @@ func creditsForEntry(e pluginapi.HostAuthFileEntry, force bool) accountCredits {
 	row.UID = sa.Account.UID
 	row.Nickname = sa.Account.Nickname
 	row.Note = sa.Note
+	if exp := sa.Auth.ExpiresAt; exp > 0 {
+		row.TokenExpiry = time.Unix(exp, 0).UTC().Format(time.RFC3339)
+	} else if exp := jwtExpiry(sa.Auth.AccessToken); exp > 0 {
+		row.TokenExpiry = time.Unix(exp, 0).UTC().Format(time.RFC3339)
+	}
 	if row.Label == "" {
 		row.Label = sa.displayName()
 	}

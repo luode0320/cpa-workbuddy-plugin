@@ -274,6 +274,14 @@ function fmtTime(s){
   const p=n=>String(n).padStart(2,"0");
   return d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+" "+p(d.getHours())+":"+p(d.getMinutes());
 }
+/* 令牌到期：本地时间 + UTC 对照。缺时区标注时纯本地时间会被误读成「已过期」。 */
+function fmtExpiry(iso){
+  if(!iso)return "";
+  const d=new Date(iso);
+  if(isNaN(d.getTime()))return esc(iso);
+  const utc=String(iso).slice(0,16).replace("T"," ")+" UTC";
+  return fmtTime(iso)+"（"+utc+"）";
+}
 
 /* ---------- render ---------- */
 function summaryHTML(d){
@@ -313,6 +321,7 @@ function card(a){
   return '<div class="card" data-idx="'+esc(a.auth_index)+'">'
     +'<h2><span>'+esc(a.nickname||a.label||a.name)+'</span><span class="badges">'+badges.join("")+'</span></h2>'
     +'<div class="uid">'+esc(a.uid||"")+(a.name?' · '+esc(a.name):"")+'</div>'
+    +(a.token_expiry?'<div class="uid">令牌到期 '+fmtExpiry(a.token_expiry)+'</div>':'')
     +'<div class="credit">'+fmt(a.credits)+'<small>积分'+(a.stale?' · 缓存':'')+'</small></div>'
     +itemsHTML(a.items)
     +(a.error?'<div class="errline">'+esc(a.error)+'</div>':"")

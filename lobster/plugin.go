@@ -92,7 +92,7 @@ func pluginRegistration() registration {
 				{
 					Name:        "checkin_interval_minutes",
 					Type:        pluginapi.ConfigFieldTypeInteger,
-					Description: "当日未签到时重试的间隔（默认 30，最小 5）。",
+					Description: "当日未签到时重试的间隔（默认 480 即 8 小时，最小 5）。",
 				},
 				{
 					Name:        "callback_port",
