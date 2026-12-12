@@ -11,7 +11,7 @@
   - **交付**：`deveco/` 38 个 .go（≤200 行基线，总 4231 行）+ panel.html（608 行）+ 根 `test/deveco/` 7 个测试文件（56 用例）+ `.github/workflows/build.yml` 7 处 CI 接入 + `scripts/deveco_login_probe.py` 协议探针；需求主文档 `doc/2-需求/2026-12-13_021000_deveco-provider_需求主文档.md`、实施计划 `doc/3-实施/2026-12-13_021000_deveco-provider_实施总览.md`、测试记录 `doc/5-tests/2026-12-13_021000_deveco-provider_测试记录.md`、6-review `doc/6-review/2026-12-13_021000_deveco-provider_6-review.md` 全部落盘。
   - **能力**：loopback 回调授权登录（GET+POST `/callback`、code/state 校验）+ token 换取/30 天续期 + 模型动态发现（`modelConfig`，静态表仅兜底三模型）+ 流式/非流式代理 + 账号面板（授权登录入口 / 账号卡 / 配额 / 只读配置 / 模型测试 / 删除确认 / 明暗主题）+ 管理路由 `login/start` 与 `login/poll`。
   - **验证**：`python scripts/cgo-shim-build.py deveco` 三步全绿（build / vet / test ok 0.024s，SHIM_EXIT=0）；哨兵测试证明镜像测试真实进入编译后已删除；6 个本轮自写缺陷（SSE 终止契约 / host_nocgo 错误文案 / Client.Timeout 截断流式 / 槽位释放死代码 / 探活改首包即停 / 大小写断言写反）全部修复并回归。
-  - **交接点**：代码与本地测试完成；`registry.json` 条目延后到产物就绪；本轮未发布、未重启生产容器；待办为 Git 提交（显式列文件，避开其他会话改动）。生产真实流量项（Session-Id ≤32、并发 1 槽、多模态回退、固定回调端口白名单）待上线后观测。
+  - **交接点**：代码与本地测试完成，已提交并推送 `6a3c136`（57 文件显式列出，避开其他会话改动，askpass 用完即删），本地与 `origin/main` 同步（0/0）；最终 shim 复验全绿。`registry.json` 条目延后到产物就绪；本轮未发布、未重启生产容器。生产真实流量项（Session-Id ≤32、并发 1 槽、多模态回退、固定回调端口白名单）待上线后观测。
 - 已下线插件：`gemini-provider`（2026-10-11）、`notion-provider`（2026-10-22）。**`doubao-provider` 2026-10-22 下线、2026-11-14 以工作模式 0.1.7 重新上线；0.1.8 面板重写与导入导出、0.1.9 书签一键授权、0.1.11 测试模型改别名目录 + conversation_mode 改整数、0.1.19 出站 session 组过滤（后被 0.1.21 撤销）、0.1.20 错误码文案改写、0.1.21 真实设备指纹 `s_v_web_id` 采集、0.1.22 新增网页链路别名 `doubao/web`、0.1.31~0.1.38 多账号会话粘性/拒答态/封面图/msToken 自动续期/空闲保活、0.1.39 吸收 ChinaCPA 视频生成逻辑 —— 均已上线并热重载，生产 `active_version=0.1.39`（2026-11-25）。**
 
 ## 项目概况
