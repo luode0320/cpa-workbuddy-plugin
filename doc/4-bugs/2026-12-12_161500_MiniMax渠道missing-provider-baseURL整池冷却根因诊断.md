@@ -96,3 +96,49 @@
 
 - 404 的归属尚未定论：需区分「插件出站 URL 拼接」与「模型 ID 映射到上游 `model_not_found`」两类可能。已取得的关键事实：`TestExecuteOAuthRecordUsesAccountGateway` 证明进入插件后出站 URL 恒为 `https://agent.minimaxi.com/mavis/api/v1/llm/v1/messages`；在生产主机直连该路径返回 401（说明路径存在、缺鉴权），而 `/anthropic/v1/messages`、`/v1/messages`、`/v1/chat/completions` 返回 404 HTML。因此 404 更可能来自模型名到上游 ID 的映射，而非路径拼接。
 - `GET /v1/models` 中 provider `minimax` 当前只暴露 `minimax/MiniMax-M3`，插件目录里的 `MiniMax-M3.1-Flash` 未出现在该 provider 下，需与 404 一并核查。
+> 本节原结论「404 更可能来自模型名映射」已被第七节实验推翻，保留仅作过程记录。
+
+## 七、404 根因定位与宿主版本核实（2026-12-12 16:50 - 17:00）
+
+### 7.1 归因前提的修正
+
+用户明确：本插件**不使用 api_key**，四个账号都是免费授权（OAuth）账号。因此「api_key 非空导致不走 oauth 分支」这一假设不成立：生产凭据实测 `api_key: ""`、`key_type: "oauth"`、`region: "cn"`，而 `executor.go` 正是以 api_key 为空作为进入 oauth 分支的条件，判定链是通的。
+
+### 7.2 决定性证据：404 页面的归属域
+
+在生产主机对同一批路径做无鉴权直连对照，按页面标题区分流量落点：
+
+| 目标 | 状态 | 页面标题 |
+| --- | --- | --- |
+| `agent.minimaxi.com/mavis/api/v1/llm/v1/messages` | 401 | 无（JSON `{"code":401,...}`，路径存在仅缺令牌） |
+| `agent.minimaxi.com/anthropic/v1/messages` | 404 | MiniMax Code: 简单指令, 无限可能 |
+| `agent.minimaxi.com/v1/chat/completions` | 404 | MiniMax Code: 简单指令, 无限可能 |
+| `agent.minimaxi.com/chat/completions` | 404 | **MiniMax Agent**: 简单指令, 无限可能 |
+| `api.minimax.cn/anthropic/v1/messages` | 401 | 无（JSON `login fail: Please carry the API secret key in the 'X-Api-Key' field`） |
+| `api.minimax.cn/v1/chat/completions` | 401 | 无（JSON） |
+| `api.minimax.cn/mavis/api/v1/llm/v1/messages` | 404 | 纯 nginx 默认 404 页 |
+
+结论：生产 404 的页面属于 **MiniMax Code** 站，说明流量落在 `agent.minimaxi.com`（账号网关），而不是 `api.minimax.cn`（开放平台）。这排除了「请求走到开放平台 anthropic 端点」的假设，因为那里会返回 401 JSON。
+
+同时纠正一处旧误判：早前「`agent.minimaxi.com/anthropic/v1/messages` 与生产报错同源」的对照没有带鉴权头，缺少鉴别力；加入标题区分后，同域名下 `/chat/completions` 指向另一套站点（MiniMax Agent），可用于进一步定位具体路径。
+
+### 7.3 宿主的 executor 抢占（按本地 v8.0.32 源码判读）
+
+- `sdk/cliproxy/service_executors.go:94-138` `hasNativeOpenAICompatExecutorConfig`：只要 `Attributes["base_url"]` 非空就直接返回 true。
+- 同文件 `:330-342` 的 `default` 分支：插件声明了同名 executor 候选、但该判定为真时**不会**移除原生 compat executor，而是继续注册 `OpenAICompatExecutor` 到 provider key（`minimax`）。
+- `internal/pluginhost/adapters_executors.go:272-278` `providerHasNativeExecutor`：provider 上已有非插件所有 executor 时，插件 executor 被跳过注册。
+- `internal/runtime/executor/openai_compat_executor.go:150`：出站 URL 是 `baseURL + "/chat/completions"`，路径段写死。
+
+由此得到最强假设：**插件补的 `base_url`（`https://agent.minimaxi.com`）会让宿主保留原生 compat executor，并把请求发到 `https://agent.minimaxi.com/chat/completions`**，该路径实测返回 MiniMax Agent 站 404，与生产现象同类。也就是说，「用属性让宿主保留原生 executor」这个假设本身可能站不住。
+
+### 7.4 已做但无效的实验
+
+- **临时把 config.yaml 里 `name: "minimax"` 的原生 openai-compatibility 条目改为 `disabled: true`**，清冷却后复测仍 404，页面归属仍是 `agent.minimaxi.com`。原因是 `hasNativeOpenAICompatExecutorConfig` 的属性判断在 config 遍历之前返回 true；且日志未出现配置重载，实验未真正落实。配置已还原，md5 `0c9782b7…` 与备份一致。
+- **重新上传凭据触发 `ParseAuth`**（用 `probe_marker` 制造哈希变化）：文件确实被改写（393 字节）、宿主记录了 `auth file changed (WRITE)`，但请求仍 404；随后已清除标记并恢复原文（标记计数 0）。
+
+### 7.5 下一步待验证（未执行）
+
+1. 生产宿主真实版本：`/CLIProxyAPI/CLIProxyAPI --version` 给出 `a372e61`、BuiltAt `2026-11-27T13:47:56Z`；需取该 commit 的 `service_executors.go` 复核 compat 保留分支是否与 v8.0.32 一致。
+2. 若语义一致，修复方向改为「不让宿主为 `minimax` 保留原生 compat executor」：凭据不携带 `base_url`，使 `hasNativeOpenAICompatExecutorConfig` 返回 false，同时确保 compat 条目被移除或改名，让 `registerPluginExecutors` 正常接管。
+3. 收尾核对：`docker top` 确认宿主单进程；config.yaml 已还原；凭据已去标记；容器 `restarts=0`。
+
