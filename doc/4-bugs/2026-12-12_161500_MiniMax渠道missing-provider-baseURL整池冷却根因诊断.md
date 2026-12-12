@@ -102,7 +102,14 @@
 
 ### 7.1 归因前提的修正
 
-用户明确：本插件**不使用 api_key**，四个账号都是免费授权（OAuth）账号。因此「api_key 非空导致不走 oauth 分支」这一假设不成立：生产凭据实测 `api_key: ""`、`key_type: "oauth"`、`region: "cn"`，而 `executor.go` 正是以 api_key 为空作为进入 oauth 分支的条件，判定链是通的。
+用户明确：本插件**不使用 api_key**，四个账号都是免费授权（OAuth）账号。据此撤回早前「`resolveExecution` 没有进入 oauth 分支」的断言——它是建立在一个并非事实的前提上的。
+
+已核对的事实与边界：
+
+- 生产凭据文件实测为 `api_key: ""`、`key_type: "oauth"`、`region: "cn"`，且 `executor.go` 正是以 `api_key` 为空作为进入 oauth 分支的触发条件。
+- 但宿主内存里的 `AuthAttributes` 无法从外部读取（`auth-files` 管理接口不返回 `attributes`），所以「执行时 `api_key` 属性确实为空」**只能从代码推导，未经观测**。
+- 代码层面已排查过会把 `api_key` 塞进 oauth 属性的路径：`ParseAuth` 的 oauth 分支（`parseOAuthRecord`）只写 `region` / `key_type` / `priority` / `base_url`；`RefreshAuth` 只在缺失时补 `base_url`。未发现 oauth 凭据被写入 `api_key` 的实现。
+
 
 ### 7.2 决定性证据（最终结论）：用真实令牌直连插件自己的上游路径返回 200
 
@@ -117,7 +124,9 @@ anthropic-version: 2023-06-01
 → 200 {"id":"076c40a7…","type":"message","model":"MiniMax-M3","content":[{"text":"Hi! How can I help you today",...}],"stop_reason":"max_tokens"}
 ```
 
-结论：**凭据有效、上游路径正确、上游协议也正确**。插件 executor 的整条链路没有任何问题；生产 404 只可能来自「请求根本没有走插件 executor」。
+结论：**凭据有效、上游路径正确、上游协议也正确**，插件 executor 拼装出的这条请求路径端到端可用。因此生产 404 不可能来自「插件 executor 正常执行并发出请求」，只可能来自请求走了别的路径（原生 compat executor）或插件内部走到了非 oauth 分支。
+
+适用范围：该实验只验证了 `MiniMax-M3` 这一个上游模型 ID。`minimax-flash`、`minimax/MiniMax-M3.1-Flash` 的 `UpstreamID` 由目录动态发现决定，未逐个复验。
 
 ### 7.2b 路径对照表（用于确认 404 归属域）
 
@@ -189,7 +198,13 @@ anthropic-version: 2023-06-01
 
 ### 7.8 结论与下一步
 
-根因已锁定为「宿主为 provider `minimax` 保留了原生 openai-compatibility executor，插件 executor 从未被注册」。0.2.18/0.2.19 修复的 401 是同一个根因的另一面（原生 executor 缺少 `base_url` 时直接以 401 失败），补上 `base_url` 后错误形态变成 404，但通道依旧由原生 executor 承载，永远不会走插件的 oauth 逻辑。
+**强推断（尚未取得报文级直接证据）**：宿主为 provider `minimax` 保留了原生 openai-compatibility executor，请求没有进入插件的 oauth 执行路径。0.2.18/0.2.19 修的 401 是同一处冲突的另一面（原生 executor 缺少 `base_url` 时会直接以 401 失败），补上 `base_url` 后错误形态变成 404，但通道仍由原生 executor 承载。
+
+为什么只能说强推断，而不是已锁定：
+
+- 已确证的部分：凭据有效、插件自己的上游端点用真实令牌返回 200、宿主会把 `minimax` 绑到 `OpenAICompatExecutor`（源码语义在生产 commit `a372e61` 上逐段核对一致）。
+- 未确证的部分：生产 release 构建把 `debugTrace` 编译成空实现，无法直接观测插件 executor 是否被调用；`auth-files` 管理接口也不返回 `attributes`，无法读取宿主内存里的 `AuthAttributes`。因此「插件 executor 被执行但内部走了错误分支」这一竞争假设无法从外部排除（代码层面已排查：`ParseAuth` 的 oauth 分支不写 `api_key`，`RefreshAuth` 只补 `base_url`）。
+
 
 下一步有两条互斥路线，都需要用户决策：
 
