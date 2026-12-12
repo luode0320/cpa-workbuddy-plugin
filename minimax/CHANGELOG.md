@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.2.21 (2026-12-12)
+
+### Fix - 存量 OAuth 凭据未随 provider 改名迁移，导致模型消失、推理 400
+
+- 现象：0.2.20 把 `ProviderID` 改成 `minimax-oauth` 并热重载生效后，管理面板「认证文件」里
+  4 个 OAuth 账号仍在，但「排除模型 / 模型别名」显示尚未配置，`/v1/models` 里没有任何
+  MiniMax OAuth 模型，`POST /v1/chat/completions` 传 `minimax/MiniMax-M3` 返回
+  `400 unknown provider for model`。
+- 根因：宿主 `internal/watcher/synthesizer/file.go` 的 `synthesizeFileAuths` 只按凭据文件
+  的 `type` 字段决定把记录交给哪个插件解析；0.2.19 及更早写入的 `type` 是 `minimax`。
+  插件改名后宿主内存里这些账号的 Provider 仍停在旧名，而热重载只对已有 auth 对象重新注册
+  executor 与模型、不会重新解析磁盘文件，于是 `internal/pluginhost/adapters.go` 的
+  `ModelsForAuth` 用 `normalizeProviderID(auth.Provider)` 匹配插件标识符时不命中 →
+  不注册模型；`sdk/cliproxy/service_executors.go` 的候选 provider 判定同样不命中 →
+  请求不路由到本插件 executor。生产实测印证：5 个账号中唯一 `type` 已是 `minimax-oauth`
+  的那个能进插件，其余 4 个旧名账号全部缺席。
+- 修复：新增 `internal/plugin/auth_migrate.go`，注册生命周期末尾在后台把旧 provider 名的
+  凭据迁移到当前 `ProviderID`。改写只替换 `type` 一个字段，`access_token` / `refresh_token` /
+  `id` / `label` / `region` / `disabled` 等原样保留。
+  - 走宿主 `host.auth.save` 回调而非直接写盘：宿主 `saveAuthFile` 会重新 `ParseAuths`、落盘、
+    `upsertAuthRecordsForPath`（同路径旧 auth 先 Remove 再 Register）并触发
+    `postAuthPersistHook` → `handleAuthUpdate`，从而重新注册模型与 executor。这是唯一
+    不需要重启容器就能让改名生效的正规通道。
+  - 迁移放在后台 goroutine 执行：该回调会再次进入本插件解析，同步执行等于在宿主等待
+    `plugin.register` 返回时反向回调宿主持锁路径。
+  - 幂等：已是当前 `ProviderID` 的记录不产生保存动作；其他插件的凭据、`runtime_only` 条目、
+    无绝对路径的条目一律不改写；单个文件损坏只记调试日志，不中断整轮迁移。
+- 回归：新增 `TestMigrateLegacyAuthProviderRewritesTypeOnly`、
+  `TestMigrateLegacyAuthProviderIsIdempotent`、
+  `TestMigrateLegacyAuthProviderLeavesForeignRecordsAlone`、
+  `TestMigrateLegacyAuthProviderSkipsMalformedFile`，`go test ./...` 全绿。
+- 边界：原生 `openai-compatibility` 的 `name: minimax` 条目（付费 Key）一字未改；本插件不实现
+  付费 Key 能力，不声明 `minimax` 标识符，因此不会把付费 Key 通道抢进插件。
+
 ## 0.2.20 (2026-12-12)
 
 ### Fix - provider 名与原生 openai-compatibility 条目不撞车

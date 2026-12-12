@@ -454,6 +454,9 @@ func (m *Manager) handleLifecycle(request []byte) ([]byte, error) {
 	m.startRefreshLoop(cfg, mgr, interval, stop, done)
 	m.startOAuthAutoTask(autoStop, autoDone)
 	m.startPanelSnapshotTask(snapshotStop, snapshotDone)
+	// 2. 存量凭据的 provider 名迁移必须异步：它要经宿主 host.auth.save 回调
+	// 重新解析并注册模型，同步执行会在宿主等待本次注册返回时反向回调插件。
+	m.startLegacyAuthMigration()
 	// Install the new membership first: a cleanup failure must not keep the
 	// old configuration. Files left by a failed cleanup are retried on reload.
 	cleanupCtx, cancelCleanup := context.WithTimeout(m.workContext(), registerRefreshTimeout)
