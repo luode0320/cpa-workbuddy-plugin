@@ -17,7 +17,7 @@
 - **生产主机 = 45.207.222.65（alias `cpa-server`，2026-11-07 起，唯一生产目标）**：用户明示「254 的服务器已经放弃，改回使用 65 为主服务器」。**主机规格：4 核 / 3.8GiB / 2G swapfile（swappiness=10，2026-11-07 加，动机是 dmesg 实证 10-18 CLIProxyAPI 被 OOM 连杀两次）/ 29G 盘**。证据（只读核实）：`cpa.luode.vip` / `luode.vip` / `oh.luode.vip` / `api.luode.vip` / `sms.luode.vip` **全部解析到 45.207.222.65**；254（`cpa-server-new`）只剩 `mysql`+`nginx` 两容器、CPA 已停、443 返 502。**部署与验收一律以 65 为准**：`POST http://127.0.0.1:8317/v0/management/plugin-store/<id>/install?version=`，管理密钥用 config 里插件段的 `cpa_management_key`（65 的 `management.secret-key` 是 bcrypt 哈希、无明文）；**账号在 MySQL 存储** `auth-dir=/CLIProxyAPI/mysqlstore/mysqlstore/auths`（宿主机 `auths/` 只有 1 个 traework 文件，不可作为账号规模依据）。**不要再向 254 部署或取证**；254 的历史日志/文档保留为历史证据，不据此判断当前生产状态。
 - **生产发布启用状态保持规则（2026-11-14 用户确立 + 同日实测校正）**：批量发布时 install 前先取启用态快照（`GET /v0/management/plugins` 读 `configured`/`registered`/`enabled`/`effective_enabled`），分「启用组」「停用组」。**启用组** install 后必须验 `hot reloaded` 的 `active_version=<目标版本>`。**停用组**同样 install 更新落盘（保证 registry 与生产一致），但 **`plugin-store install` 会把停用插件原地激活**——实测 5 个停用插件 install 后 `registered`/`enabled`/`effective_enabled` 全变 `true`，日志有 `plugin loaded`+`plugin registered` 但**无** `hot reloaded`；因此必须三步还原：`GET /v0/management/plugins/<id>/config` 备份 → 顶层 `enabled=false` 其余原样回写 `PUT .../config`（200 `{"status":"ok"}`）→ **回读确认**（实测 5 个里 1 个首轮未生效，需重试）。**⛔ 禁止 `DELETE /v0/management/plugins/<id>` 做停用**：会同时删宿主配置与落盘 `.so`（`{"configured_removed":true,"file_deleted":true}`），不可逆卸载；误删恢复 = 重新 install 再置 `enabled=false`。收口判据 = 发布前后快照**逐字段 diff 为空**（`STATE_UNCHANGED`）。已存在的停用端点全无效（`POST .../enable`/`.../disable` → 400 `auth_id is required`；`PUT .../enabled` 等 → 404）。详见 AGENTS.md / CLAUDE.md「仓库与发布」启用状态保持规则、项目 skill `project-cpa-workbuddy-plugin-release-rules` Step 13 + 踩坑 61。
 
-- **生产配置存储红线（不手工改数据库表，2026-10-11 两次事故后固化）**：生产 CPA 的插件配置由 `plugin-store install` 一条命令自动维护——CPA 自动把 version + 7 平台 artifacts 写入 `config_store` 表（MySQL 容器 `mysql` → 库 `cli_proxy_api` → 表 `config_store` → 单条 `id='config'` 的 `content`），随后逐字节原样落盘 spool `config.yaml` 并热重载，**零人工介入，任何人都不需要直接读写该表**。**⛔ 禁止**为「确认 / 修改插件配置」而 `select content` 后写回（JSON 二次序列化 → 换行变字面 `\n` → 塌缩单行 → YAML 判空 → `secret-key`/`port` 全丢 → `/v0` `/v8` 404 + 端口漂移 + 502，2026-10-11 两次事故成因）；非插件配置走 `PUT /v8/management/config`；表**只读不写**。损坏铁证：原反斜杠被再转义一层（`\"`→`\\"`）、`char(10)` 真实换行数=1。详见 AGENTS.md / CLAUDE.md「仓库与发布」配置存储红线、项目 skill `project-cpa-workbuddy-plugin-release-rules`（Step 13 / 踩坑 54）。
+- **生产配置存储红线（不手工改数据库表，2026-10-11 两次事故后固化）**：生产 CPA 的插件配置由 `plugin-store install` 一条命令自动维护——CPA 自动把 version + 该插件实际平台产物（当前各插件为 4~5 平台，视 `registry.json` 的 `install.artifacts` 而异）写入 `config_store` 表（MySQL 容器 `mysql` → 库 `cli_proxy_api` → 表 `config_store` → 单条 `id='config'` 的 `content`），随后逐字节原样落盘 spool `config.yaml` 并热重载，**零人工介入，任何人都不需要直接读写该表**。**⛔ 禁止**为「确认 / 修改插件配置」而 `select content` 后写回（JSON 二次序列化 → 换行变字面 `\n` → 塌缩单行 → YAML 判空 → `secret-key`/`port` 全丢 → `/v0` `/v8` 404 + 端口漂移 + 502，2026-10-11 两次事故成因）；非插件配置走 `PUT /v8/management/config`；表**只读不写**。损坏铁证：原反斜杠被再转义一层（`\"`→`\\"`）、`char(10)` 真实换行数=1。详见 AGENTS.md / CLAUDE.md「仓库与发布」配置存储红线、项目 skill `project-cpa-workbuddy-plugin-release-rules`（Step 13 / 踩坑 54）。
 - **发布平台集合为 6 个（2026-10-18 起）**：linux amd64/arm64、darwin amd64/arm64、windows amd64/arm64；**freebsd-amd64 已下线**（原 7 平台）。下线动因：`go-cross/cgo-actions@v1` 硬编码请求 FreeBSD 14.3 镜像（已 404），曾导致全部插件 freebsd 构建集体失败并连带 Release job skipped；此前用 wget 改写 14.3→14.4 的补丁属绕过而非根治。`build-cross` 现只剩 windows-arm64。**已验证**：2026-10-18 提交 `0118051` 的真实 CI run `39052278051` 全绿（84 success / 1 skipped），作业总数 108 → 84，freebsd 作业归零。
 - registry.json：`plugins` 是 list，artifacts 在 `install.artifacts`
 
@@ -58,6 +58,7 @@
   **新增可复用方法（验证「预算真被执行」而非「打了日志」）**：把裁剪打点日志按时间戳与用量流 ±6s 对齐（0.2.30 生效后 49 分钟内 515 次事件，对齐上 440 条），用 `input_tokens × 本插件实测字符/token 比` 反推裁剪后字符数并与 `budget_chars` 比较 ⇒ 本轮 440/440 条落在预算内、超预算 **0 例**；稳态窗口内唯一 6 条 input>200k 的请求全部落在热重载前 30 秒的在途窗口（**热重载后无一条超预算**）。
   ⚠️ **更正此前结论**：「裁剪后的前缀在多轮之间稳定 ⇒ 上游缓存照常命中」**不准确**——裁剪采用**滑动窗口**（被裁的是「头部之后、中段之前」的历史），每轮滑一格 ⇒ 约 1/3 请求的 `cached_tokens` **恒为头部规模（17,792 / 22,540）**，即头部之后的前缀失效；但**两种状态对 TTFT 无影响**，说明上游对「命中」部分仍照付 prefill/attention 成本 ⇒ **缓存不是可干预杠杆，不要为此改裁剪方向**。
   **巡检阈值（已写入每 2 小时定时任务）**：首字>10s 率 >25%、TTFT p50 >5,000ms、input p50 >200,000、input **max >250,000**、cache_ratio p50 <0.95、**首字>30s 率 >0.5%**、**cache_creation>0 占比 >5%**、出现 400、插件版本 <0.2.30。
+- **CI tag 触发口径有两份清单，`on.push.tags` 与 Release job 的 `if` 白名单必须同步登记（2026-12-12 实证）**：`.github/workflows/build.yml` 里插件 tag 前缀**随插件 ID 而变**（`workbuddy-token-usage` 无 `-provider` 段；其余为 `<id>-provider-v*`）。工作流里存在两份独立清单：`on.push.tags`（决定 tag 推送是否派发整个工作流）与 Release job `if` 的 `startsWith(github.ref, 'refs/tags/...')` 白名单（决定是否真的创建 GitHub Release），**后者当前漏了 `opencode-provider`**——实证 `opencode-provider-v1.0.15` 的 tag 推送运行（run 48601775375）里 Release job 为 `skipped`，其 Release 实由 `workflow_dispatch` 产生。**判定发布是否成功只能看 Release job 结论与 Release 实体，不能看 run 结论**（`darwin/arm64` runner 长期被 cancel 会把 run 顶层结论拖成 cancelled/failure）。**How to apply**：新增插件时同步登记三处——`on.push.tags`、Release job `if` 白名单、以及 Release job「Resolve plugin + version」步骤的 `elif` 分支链；只登记前两处会出现「推 tag 只构建不发版」。
 - **插件部署三连坑（2026-11-28 生产实证，可复用）**：① `POST /v0/management/plugin-store/<id>/install` **只收 POST**，curl 默认 GET 会静默返回空体 + gin 日志 404（不是「无响应」）。② **整源原子校验**：registry 源里**任一条目** `install.type=direct` 且 `artifacts: []`，整个源被拒（所有插件一起装不上，报 `plugins[N]: direct install requires at least one artifact`）——与 2026-10-10 同型，等并行会话回填 artifacts 即恢复。③ **宿主异步 config reload 会被折叠**：连续/并发 install 只有第一轮真正执行，出现「install 日志有、hot reloaded 没有」时**再触发一次 install** 即触发完整 reload 轮（多个插件会在同一秒一起 hot reloaded）。
 - **`plugin-store install` 会强制启用插件（2026-10-23 实测）**：`POST /v0/management/plugin-store/<id>/install` 的响应固定带 `plugins_enabled:true`，它会把该插件的 `enabled` 写成 true 并写入 `config_store`。因此「只发版不启用」不能靠 install 达成——install 之后必须再用 `PUT /v0/management/plugins/<id>/config` 写 `{"enabled":false}` 才能回到停用状态。
   **Why**：2026-10-23 发布 workbuddy-ai 0.1.22 / zcode 0.1.35 时，用户要求只发版不启用，install 后两者被自动启用，需手工回退。
@@ -217,7 +218,37 @@
 
 ```yaml
 version: 1
-entities: []
+entities:
+  - entity_id: rule.registry-artifacts-source
+    name: registry.json 的 plugins 是 list，平台产物真源是 install.artifacts
+    usage_count: 1
+    usage_days: 1
+    last_used_at: 2026-12-12
+    absorbed_to: null
+  - entity_id: rule.container-restart-redline
+    name: 生产容器重启红线，非必要不重启 cli-proxy-api
+    usage_count: 1
+    usage_days: 1
+    last_used_at: 2026-12-12
+    absorbed_to: null
+  - entity_id: rule.config-store-readonly
+    name: 生产配置存储红线，config_store 表只读不写
+    usage_count: 1
+    usage_days: 1
+    last_used_at: 2026-12-12
+    absorbed_to: null
+  - entity_id: rule.host-retire-no-shutdown
+    name: 宿主热重载不调用退役实例 shutdown
+    usage_count: 1
+    usage_days: 1
+    last_used_at: 2026-12-12
+    absorbed_to: null
+  - entity_id: rule.ci-tag-dual-whitelist
+    name: CI tag 触发需同时登记 on.push.tags 与 Release job if 白名单
+    usage_count: 1
+    usage_days: 1
+    last_used_at: 2026-12-12
+    absorbed_to: null
 relations: []
 evidence: []
 contexts: []
