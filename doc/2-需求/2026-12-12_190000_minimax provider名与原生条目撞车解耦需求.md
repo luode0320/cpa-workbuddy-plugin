@@ -26,7 +26,12 @@
 - 不实现付费 Key 的插件侧支持。
 - 不删除、不改名、不停用 config.yaml 里的原生 `minimax` 条目。
 - 不修改宿主 CLIProxyAPI 源码（属上游实现）。
-- 本轮不发布、不部署、不重启容器。
+- 不重启 `cli-proxy-api` 容器：重启不在默认授权范围，需当轮明确确认。验证优先走热重载。
+
+## 交付要求
+
+用户已批准「按修正方案做并发布新版本」，故本轮包含版本号递增、CHANGELOG、tag、CI 构建、
+registry 更新与生产热重载；生产验证以 `/v1/models` 与真实 `POST /v1/chat/completions` 为准。
 
 ## 验收标准
 
