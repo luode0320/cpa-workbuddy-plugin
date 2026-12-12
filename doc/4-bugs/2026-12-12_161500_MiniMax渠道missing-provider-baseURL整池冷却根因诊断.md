@@ -86,7 +86,7 @@
 
 - **401 `missing provider baseURL` 已消除**：全量日志中该错误最后一次出现于 `2026-12-12 16:31:43`（0.2.19 热重载之前），此后任意真实请求、任意账号均未再出现该错误。
 - 4 个账号的冷却原因由 `reason=unauthorized / http_status=401` 全部变为 `reason=not_found / http_status=404`，`status_message` 变为上游 HTML 页面原文。**注意：本节当时据此推断「请求已由插件发往账号网关」，该推断已在第七节被推翻**——404 页面归属确认落在 `agent.minimaxi.com`，但更可能是宿主原生 compat executor 按它自己的路径规则发出的请求，而不是插件 executor。
-- **通道仍未恢复**：`POST /v1/chat/completions`（model `minimax-flash`）现返回 404，上游返回 hailuoai Next.js 页面并带 `model_not_found`。
+- **通道仍未恢复**：`POST /v1/chat/completions`（model `minimax-flash`）现返回 404，上游返回 hailuoai Next.js 的 404 页面。**订正：此前写的「带 `model_not_found`」没有日志证据**——`docker logs` 中 provider=minimax 的失败记录里 `model_not_found` 计数为 0，该字样属于早期误记，已删除。
 
 ### 6.3 0.2.19 才生效的原因（0.2.18 的缺口）
 
