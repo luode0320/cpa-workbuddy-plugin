@@ -23,6 +23,7 @@ type registrationCapability struct {
 	Executor              bool                         `json:"executor"`
 	QuotaProvider         bool                         `json:"quota_provider"`
 	ManagementAPI         bool                         `json:"management_api"`
+	ModelRouter           bool                         `json:"model_router"`
 	ExecutorModelScope    pluginapi.ExecutorModelScope `json:"executor_model_scope"`
 	ExecutorInputFormats  []string                     `json:"executor_input_formats,omitempty"`
 	ExecutorOutputFormats []string                     `json:"executor_output_formats,omitempty"`
@@ -122,11 +123,15 @@ func pluginRegistration() registration {
 			},
 		},
 		Capabilities: registrationCapability{
-			ModelProvider:         true,
-			AuthProvider:          true,
-			Executor:              true,
-			QuotaProvider:         true,
-			ManagementAPI:         true,
+			ModelProvider: true,
+			AuthProvider:  true,
+			Executor:      true,
+			QuotaProvider: true,
+			ManagementAPI: true,
+			// model_router 让宿主在模型到 provider 的解析之前询问本插件，
+			// 由本插件把与其它 provider 同名的别名锁定到 lobster-provider，
+			// 绕开宿主按凭据 priority 筛选后把本插件剔除的同名候选池竞争。
+			ModelRouter:           true,
 			ExecutorModelScope:    pluginapi.ExecutorModelScopeBoth,
 			ExecutorInputFormats:  []string{"chat-completions"},
 			ExecutorOutputFormats: []string{"chat-completions"},
@@ -151,9 +156,11 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 		return okEnvelope(map[string]any{"ok": true})
 
 	case pluginabi.MethodModelStatic:
-		return handleStaticModels()
+		return handleStaticModels(request)
 	case pluginabi.MethodModelForAuth:
 		return handleModelsForAuth(request)
+	case pluginabi.MethodModelRoute:
+		return handleModelRoute(request)
 
 	case pluginabi.MethodAuthIdentifier:
 		return okEnvelope(identifierResponse{Identifier: providerName})

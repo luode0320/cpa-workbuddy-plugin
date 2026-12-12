@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.2 — 2026-12-13（ModelRouter 修复同名别名路由）
+
+### 变更
+
+- **声明宿主 ModelRouter 能力并接管别名路由**：注册能力新增 `model_router: true`，实现 `model.route` RPC；对 `lobster-provider` 频道独占、且上游确实可服务的别名，返回 provider 目标把执行锁定到本插件，绕过宿主按凭据 priority 筛选时把 lobster 剔除的同名候选池竞争。`deepseek-v4.1-flash` 现在稳定走 lobster，上游模型仍还原为 `deepseek-flash`。
+- **别名快照随宿主配置刷新**：`auth.parse`、`model.for_auth`、`model.static` 三处下发点统一刷新别名表与排除清单，整体替换旧快照；多频道同时声明的别名（如 `free`）不争抢，宿主排除的上游模型（如 `MiniMax-M4`）不认领。
+- **thinking 后缀保留**：`deepseek-v4.1-flash(high)` 用基名匹配别名，目标模型保留后缀，宿主执行期自动反解回上游模型。
+- 新增 `router_test.go`：覆盖目标别名认领、独占判定、宿主排除、未知模型、空快照、thinking 后缀、`model.static` 刷新与 RPC 响应契约。
+
+### 边界
+
+- `free` 同时被 `minimax-oauth` 声明，按裁决维持现状交给 minimax，本插件不认领。
+- 宿主为第三方只读模块，未修改；上游模型还原由宿主执行期别名反解完成。
+
 ## 0.4.1 — 2026-12-12（定时周期调整 + 面板令牌到期展示）
 
 ### 变更

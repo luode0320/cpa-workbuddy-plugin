@@ -412,7 +412,15 @@ func discoverWithAnyAuth(ctx context.Context) []modelSpec {
 // because the host derives both the global registry and the excludable-model
 // list from this reply. The budget stays well under the host's registration
 // patience so a slow upstream cannot stall plugin registration.
-func handleStaticModels() ([]byte, error) {
+func handleStaticModels(raw []byte) ([]byte, error) {
+	// model.static 携带宿主配置摘要，且是宿主注册模型目录时最早调用的一个接口，
+	// 用它刷新别名快照可以消除「首次路由时别名表还是空的」的空窗。
+	if len(raw) > 0 {
+		var req pluginapi.StaticModelRequest
+		if err := json.Unmarshal(raw, &req); err == nil {
+			rememberHostAliases(req.Host)
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return okEnvelope(pluginapi.ModelResponse{Provider: providerName, Models: toModelInfos(staticCatalog(ctx))})
@@ -424,6 +432,8 @@ func handleModelsForAuth(raw []byte) ([]byte, error) {
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return nil, err
 	}
+	// model.for_auth 同样携带宿主配置摘要，是别名快照的刷新点之一。
+	rememberHostAliases(req.Host)
 	sa, err := parseStored(req.StorageJSON)
 	if err != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

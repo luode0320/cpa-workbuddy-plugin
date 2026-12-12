@@ -16,7 +16,7 @@ const (
 	// from providerName would silently strand every credential after a rename.
 	authFilePrefix = "lobster-"
 
-	pluginVersion = "0.4.1"
+	pluginVersion = "0.4.2"
 	pluginRepo    = "https://github.com/luode0320/cpa-workbuddy-plugin"
 	// defaultNoteRefreshJitterPct is the per-account spread applied to the
 	// background note refresh cadence when note_refresh_jitter_percent is unset.

@@ -188,6 +188,9 @@ func handleParseAuth(raw []byte) ([]byte, error) {
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return nil, err
 	}
+	// 宿主在 auth.parse 下发当前配置摘要，路由判定需要据此知道本 provider
+	// 拥有哪些别名。快照随配置变化刷新。
+	rememberHostAliases(req.Host)
 	sa, err := parseStored(req.RawJSON)
 	if err != nil {
 		// Not a LobsterAI credential — let the host try other providers.
