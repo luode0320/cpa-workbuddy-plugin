@@ -27,6 +27,12 @@ type authRecord struct {
 	Region  string `json:"region,omitempty"`
 	KeyType string `json:"key_type,omitempty"`
 	BaseURL string `json:"base_url,omitempty"`
+	// Priority 是用户通过面板设定的调度优先级；nil 表示从未设定，按类型默认值走。
+	// 必须建模在本结构体里：它是导入、续期、迁移等所有整文件重写路径的序列化
+	// 载体，未建模字段会在重写时被静默擦除（2026-12-12 优先级归零即此因）。
+	Priority *int `json:"priority,omitempty"`
+	// Disabled 同理必须建模，否则「导出再导入」一次就会把停用账号全部复活。
+	Disabled bool `json:"disabled,omitempty"`
 
 	// 以下字段仅用于 OAuth 登录授权账号（key_type=oauth）：
 	// 这类账号没有 API Key，凭 access token 访问模型与签到接口。

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.2.22 (2026-12-12)
+
+### Fix - 面板「调用优先级」重写即归零（两处缺陷叠加）
+
+- 现象：面板「调优先级」设置后当时生效，但做一次导出/导入、或等一次 8 小时自动令牌续期后，
+  再打开面板优先级又显示回默认值 0。用户反馈「调用优先级好像没有持久化成功，我们经常开到默认恢复为0」。
+- 根因一（真丢）：`internal/plugin/auth.go` 的 `authRecord` 是凭据文件的持久化形状，却没有建模
+  `priority`。导入（`accountops.go`）、令牌续期（`oauth_refresh.go`）、登录首次落盘
+  （`oauth.go`）、导出 zip（`accountops.go`）全部以它为序列化载体，「读文件 → Unmarshal →
+  Marshal 写回」每走一次就把 priority 擦一次。生产实证：5 个 OAuth 凭据里只有 19:08:59 手工
+  改过的那个还带 `priority:30`，其余 4 个在 17:59:57「导出→导入」后被整体重写、priority 消失；
+  日志同时显示 `auth file changed (WRITE)` 四条与 `POST .../import`。
+- 根因二（假丢）：`panel.go` 的 `resolvePanelPriority` 注释写「配置优先，其次记录内值」，
+  实现里却没有读记录值这一步，对没有 API Key 的 OAuth 账号恒定返回类型默认值 0。
+  而宿主 `ApplyAuthPriorityMetadata` 实际以凭据文件的 `priority` 覆盖插件属性值，
+  所以真正生效的是文件值，面板必须显示它。
+- 修复：`authRecord` 补 `Priority *int`（nil 区分「未设定」与「设为 0」）与 `Disabled bool`
+  （同源缺陷：不建模会让「导出再导入」把停用账号复活）；`resolvePanelPriority` 改为
+  文件值 → 配置值 → 类型默认。`handlePriority` 本身实现正确（`map[string]any` 承载原始字段、
+  只替换 priority、走宿主 `host.auth.save`），仅补注释，行为不变。
+- 验证：新增 `priority_persist_test.go` 四个用例（结构体往返保留 priority/disabled、
+  文件值优先于配置值、未设定时回落、调优先级不擦其它字段）全 PASS；
+  `go build ./...` + `go vet ./...` 无输出；`go test ./... -count=1` 全绿（plugin 包 14.758s）。
+- 遗留：生产已被擦除的 4 个账号原值无法恢复，发布后需在面板重新设置一次，此后不再丢失。
+- 文档：`doc/4-bugs/2026-12-12_190900_MiniMax面板调用优先级重写归零根因与修复.md`。
+
 ## 0.2.21 (2026-12-12)
 
 ### Fix - 存量 OAuth 凭据未随 provider 改名迁移，导致模型消失、推理 400

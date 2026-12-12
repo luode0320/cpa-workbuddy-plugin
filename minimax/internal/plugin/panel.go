@@ -369,6 +369,8 @@ func (m *Manager) handlePriority(req pluginapi.ManagementRequest) map[string]any
 	if err != nil || !filepath.IsAbs(target.Path) {
 		return map[string]any{"ok": false, "error": "读取凭据文件失败"}
 	}
+	// 1. 用 map 承载原始字段，只替换 priority：未建模字段（令牌、续期时间等）
+	// 一律原样保留，避免调整优先级时顺带擦掉别的东西。
 	var record map[string]any
 	if json.Unmarshal(raw, &record) != nil {
 		return map[string]any{"ok": false, "error": "凭据文件不是合法 JSON"}
@@ -378,7 +380,7 @@ func (m *Manager) handlePriority(req pluginapi.ManagementRequest) map[string]any
 	if err != nil {
 		return map[string]any{"ok": false, "error": "序列化凭据失败"}
 	}
-	// 走宿主保存接口，让 CPA 的账号索引同步刷新。
+	// 2. 走宿主保存接口，让 CPA 的账号索引同步刷新。
 	if m.bridge != nil {
 		if err := m.bridge.AuthSave(context.Background(), pluginapi.HostAuthSaveRequest{Name: target.Name, JSON: updated}); err != nil {
 			return map[string]any{"ok": false, "error": "保存优先级失败"}
@@ -566,8 +568,17 @@ func orDefaultKeyType(value string) string {
 	return keyType
 }
 
-// resolvePanelPriority 计算账号展示优先级：配置优先，其次记录内值，最后按类型默认。
+// resolvePanelPriority 计算账号展示优先级，顺序与宿主实际路由一致：
+// 凭据文件里的 priority 最先，其次 api-keys 配置值，最后按类型默认。
+//
+// 文件优先是因为宿主 readAuthFiles 与 host.auth.save 都会调用
+// ApplyAuthPriorityMetadata，用凭据文件的 metadata["priority"] 覆盖插件
+// ParseAuth 给出的属性值；面板必须显示这个真正生效的值，否则用户改完
+// 再打开面板只会看到被重置的 0。
 func resolvePanelPriority(cfg config.Config, record authRecord, keyType string) int {
+	if record.Priority != nil {
+		return *record.Priority
+	}
 	if entry, ok := cfg.Key(record.APIKey); ok {
 		return entry.Priority
 	}
