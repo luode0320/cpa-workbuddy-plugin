@@ -7,32 +7,33 @@ import (
 	"github.com/luode0320/cpa-workbuddy-plugin/minimax/internal/catalog"
 )
 
-// terminalTap 记录上游是否真的发出过其协议要求的「终结事件」。流式收尾时
-// 转换库会按自己的假设判断终结态是否完整；这个旁路观测不依赖它的判定，直接看
-// 上游原始字节，用来区分「上游已完整收尾」与「上游中途断流」。
+// terminalTap 旁路观测上游原始字节里的协议终结事件，用来区分「上游已完整收尾」
+// 与「上游中途断流」，不依赖转换库自己的终结态判断。
 //
-// 按上游协议判定（终结事件由上游发出，与客户端输出协议可能不同）：
-//  1. Messages：收到 data 里 type 为 message_stop 的事件即视为终结。
-//  2. Chat Completions：收到 [DONE] 或带非空 finish_reason 的 chunk 即视为终结。
-//  3. Responses：收到 response.completed / response.incomplete 即视为终结。
-//  4. 其他协议不做判定，reached 恒为 false，沿用转换库原有结论。
+// 判定以实际上游协议为准，客户端输出协议只在上游协议未知时兜底：
+//  1. Messages：data 里 type 为 message_stop 的事件。
+//  2. Chat Completions：[DONE] 或带非空 finish_reason 的 chunk。
+//  3. Responses：response.completed / response.incomplete。
+//  4. 上游协议未知时按输出协议对应的终结事件兜底；仍无法判定则 reached
+//     恒为 false，沿用转换库原有结论。
 type terminalTap struct {
-	route catalog.Route
+	route        catalog.Route
+	outputFormat string
 
 	mu     sync.Mutex
 	buf    []byte
 	closed bool
 }
 
-// newTerminalTap 按上游协议创建终结观测器。终结事件由上游发出，只能按上游
-// 协议判定；客户端输出协议与上游可能不同（如 oauth 账号 Messages 上游 + openai
-// 客户端输出），按输出协议匹配会把完整收尾误判成断流。
+// newTerminalTap 按上游协议与客户端输出协议创建终结观测器。已知上游协议是唯一
+// 权威判据，输出协议仅在上游协议未知时兜底，不得推翻上游事实。
 //
 // [参数] route：实际请求的上游协议。
-// [返回] 观测器实例；未知协议返回的实例不会判定终结。
-// 最近修改时间：2026-12-12；改动原因：改按上游协议判定，修复协议错配下的误报。
-func newTerminalTap(route catalog.Route) *terminalTap {
-	return &terminalTap{route: route}
+// [参数] outputFormat：客户端要求的输出协议，用于兜底判定。
+// [返回] 观测器实例；两种协议都无法判定时不判定终结。
+// 最近修改时间：2026-12-12；改动原因：补齐输出协议兜底与上游协议权威判定。
+func newTerminalTap(route catalog.Route, outputFormat string) *terminalTap {
+	return &terminalTap{route: route, outputFormat: outputFormat}
 }
 
 // observe 把一段上游原始字节喂给观测器，按完整行扫描终结事件；未闭合的尾行
@@ -65,11 +66,31 @@ func (t *terminalTap) observe(chunk []byte) {
 	}
 }
 
-// matchLine 判定一行上游 SSE 是否携带终结事件。
+// flush 扫描缓冲区里最后一个没有换行结尾的尾行。上游发出终结事件后可能直接
+// 关流，尾行不带换行，收流时必须补一次判定。
+// 最近修改时间：2026-12-12；改动原因：修复无换行终结行滞留缓冲区导致漏判。
+func (t *terminalTap) flush() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || len(t.buf) == 0 {
+		return
+	}
+	line := string(bytes.TrimSuffix(t.buf, []byte("\r")))
+	t.buf = nil
+	if t.matchLine(line) {
+		t.closed = true
+	}
+}
+
+// matchLine 判定一行上游 SSE 是否携带终结事件：已知上游协议为唯一判据，
+// 仅当上游协议未知时按客户端输出协议兜底。
 //
 // [参数] line：已去掉行尾换行的一行原始上游数据。
-// [返回] true 表示该行就是上游协议要求的终结事件。
-// 最近修改时间：2026-12-12；改动原因：同上。
+// [返回] true 表示该行携带终结事件。
+// 最近修改时间：2026-12-12；改动原因：补齐输出协议兜底判定。
 func (t *terminalTap) matchLine(line string) bool {
 	const dataPrefix = "data:"
 	if len(line) < len(dataPrefix) || line[:len(dataPrefix)] != dataPrefix {
@@ -79,22 +100,70 @@ func (t *terminalTap) matchLine(line string) bool {
 	if len(payload) == 0 {
 		return false
 	}
+	// 1. 已知上游协议是唯一判据，输出协议不得压过上游事实。
 	switch t.route {
+	case catalog.RouteMessages, catalog.RouteChatCompletions, catalog.RouteResponses:
+		return terminalByProtocol(payload, t.route)
+	}
+	// 2. 上游协议未知时才用客户端输出协议兜底。
+	fallback := outputFallbackRoute(t.outputFormat)
+	if fallback != "" {
+		return terminalByProtocol(payload, fallback)
+	}
+	return false
+}
+
+// terminalByProtocol 按一种协议的规则判定一段 data 载荷是否为终结事件。
+//
+// [参数] payload：已去掉 data: 前缀与首尾空白的 SSE 载荷。
+// [参数] route：用于匹配的协议。
+// [返回] true 表示该载荷是该协议的终结事件。
+// 最近修改时间：2026-12-12；改动原因：抽出供上游协议与输出协议共用。
+func terminalByProtocol(payload []byte, route catalog.Route) bool {
+	switch route {
 	case catalog.RouteMessages:
-		// 原生 Messages 流以 message_stop 收尾。
 		return bytes.Contains(payload, []byte("\"type\":\"message_stop\""))
 	case catalog.RouteResponses:
 		return bytes.Contains(payload, []byte("\"type\":\"response.completed\"")) ||
 			bytes.Contains(payload, []byte("\"type\":\"response.incomplete\""))
 	case catalog.RouteChatCompletions:
-		// Chat Completions：以 [DONE] 或非空 finish_reason 收尾。
 		if string(payload) == "[DONE]" {
 			return true
 		}
-		return bytes.Contains(payload, []byte("\"finish_reason\":\""))
+		return nonemptyFinishReason(payload)
 	}
-	// 未知路由不做终结判定，沿用转换库自己的结论。
 	return false
+}
+
+// nonemptyFinishReason 判定 Chat Completions 载荷是否带非空 finish_reason；
+// 空串表示上游尚未给出终结状态，不能当终结事件。
+//
+// [参数] payload：SSE data 载荷。
+// [返回] true 表示 finish_reason 有非空取值。
+// 最近修改时间：2026-12-12；改动原因：避免把 "finish_reason":"" 误判为终结。
+func nonemptyFinishReason(payload []byte) bool {
+	const key = "\"finish_reason\":\""
+	i := bytes.Index(payload, []byte(key))
+	if i < 0 {
+		return false
+	}
+	rest := payload[i+len(key):]
+	j := bytes.IndexByte(rest, '"')
+	return j > 0
+}
+
+// outputFallbackRoute 返回客户端输出协议对应的原生上游协议，用作终结事件
+// 兜底判据；未知输出协议返回空串表示不兜底。
+//
+// [参数] format：客户端要求的输出协议。
+// [返回] 该输出协议对应的上游协议，未知时为空串。
+// 最近修改时间：2026-12-12；改动原因：复用路由首选项映射，避免重复定义。
+func outputFallbackRoute(format string) catalog.Route {
+	prefs := routePreference[format]
+	if len(prefs) == 0 {
+		return ""
+	}
+	return prefs[0]
 }
 
 // reached 报告上游是否已经发出其协议的终结事件。

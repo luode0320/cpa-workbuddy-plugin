@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.17 (2026-12-12)
+
+### Fix - 终结态判定补齐输出协议兜底与两处边界误判
+
+- 背景：0.2.16 已修复 oauth 账号 Messages 上游 + openai 客户端的流式尾误报并完成生产验收；本版按建议卡字面口径收口，不改变已验证的生产路径。
+- 改动：
+  1. 终结观测 `terminalTap` 改为「上游路由协议 + 输出协议」双轨：已知上游协议为唯一权威判据（Messages 认 `message_stop`、Chat Completions 认 `[DONE]` 或非空 `finish_reason`、Responses 认 `response.completed`/`response.incomplete`）；仅当上游协议未知时才按客户端输出协议兜底，输出协议不得压过上游事实。
+  2. 修复空 `finish_reason` 被误判为终结：`"finish_reason":""` 不再算终结事件，只认非空取值。
+  3. 修复无换行终结尾行漏判：上游发出终结事件后直接关流且尾行不带换行时，收流前补扫一次缓冲区。
+- 回归：新增 `TestMessagesUpstreamTerminalAcrossOutputFormats`，覆盖 Messages 上游 + openai/claude/openai-response 三种输出协议干净收口与无换行尾行；新增 `TestTerminalByProtocol`、`TestTerminalTapFlushUnterminatedLine`、`TestTerminalTapKnownRouteIsAuthoritative`、`TestTerminalTapUnknownRouteUsesOutputFallback` 覆盖协议判据、空 `finish_reason`、尾行 flush 与兜底边界。
+- 边界：真实断流（无终结事件）仍按上游故障收口，不洗成成功；非 oauth 的 API Key 账号不受影响。
+
 ## 0.2.16 (2026-12-12)
 
 ### Fix - oauth 账号 openai 流式请求仍报 "Chat Completions stream ended before a terminal state"

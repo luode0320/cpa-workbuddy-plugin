@@ -26,7 +26,7 @@ const claudeFrames = "event: message_start\ndata: {\"type\":\"message_start\",\"
 	"\n\n"
 
 // 上游已经发出客户端协议的终结事件后直接关流时，下游必须干净收口：不能再追加
-	// 一条上游错误，否则客户端在完整答案之后还会看到报错、账号也被连带冷却。
+// 一条上游错误，否则客户端在完整答案之后还会看到报错、账号也被连带冷却。
 func TestExecuteStreamTerminalEventClosesCleanWithoutDone(t *testing.T) {
 	m, f := newStreamManager(t, streamScript{upstreamID: "up-claude", frames: []string{claudeFrames}})
 	resp, err := m.HandleCall("executor.execute_stream",
@@ -54,7 +54,7 @@ func TestExecuteStreamTerminalMissingStillFails(t *testing.T) {
 		upstreamID: "up-truncated",
 		frames: []string{
 			"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"model\":\"m\",\"usage\":{\"input_tokens\":3}}}\n\n",
-		}, 
+		},
 	})
 	resp, err := m.HandleCall("executor.execute_stream",
 		execStreamReqBody("minimax/messages-alt", "claude", []byte(ccRequestBody), "down-trunc"))
@@ -68,5 +68,48 @@ func TestExecuteStreamTerminalMissingStillFails(t *testing.T) {
 	closes := f.callsOf(pluginabi.MethodHostStreamClose)
 	if len(closes) != 1 || !strings.Contains(string(closes[0].payload), "\"error\"") {
 		t.Fatalf("truncated stream closed clean: %+v", closes)
+	}
+}
+
+// TestMessagesUpstreamTerminalAcrossOutputFormats 覆盖同一 Messages 上游用 message_stop 收尾时，
+// 转换到 openai / claude / openai-response 三种客户端协议都必须干净收口。
+// messages-alt 只声明 Messages 上游，claudeFrames 以 message_stop 收尾且不带 [DONE]，
+// 正是卡要求的上游协议与输出协议错配场景。
+func TestMessagesUpstreamTerminalAcrossOutputFormats(t *testing.T) {
+	const responsesRequestBody = `{"model":"x","input":"hi","stream":true}`
+	for _, tc := range []struct {
+		name, format, body string
+	}{
+		{"openai", "openai", ccRequestBody},
+		{"claude", "claude", ccRequestBody},
+		{"openai-response", "openai-response", responsesRequestBody},
+		{"openai no trailing newline", "openai", ccRequestBody},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frames := claudeFrames
+			if strings.Contains(tc.name, "no trailing newline") {
+				frames = strings.TrimSuffix(claudeFrames, "\n\n")
+			}
+			m, f := newStreamManager(t, streamScript{
+				upstreamID: "up-" + tc.format,
+				frames:     []string{frames},
+			})
+			resp, err := m.HandleCall("executor.execute_stream",
+				execStreamReqBody("minimax/messages-alt", tc.format, []byte(tc.body), "down-"+tc.format))
+			if err != nil {
+				t.Fatalf("execute_stream: %v", err)
+			}
+			if env := decodeEnv(t, resp); !env.OK {
+				t.Fatalf("envelope = %+v", env.Error)
+			}
+			m.bridge.WaitForInFlight(5 * time.Second)
+			closes := f.callsOf(pluginabi.MethodHostStreamClose)
+			if len(closes) != 1 {
+				t.Fatalf("downstream closes = %d, want 1", len(closes))
+			}
+			if strings.Contains(string(closes[0].payload), "\"error\"") {
+				t.Fatalf("%s output closed with error: %s", tc.format, closes[0].payload)
+			}
+		})
 	}
 }

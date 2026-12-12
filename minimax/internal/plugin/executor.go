@@ -611,7 +611,7 @@ func streamStopMessage(ctx context.Context) string {
 func (m *Manager) pumpStreamContext(ctx context.Context, downID, upstreamID, outputFormat string, res *resolvedExecution, conv streamConverter, limits *streamLimits) {
 	// 原生终结观测器：直接看上游原始字节，判定上游协议要求的终结事件到底有没有
 	// 到达，避免把「上游已完整收尾」误判成断流。
-	term := newTerminalTap(res.route.Protocol)
+	term := newTerminalTap(res.route.Protocol, outputFormat)
 	var closeOnce sync.Once
 	closeStreams := func(downErrMsg string) {
 		closeOnce.Do(func() {
@@ -680,6 +680,8 @@ func (m *Manager) pumpStreamContext(ctx context.Context, downID, upstreamID, out
 	}
 	debugTrace("executor stream loop end convDone=%t upstreamClosed=%t", convDone, upstreamClosed)
 	if !convDone && upstreamClosed {
+		// 上游发出终结事件后可能直接关流且尾行不带换行，收流时补扫一次缓冲区。
+		term.flush()
 		events, finishErr := conv.Finish()
 		if emitErr := m.emitAll(downID, events); emitErr != nil {
 			closeStreams(errclass.Redact(emitErr.Error()))
