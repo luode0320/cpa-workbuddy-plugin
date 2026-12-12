@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.2.24 (2026-12-12)
+
+### Feature - 面板统计行新增「可用积分」汇总卡
+
+- 需求：用户原话「可以这一行, 加一个卡片, 展示可用积分, 一行5个卡片。」
+  经问答卡裁定为「统计行补第 5 张汇总卡」——在账号总数 / 启用 / 停用 / 授权账号
+  这一行新增第 5 张卡，展示全部账号的可用积分合计，不新增独立行、也不拆成每账号一张卡。
+- 改动落点：`minimax/internal/plugin/panel.html`（纯前端，后端契约未变）。
+  积分早已随 `quota.credit` 下发，本轮不新增接口、不改 `/accounts` 返回体。
+- 汇总口径（新增前端函数 `sumAvailableCredit`）：
+  1. 只累加**未停用账号**的积分——停用账号不参与路由，积分不应计入可用口径
+     （对齐 coze 面板既有的 `if(!a.disabled && …)` 过滤）。
+  2. 只累加**纯数字**形态的积分；带单位或说明文字的形态（例如签到积分「100 积分」）
+     量纲不同，按未知处理、不参与累加。
+  3. 负数按无效处理，不参与累加。
+  4. 没有任何已知积分时返回 `null`，界面显示「—」，**不伪造 0 积分**
+     （沿用 `panel_snapshot.go` 既有约定）。
+  5. 合计保留 3 位小数（`Math.round(sum*1000)/1000`），避免浮点尾数。
+- 渲染：`.summary` 栅格由 `repeat(4,…)` 改为 `repeat(5,minmax(0,1fr))`；
+  `renderSummary(sum, total, accounts)` 新增 accounts 入参，第 5 项渲染为
+  「可用积分 / <合计> 积分」，数值与单位分两级字号。
+- 验证：新增 `TestPanelSummarySumsAvailableCredit`（口径边界）与
+  `TestPanelSummaryRendersAvailableCreditCard`（真实渲染输出）两个用例，
+  连同既有 `TestPanelTimeRendersLocalZoneWithUTCNote`、`TestPanelTimeFormatterOutput`
+  共 4 个用例全 PASS；`go build ./...` + `go vet ./...` 无输出；`go test ./... -count=1` 全绿。
+- 文档：`doc/2-需求/2026-12-12_214500_minimax面板可用积分汇总卡需求.md`、
+  `doc/5-tests/2026-12-12_214500_minimax面板可用积分汇总卡_测试记录.md`、
+  `doc/6-review/2026-12-12_214500_minimax面板可用积分汇总卡_6-review.md`。
+
 ## 0.2.23 (2026-12-12)
 
 ### Fix - 0.2.22 引入的回归：priority/disabled 形态不合法会让整份凭据解析失败

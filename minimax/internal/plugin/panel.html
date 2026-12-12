@@ -46,10 +46,11 @@ button.sec{background:var(--btn-sec);color:var(--fg)}
 button.sec:hover{background:var(--btn-sec-hover)}
 button.danger{background:var(--err-soft);color:var(--err);border:1px solid var(--err-border)}
 button:disabled{opacity:.5;cursor:default}
-.summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.summary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:16px}
 .stat{background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);padding:12px 14px}
 .stat .k{color:var(--mut);font-size:12px}
 .stat .v{font-size:20px;font-weight:600;margin-top:2px}
+.stat .v .unit{font-size:12px;font-weight:400;color:var(--mut);margin-left:4px}
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 @media(max-width:1100px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.summary{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:700px){.grid{grid-template-columns:1fr}.summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -304,16 +305,43 @@ function esc(s){
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
 }
 
-function renderSummary(sum, total){
+// sumAvailableCredit 汇总各账号的可用积分。
+// 只统计未停用账号的纯数字积分：带单位或说明文字的形态（例如「100 积分」）
+// 与未知形态量纲不同，按未知处理不计入；全部未知时返回 null，界面显示「—」，
+// 不伪造 0 积分。
+// [参数] accounts：面板账号列表。
+// [返回] 积分合计；没有任何已知积分时返回 null。
+function sumAvailableCredit(accounts){
+  let sum = 0, known = 0;
+  (accounts || []).forEach((a) => {
+    if (!a || a.disabled) return;
+    const q = a.quota;
+    if (!q) return;
+    const raw = String(q.credit == null ? "" : q.credit).trim();
+    if (!raw) return;
+    const n = Number(raw);
+    if (!isFinite(n) || n < 0) return;
+    sum += n;
+    known++;
+  });
+  if (!known) return null;
+  return Math.round(sum * 1000) / 1000;
+}
+
+function renderSummary(sum, total, accounts){
   const n = (v) => (typeof v === "number" ? v : 0);
   // 顶部只留账号规模相关计数：订阅 Key / 即付即用 / 区域分布已由卡片徽章表达，
   // 继续堆在顶部会让首屏看不到账号本身（2026-12-11 按要求移除）。
+  // 可用积分是用户最关心的横向对比口径，汇总成第 5 张卡（2026-12-12 按要求新增）。
+  const credit = sumAvailableCredit(accounts);
   const items = [
     ["账号总数", n(total)], ["启用", n(sum.enabled)], ["停用", n(sum.disabled)],
     ["授权账号", n(sum.oauth)],
+    ["可用积分", credit === null ? "—" : String(credit), credit === null ? "" : "积分"],
   ];
-  document.getElementById("summary").innerHTML = items.map(([k, v]) =>
-    '<div class="stat"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v) + '</div></div>').join("");
+  document.getElementById("summary").innerHTML = items.map(([k, v, unit]) =>
+    '<div class="stat"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v) +
+    (unit ? '<span class="unit">' + esc(unit) + '</span>' : '') + '</div></div>').join("");
 }
 
 function renderQuota(q){
@@ -387,7 +415,7 @@ function renderCard(a){
 function render(data){
   const notice = document.getElementById("notice");
   notice.innerHTML = data.error ? '<div class="notice">' + esc(data.error) + '</div>' : "";
-  renderSummary(data.summary || {}, data.total || 0);
+  renderSummary(data.summary || {}, data.total || 0, data.accounts || []);
   document.getElementById("sub").textContent =
     "插件 " + (data.plugin || PLUGIN) + " · 版本 " + (data.version || "-") +
     (data.prefix ? " · 模型前缀 " + data.prefix + "/" : " · 未启用模型前缀");
