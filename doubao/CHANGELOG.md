@@ -1,3 +1,31 @@
+## 1.1.2 (2026-12-12)
+
+### 变更
+
+- **面板首屏新增「下次续期」独立行**：原实现把 `renew_due_at` 只放在「上次续期」行的悬浮提示里，用户必须悬停才能看到什么时候该再续一次。
+- 现拆成独立首屏行，与「上次续期 / 已过时长」并列；超期判定沿用既有 `stale` 口径（超过续期周期 1.5 倍标红）。
+- 后端契约未变：`renew_due_at` 仍是按 `renew_interval_seconds` 推算的**预计续期时间**（豆包上游不提供真实会话到期时刻）。
+- 涉及文件: panel.html / VERSION / main.go
+
+## 1.1.1 (2026-12-12)
+
+### 修复
+
+- 生产日志实测：`item_id` / `mode_id` / `total_window_size` 以数字返回，结构体声明成 `string` 导致整份菜单 `json.Unmarshal` 失败，阶段 2 的菜单驱动目录在生产完全取不到数据。
+- 新增 `catalogFlexString`：同时接受字符串与数字，`null` 收敛为空串；`workMenuEntry.ItemID` / `ModelItemKey`、`workModeGroup.ModeID`、`workModelExtra` 两字段全部改用。
+- 新增 `catalog_flex_test.go`：数字形态真实菜单夹具回归。
+- 涉及文件: catalog.go / catalog_flex_test.go / work_model_discovery.go / VERSION
+
+## 1.1.0 (2026-12-12)
+
+### 新增
+
+- 阶段 2：让上游新增模型无需改代码即可出现在 `/v1/models`，同时保持既有模型名的对外 API 契约不变。
+- 菜单目录：`catalogIDAliases` 锁定 16 条既有模型名契约，上游带日期后缀的模型键经 `normalizeCatalogKey` 归一后再查表，客户端模型名不再随上游改版漂移；失败负缓存（45s）与单飞让宿主模型列表轮询不再反复重打同一失败请求；推理档位表随菜单归一，宿主 `Thinking` 字段同步；跳过 `need_upgrade` 模型，同 ID 冲突取较新日期版本。
+- 阶段 1：新增 samantha 免签名对话通道（显式可选，非默认通道），视频与续接请求不走该通道。
+- 续期观测：`accountSummary` 增补 `last_renew_at` / `renew_due_at` / `renew_age_seconds`，账号列表一并下发 `renew_interval_seconds`；面板新增「上次续期」行，超过一个周期 1.5 倍标红提示续期可能已停止；未续期时显示「尚未续期」。
+- 涉及文件: catalog.go / catalog_test.go / renew_view_test.go / completion.go / protocol.go / samantha.go / samantha_test.go / main.go / management.go / models.go / panel.html / work_model_discovery.go / VERSION
+
 ## 0.1.43 (2026-11-27)
 
 ### 新增
