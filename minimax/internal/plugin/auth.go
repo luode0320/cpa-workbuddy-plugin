@@ -181,7 +181,25 @@ func (authProvider) PollLogin(context.Context, pluginapi.AuthLoginPollRequest) (
 
 func (authProvider) RefreshAuth(_ context.Context, req pluginapi.AuthRefreshRequest) (pluginapi.AuthRefreshResponse, error) {
 	debugTrace("auth refresh request provider=%s id=%s storage_json_bytes=%d attr_names=%v metadata_names=%v", req.AuthProvider, req.AuthID, len(req.StorageJSON), slices.Collect(maps.Keys(req.Attributes)), slices.Collect(maps.Keys(req.Metadata)))
-	return pluginapi.AuthRefreshResponse{Auth: pluginapi.AuthData{Provider: req.AuthProvider, ID: req.AuthID, StorageJSON: req.StorageJSON, Metadata: req.Metadata, Attributes: req.Attributes}}, nil
+	// 续期会带着宿主内存里的旧属性原样返回，而 base_url 是 0.2.18 才补进属性层的；
+	// 存量凭据属性里没有它，若这里直接透传，旧凭据永远补不上，宿主会继续把它们
+	// 路由给 compat executor 并恒报 401「missing provider baseURL」（2026-12-12 生产实证：
+	// 热重载到 0.2.18 后属性仍为空，整池依旧不可用）。OAuth 账号的 base_url 由区域
+	// 唯一确定，缺失时补齐，让存量凭据在续期后被重新材料化。
+	attrs := req.Attributes
+	if req.AuthProvider == ProviderID && strings.TrimSpace(attrs["base_url"]) == "" {
+		region, ok := config.NormalizeRegion(orDefaultStr(attrs["region"], config.RegionCN))
+		if !ok {
+			region = config.RegionCN
+		}
+		merged := make(map[string]string, len(attrs)+1)
+		for k, v := range attrs {
+			merged[k] = v
+		}
+		merged["base_url"] = oauthAgentOrigin(region)
+		attrs = merged
+	}
+	return pluginapi.AuthRefreshResponse{Auth: pluginapi.AuthData{Provider: req.AuthProvider, ID: req.AuthID, StorageJSON: req.StorageJSON, Metadata: req.Metadata, Attributes: attrs}}, nil
 }
 
 // accountLabel is presentation only. A configured name wins, then an existing

@@ -1,24 +1,17 @@
 # Changelog
 
+## 0.2.19 (2026-12-12)
+
+### Fix - 存量 OAuth 凭据续期时补齐 base_url（0.2.18 未能覆盖已安装凭据）
+
+- 现象：0.2.18 热重载生效（`hot reloaded active_version=0.2.18`、落盘 `.so` sha256 与 release 一致）后，
+  生产 4 个 oauth 账号的宿主凭据属性仍为空，真实请求继续 401 `missing provider baseURL`，整池依旧不可用。
+- 根因：`base_url` 只写进了 `ParseAuth` 的返回值，而存量凭据是 0.2.17 及更早版本材料化的，宿主已持久化的属性里没有该键；
+  插件的 `RefreshAuth` 此前把 `req.Attributes` 原样透传，续期不会重新材料化属性，旧凭据永远补不上。
+- 修复：`RefreshAuth` 在 `base_url` 缺失时按 `region` 补 `oauthAgentOrigin(region)`（cn → `https://agent.minimaxi.com`，
+  intl → `https://agent.minimax.io`），只补缺失键，已存在的 `base_url` 与其他属性一律不改写。
+- 回归：新增 `TestRefreshAuthBackfillsDerivedBaseURL`，断言缺 `base_url` 的存量属性续期后带上账号网关、既有属性保留、
+  已带 `base_url` 的 API Key 凭据不被改写；撤销该修复时用例失败（`base_url = ""`），构成有效反证。
+- 运维：热重载后触发一次账号续期/刷新即可让存量凭据重新材料化。
+
 ## 0.2.18 (2026-12-12)
-
-### Fix - oauth 账号缺 base_url 导致整池 503 auth_unavailable
-
-- 现象：生产 `minimax-flash` 全渠道 503 `auth_unavailable: no auth available (providers=minimax, model=minimax-flash;
-  last upstream error: missing provider baseURL)`，4 个 oauth 账号同时 `status=error / unavailable=true`，
-  各带一条 `scope=model, model_key=minimax/MiniMax-M3.1-Flash, reason=unauthorized, http_status=401` 的 30 分钟模型级冷却。
-- 根因：宿主 `hasNativeOpenAICompatExecutorConfig` 以「provider 名下存在带 `Attributes["base_url"]` 的凭据」为条件保留原生
-  OpenAI-compat executor；生产 `config.yaml` 的 `openai-compatibility` 有原生条目 `name: minimax`，而本插件 `parseOAuthRecord`
-  材料化的属性里没有 `base_url`，于是宿主把插件凭据路由给 compat executor，后者 `resolveCredentials` 取不到 `base_url` 直接返回
-  `statusErr{401, "missing provider baseURL"}`。401 被判为终态未授权，逐号失败后整池不可选，对外 503。清理冷却无效，真实请求立即重现。
-- 修复：
-  1. `parseOAuthRecord` 材料化 oauth 属性时补 `base_url = oauthAgentOrigin(region)`（cn → `https://agent.minimaxi.com`，
-     intl → `https://agent.minimax.io`），属性恒非空，宿主不再保留原生 compat executor，插件 executor 稳定持有该 provider 键。
-  2. `resolveCredential` 对 `key_type=oauth` 且 `base_url` 为空的记录补同款区域端点，作为凭据层兜底。
-  3. `resolveExecution` 在解析出口再兜一次，兼容尚未重新材料化属性的旧宿主/旧凭据。
-- 边界：真实推理端点仍由插件按区域自行拼装（账号网关 mavis `/messages`），补入的 `base_url` 只用于让宿主路由判定有值，不参与出站。
-- 回归：新增 `TestOAuthRecordCarriesDerivedBaseURL`，经 `(authProvider{cfg: m.cfg}).ParseAuth(...)` 断言 `Attributes["base_url"]`
-  为区域网关；撤销 `auth.go` 改动时该用例失败，构成有效反证。
-- 运维：已存在的 4 个凭据不会自动获得新属性，热重载后需刷新/重新导入触发 `ParseAuth` 材料化。
-
-## 0.2.17 (2026-12-12)

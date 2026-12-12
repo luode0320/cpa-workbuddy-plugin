@@ -134,3 +134,35 @@ func TestOAuthRecordCarriesDerivedBaseURL(t *testing.T) {
 		t.Fatalf("oauth credential base_url = %q, want the account gateway origin", got)
 	}
 }
+
+// TestRefreshAuthBackfillsDerivedBaseURL 校验存量 OAuth 凭据在续期时补齐 base_url：
+// 属性里没有 base_url 的账号（0.2.17 及更早版本材料化的凭据）经续期后必须带上区域
+// 账号网关，否则热重载新版本也无法让存量凭据生效（2026-12-12 生产实证：0.2.18 上线后
+// 属性仍为空，宿主继续把凭据路由给 compat executor 并恒报 401）。
+func TestRefreshAuthBackfillsDerivedBaseURL(t *testing.T) {
+	p := authProvider{}
+	refreshed, err := p.RefreshAuth(context.Background(), pluginapi.AuthRefreshRequest{
+		AuthID: "legacy-oauth", AuthProvider: ProviderID,
+		Attributes: map[string]string{"region": "cn", "key_type": "oauth"},
+	})
+	if err != nil {
+		t.Fatalf("refresh auth: %v", err)
+	}
+	if got := refreshed.Auth.Attributes["base_url"]; got != "https://agent.minimaxi.com" {
+		t.Fatalf("legacy oauth credential base_url = %q, want the account gateway origin", got)
+	}
+	if refreshed.Auth.Attributes["region"] != "cn" || refreshed.Auth.Attributes["key_type"] != "oauth" {
+		t.Fatalf("refresh must keep existing attributes, got %#v", refreshed.Auth.Attributes)
+	}
+	// 已带 base_url 的凭据不得被改写。
+	kept, err := p.RefreshAuth(context.Background(), pluginapi.AuthRefreshRequest{
+		AuthID: "api-key", AuthProvider: ProviderID,
+		Attributes: map[string]string{"api_key": "sk-1", "base_url": "https://api.minimax.io/v1"},
+	})
+	if err != nil {
+		t.Fatalf("refresh api key auth: %v", err)
+	}
+	if got := kept.Auth.Attributes["base_url"]; got != "https://api.minimax.io/v1" {
+		t.Fatalf("api key base_url = %q, want it untouched", got)
+	}
+}
