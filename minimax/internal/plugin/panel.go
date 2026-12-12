@@ -575,9 +575,12 @@ func orDefaultKeyType(value string) string {
 // ApplyAuthPriorityMetadata，用凭据文件的 metadata["priority"] 覆盖插件
 // ParseAuth 给出的属性值；面板必须显示这个真正生效的值，否则用户改完
 // 再打开面板只会看到被重置的 0。
+//
+// 非法形态（宿主 ApplyAuthPriorityMetadata 会忽略的那些）等同未设定，
+// 继续往下回落，不能当成「已设为 0」。
 func resolvePanelPriority(cfg config.Config, record authRecord, keyType string) int {
-	if record.Priority != nil {
-		return *record.Priority
+	if record.Priority != nil && record.Priority.Set {
+		return record.Priority.Value
 	}
 	if entry, ok := cfg.Key(record.APIKey); ok {
 		return entry.Priority

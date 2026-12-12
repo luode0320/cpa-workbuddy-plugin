@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,6 +17,101 @@ import (
 	"github.com/luode0320/cpa-workbuddy-plugin/minimax/internal/config"
 )
 
+// priorityValue 承载凭据文件里的 priority 字段。
+//
+// 形态口径必须与宿主一致：宿主 sdk/cliproxy/auth/priority.go 的
+// ApplyAuthPriorityMetadata 只接受 JSON 数字与可 strconv.Atoi 的字符串，
+// 其余形态一律忽略。若这里用裸 *int，数字字符串（"30"）会让整份凭据
+// Unmarshal 失败，ParseAuth 随即返回 invalid JSON，账号在宿主侧直接消失——
+// 代价远大于优先级本身，因此这里自定义反序列化。
+//
+// Raw 保存原始字节，写回时原样保留用户手写的形态（字符串仍写字符串）。
+type priorityValue struct {
+	// Raw 是 priority 字段的原始 JSON 字节。
+	Raw json.RawMessage
+	// Value 是按宿主口径解析出的优先级值，仅在 Set 为真时有效。
+	Value int
+	// Set 表示 Value 是否有效；形态非法时为假，等同宿主「忽略该值」。
+	Set bool
+}
+
+// UnmarshalJSON 记录原始字节并按宿主口径解析；形态非法时不报错，
+// 避免一条脏 priority 让整份凭据解析不了。
+func (p *priorityValue) UnmarshalJSON(data []byte) error {
+	p.Raw = append(json.RawMessage(nil), bytes.TrimSpace(data)...)
+	p.Value, p.Set = parsePriorityRaw(p.Raw)
+	return nil
+}
+
+// MarshalJSON 原样写回原始字节，保持用户文件的形态不变。
+func (p priorityValue) MarshalJSON() ([]byte, error) {
+	raw := bytes.TrimSpace(p.Raw)
+	if len(raw) == 0 {
+		return []byte("null"), nil
+	}
+	return raw, nil
+}
+
+// parsePriorityRaw 按宿主 ApplyAuthPriorityMetadata 的口径解析 priority。
+// [参数] raw：priority 字段的原始 JSON 字节。
+// [返回] 优先级值与是否有效；宿主会忽略的形态一律返回 false。
+// 数字与字符串口径不同：数字按 int(float64) 截断，字符串按 strconv.Atoi 解析，
+// 因此数字 30.5 得到 30，而字符串 "30.5" 无法 Atoi，被判为无效。
+func parsePriorityRaw(raw json.RawMessage) (int, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return 0, false
+	}
+	switch trimmed[0] {
+	case '"':
+		var text string
+		if err := json.Unmarshal(trimmed, &text); err != nil {
+			return 0, false
+		}
+		value, err := strconv.Atoi(strings.TrimSpace(text))
+		if err != nil {
+			return 0, false
+		}
+		return value, true
+	case 't', 'f', 'n', '[', '{':
+		return 0, false
+	default:
+		var number float64
+		if err := json.Unmarshal(trimmed, &number); err != nil {
+			return 0, false
+		}
+		return int(number), true
+	}
+}
+
+// boolValue 承载凭据文件里的 disabled 字段。
+//
+// 宿主写出的永远是布尔，但用户可能手写字符串形态；用裸 bool 会让整份凭据
+// Unmarshal 失败，账号在宿主侧直接消失。宿主 pluginhost 的 parseBoolValue
+// 同样接受可 strconv.ParseBool 的字符串，这里与之一致。
+type boolValue bool
+
+// UnmarshalJSON 接受布尔与可 strconv.ParseBool 的字符串，其余按未停用处理。
+func (b *boolValue) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	var flag bool
+	if err := json.Unmarshal(trimmed, &flag); err == nil {
+		*b = boolValue(flag)
+		return nil
+	}
+	var text string
+	if err := json.Unmarshal(trimmed, &text); err == nil {
+		if parsed, errParse := strconv.ParseBool(strings.TrimSpace(text)); errParse == nil {
+			*b = boolValue(parsed)
+		}
+		return nil
+	}
+	return nil
+}
+
 // authRecord is the persisted credential shape. region and key_type make a
 // file self-describing, so credentials added through the management API work
 // without a matching api-keys entry.
@@ -30,9 +126,11 @@ type authRecord struct {
 	// Priority 是用户通过面板设定的调度优先级；nil 表示从未设定，按类型默认值走。
 	// 必须建模在本结构体里：它是导入、续期、迁移等所有整文件重写路径的序列化
 	// 载体，未建模字段会在重写时被静默擦除（2026-12-12 优先级归零即此因）。
-	Priority *int `json:"priority,omitempty"`
+	// 指针类型保证「未设定」与「显式设为 0」可区分；非法形态等同未设定。
+	Priority *priorityValue `json:"priority,omitempty"`
 	// Disabled 同理必须建模，否则「导出再导入」一次就会把停用账号全部复活。
-	Disabled bool `json:"disabled,omitempty"`
+	// 用 boolValue 容忍字符串形态，避免非法形态让整份凭据解析失败。
+	Disabled boolValue `json:"disabled,omitempty"`
 
 	// 以下字段仅用于 OAuth 登录授权账号（key_type=oauth）：
 	// 这类账号没有 API Key，凭 access token 访问模型与签到接口。

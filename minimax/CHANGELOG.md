@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.23 (2026-12-12)
+
+### Fix - 0.2.22 引入的回归：priority/disabled 形态不合法会让整份凭据解析失败
+
+- 背景：0.2.22 把 `priority` 建模成裸 `*int`，`disabled` 建模成裸 `bool`。宿主
+  `sdk/cliproxy/auth/priority.go` 的 `ApplyAuthPriorityMetadata` 实际同时接受 JSON 数字与
+  数字字符串（`"30"`），宿主 `internal/pluginhost` 的 `parseBoolValue` 同样接受可
+  `strconv.ParseBool` 的字符串。这些形态在宿主侧是合法的。
+- 问题：裸 `*int` / 裸 `bool` 遇到合法但非 Go 原生类型的形态时，`json.Unmarshal` 直接报错，
+  `ParseAuth` 随即返回 `invalid JSON`，**账号在宿主侧直接消失**——比优先级本身更严重。
+  该回归由 0.2.22 自身引入，0.2.22 已发布上线，必须出新版本修复。
+- 修复：`priority` 改用自定义类型 `priorityValue`，承载原始 JSON 字节并按宿主口径解析
+  （数字按 `int(float64)` 截断，字符串按 `strconv.Atoi`，其余形态一律忽略）；
+  `disabled` 改用 `boolValue`（接受布尔与可 `ParseBool` 的字符串）。
+  非法形态一律按「未设定」处理，不再让整份凭据解析失败。
+  写回时原样保留用户手写的形态（字符串仍写字符串），不静默改写。
+  `resolvePanelPriority` 相应改为「非法形态等同未设定，继续往下回落」，不把非法值当成「已设为 0」。
+- 验证：新增/扩写 `priority_persist_test.go` 至 6 个用例组（13 种 priority 形态对齐宿主口径、
+  形态往返保留、`disabled` 形态、**`ParseAuth` 端到端不因形态失败**、导入路径容忍、
+  面板回落）全部 PASS；`go build ./...` + `go vet ./...` 无输出；`go test ./... -count=1` 全绿。
+- 文档：`doc/4-bugs/2026-12-12_190900_MiniMax面板调用优先级重写归零根因与修复.md`（补充「0.2.22 回归与 0.2.23 修复」章节）。
+
 ## 0.2.22 (2026-12-12)
 
 ### Fix - 面板「调用优先级」重写即归零（两处缺陷叠加）

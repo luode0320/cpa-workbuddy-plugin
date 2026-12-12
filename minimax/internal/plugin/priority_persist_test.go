@@ -1,10 +1,14 @@
 package plugin
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 
 	"github.com/luode0320/cpa-workbuddy-plugin/minimax/internal/config"
 )
@@ -20,10 +24,11 @@ func TestAuthRecordPreservesPriorityAndDisabled(t *testing.T) {
 	if err := json.Unmarshal(raw, &record); err != nil {
 		t.Fatalf("unmarshal record: %v", err)
 	}
-	if record.Priority == nil || *record.Priority != 30 {
-		t.Fatalf("priority = %v, want 30", record.Priority)
+	value, set := priorityOf(record)
+	if !set || value != 30 {
+		t.Fatalf("priority = %d (set=%t), want 30", value, set)
 	}
-	if !record.Disabled {
+	if !bool(record.Disabled) {
 		t.Fatal("disabled = false, want true")
 	}
 	out, err := json.Marshal(record)
@@ -45,7 +50,7 @@ func TestAuthRecordPreservesPriorityAndDisabled(t *testing.T) {
 // TestResolvePanelPriorityPrefersRecordValue 验证面板展示与宿主路由口径一致：
 // 凭据文件里的 priority 优先于 api-keys 配置值。
 func TestResolvePanelPriorityPrefersRecordValue(t *testing.T) {
-	priority := 30
+	priority := priorityValue{Raw: json.RawMessage("30"), Value: 30, Set: true}
 	record := authRecord{APIKey: "sk-cp-x", Priority: &priority}
 	cfg := config.Config{APIKeys: []config.APIKey{{Value: "sk-cp-x", Type: config.KeyTypeSubscription, Priority: 7}}}
 	if got := resolvePanelPriority(cfg, record, config.KeyTypeSubscription); got != 30 {
@@ -96,4 +101,170 @@ func TestHandlePriorityKeepsUnmodeledFields(t *testing.T) {
 	if back["priority"] != float64(42) {
 		t.Fatalf("priority = %v, want 42", back["priority"])
 	}
+}
+
+// TestAuthRecordAcceptsHostPriorityShapes 验证凭据结构体能容忍宿主接受的多种
+// priority 形态，且解析口径与宿主 ApplyAuthPriorityMetadata 完全一致。
+//
+// 回归背景（2026-12-12）：priority 建模成裸 *int 时，"priority":"30" 这类
+// 数字字符串会让整份凭据 Unmarshal 失败，ParseAuth 随即返回 invalid JSON，
+// 账号在宿主侧直接消失——比优先级本身更严重。宿主
+// sdk/cliproxy/auth/priority.go 的 ApplyAuthPriorityMetadata 显式接受字符串形态，
+// 因此这类文件是合法的，必须能解析。
+//
+// 口径要点：数字按 int(float64) 截断（30.5 得 30），字符串按 strconv.Atoi 解析
+// （"30.5" 无法 Atoi 故无效），其余形态宿主一律忽略。
+func TestAuthRecordAcceptsHostPriorityShapes(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want int
+		set  bool
+	}{
+		{name: "number", raw: `{"id":"a","type":"minimax-oauth","priority":30}`, want: 30, set: true},
+		{name: "numeric string", raw: `{"id":"a","type":"minimax-oauth","priority":"30"}`, want: 30, set: true},
+		{name: "padded string", raw: `{"id":"a","type":"minimax-oauth","priority":" 30 "}`, want: 30, set: true},
+		{name: "float truncates", raw: `{"id":"a","type":"minimax-oauth","priority":30.5}`, want: 30, set: true},
+		{name: "exponent number", raw: `{"id":"a","type":"minimax-oauth","priority":3e1}`, want: 30, set: true},
+		{name: "null", raw: `{"id":"a","type":"minimax-oauth","priority":null}`},
+		{name: "absent", raw: `{"id":"a","type":"minimax-oauth"}`},
+		{name: "malformed string", raw: `{"id":"a","type":"minimax-oauth","priority":"abc"}`},
+		{name: "float string", raw: `{"id":"a","type":"minimax-oauth","priority":"30.5"}`},
+		{name: "empty string", raw: `{"id":"a","type":"minimax-oauth","priority":""}`},
+		{name: "bool", raw: `{"id":"a","type":"minimax-oauth","priority":true}`},
+		{name: "array", raw: `{"id":"a","type":"minimax-oauth","priority":[1]}`},
+		{name: "object", raw: `{"id":"a","type":"minimax-oauth","priority":{"v":1}}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var record authRecord
+			if err := json.Unmarshal([]byte(tc.raw), &record); err != nil {
+				t.Fatalf("unmarshal %s: %v", tc.name, err)
+			}
+			value, set := priorityOf(record)
+			if set != tc.set {
+				t.Fatalf("priority set = %t, want %t (value=%d)", set, tc.set, value)
+			}
+			if set && value != tc.want {
+				t.Fatalf("priority = %d, want %d", value, tc.want)
+			}
+		})
+	}
+}
+
+// TestAuthRecordPreservesPriorityShapeOnWrite 验证整文件重写时保留用户手写的
+// priority 形态：字符串仍是字符串，数字仍是数字，不被静默改写。
+func TestAuthRecordPreservesPriorityShapeOnWrite(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "string stays string", raw: `{"id":"a","type":"minimax-oauth","priority":"30"}`, want: `"30"`},
+		{name: "number stays number", raw: `{"id":"a","type":"minimax-oauth","priority":30}`, want: `30`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var record authRecord
+			if err := json.Unmarshal([]byte(tc.raw), &record); err != nil {
+				t.Fatalf("unmarshal %s: %v", tc.name, err)
+			}
+			out, err := json.Marshal(record)
+			if err != nil {
+				t.Fatalf("marshal %s: %v", tc.name, err)
+			}
+			var back map[string]json.RawMessage
+			if err := json.Unmarshal(out, &back); err != nil {
+				t.Fatalf("unmarshal round-trip: %v", err)
+			}
+			got := string(bytes.TrimSpace(back["priority"]))
+			if got != tc.want {
+				t.Fatalf("priority shape = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestAuthRecordAcceptsHostDisabledShapes 验证 disabled 字段容忍宿主接受的形态。
+//
+// 与 priority 同源：裸 bool 遇到字符串形态会让整份凭据 Unmarshal 失败，
+// 账号在宿主侧直接消失。宿主 pluginhost 的 parseBoolValue 接受布尔与
+// 可 strconv.ParseBool 的字符串。
+func TestAuthRecordAcceptsHostDisabledShapes(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{name: "bool true", raw: `{"id":"a","type":"minimax-oauth","disabled":true}`, want: true},
+		{name: "bool false", raw: `{"id":"a","type":"minimax-oauth","disabled":false}`, want: false},
+		{name: "string true", raw: `{"id":"a","type":"minimax-oauth","disabled":"true"}`, want: true},
+		{name: "malformed string", raw: `{"id":"a","type":"minimax-oauth","disabled":"abc"}`, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var record authRecord
+			if err := json.Unmarshal([]byte(tc.raw), &record); err != nil {
+				t.Fatalf("unmarshal %s: %v", tc.name, err)
+			}
+			if bool(record.Disabled) != tc.want {
+				t.Fatalf("disabled = %t, want %t", bool(record.Disabled), tc.want)
+			}
+		})
+	}
+}
+
+// TestParseAuthAcceptsHostPriorityShapes 验证整份凭据解析不会因 priority 形态而失败。
+//
+// 这是真正的危害点：ParseAuth 返回 invalid JSON 时账号在宿主侧直接消失，
+// 比优先级本身更严重，因此必须覆盖到 ParseAuth 这一层。
+func TestParseAuthAcceptsHostPriorityShapes(t *testing.T) {
+	cases := []string{
+		`{"id":"a","type":"minimax-oauth","key_type":"oauth","access_token":"tok","priority":30}`,
+		`{"id":"a","type":"minimax-oauth","key_type":"oauth","access_token":"tok","priority":"30"}`,
+		`{"id":"a","type":"minimax-oauth","key_type":"oauth","access_token":"tok","priority":30.5}`,
+		`{"id":"a","type":"minimax-oauth","key_type":"oauth","access_token":"tok","priority":"abc"}`,
+		`{"id":"a","type":"minimax-oauth","key_type":"oauth","access_token":"tok","priority":null}`,
+		`{"id":"a","type":"minimax-oauth","key_type":"oauth","access_token":"tok","disabled":"true"}`,
+	}
+	provider := authProvider{}
+	for _, raw := range cases {
+		t.Run(raw, func(t *testing.T) {
+			resp, err := provider.ParseAuth(context.Background(), pluginapi.AuthParseRequest{
+				Provider: ProviderID,
+				FileName: "minimax-oauth-a.json",
+				RawJSON:  []byte(raw),
+			})
+			if err != nil {
+				t.Fatalf("ParseAuth error: %v", err)
+			}
+			if !resp.Handled {
+				t.Fatal("Handled = false, want true")
+			}
+		})
+	}
+}
+
+// TestImportAcceptsHostPriorityShapes 验证导入路径同样容忍字符串形态的 priority。
+func TestImportAcceptsHostPriorityShapes(t *testing.T) {
+	raw := []byte(`[{"id":"a","type":"minimax-oauth","key_type":"oauth","access_token":"tok","priority":"30"}]`)
+	records, err := parseImportPayload(raw)
+	if err != nil {
+		t.Fatalf("parseImportPayload: %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("records = %d, want 1", len(records))
+	}
+	value, set := priorityOf(records[0])
+	if !set || value != 30 {
+		t.Fatalf("priority = %d (set=%t), want 30", value, set)
+	}
+}
+
+// priorityOf 取凭据里已解析的优先级值与有效性。
+func priorityOf(record authRecord) (int, bool) {
+	if record.Priority == nil || !record.Priority.Set {
+		return 0, false
+	}
+	return record.Priority.Value, true
 }
