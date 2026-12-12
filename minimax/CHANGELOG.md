@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.26 (2026-12-13)
+
+### Feature - OAuth 授权账号积分耗尽自动禁用、签到积分回升后自动恢复
+
+- 需求：用户原话「MiniMax 积分额度用完就应该禁用账号，等签到后积分够了再自动开启，就和 workbuddy、trae 这些插件一样。」
+- 阈值口径沿用 workbuddy：硬禁用线 20、保活观察线 50；恢复需积分 ≥ 20 且 `fetchSignin` 探活成功；仅 OAuth 授权账号纳入，API Key 完全排除。
+- 实现落点：`minimax/internal/plugin/credit_disable.go`（新增，三档分级 + 归属标记直写物理 auth 文件 + 探活恢复 + 2h 陈旧快照上限 + 10min 周期扫描）、`instance_guard.go` 与 `instance_pid_{unix,windows}.go`（新增，实例守卫防跨代同时写凭据）、`auth.go`（归属键建模防续期/导入擦除）、`oauth_quota.go`（`strOrNumField` 兼容数字形态积分）、`plugin.go` / `main.go`（扫描任务接线与实例登记）。
+- 凭据写盘直写物理 auth 文件，禁用 `m.bridge.AuthSave`（宿主写死 StatusActive 会抹掉 disabled 与归属标记）。
+
 ## 0.2.25 (2026-12-13)
 
 ### Feature - 调度器改为全池按积分降序加权轮询

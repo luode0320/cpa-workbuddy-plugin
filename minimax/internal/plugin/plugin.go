@@ -103,6 +103,9 @@ type Manager struct {
 	// snapshotStop/snapshotDone 管理面板快照落盘定时器，空闲时均为 nil。
 	snapshotStop chan struct{}
 	snapshotDone chan struct{}
+	// creditStop/creditDone 管理积分耗尽自动禁用扫描任务，空闲时均为 nil。
+	creditStop chan struct{}
+	creditDone chan struct{}
 }
 
 // NewManager returns a dispatcher whose outbound traffic flows through bridge.
@@ -427,6 +430,9 @@ func (m *Manager) handleLifecycle(request []byte) ([]byte, error) {
 	if oldSnapshotDone := m.closePanelSnapshotTask(); oldSnapshotDone != nil {
 		<-oldSnapshotDone
 	}
+	if oldCreditDone := m.closeCreditDisableTask(); oldCreditDone != nil {
+		<-oldCreditDone
+	}
 
 	m.mu.Lock()
 	m.cfg = cfg
@@ -458,6 +464,8 @@ func (m *Manager) handleLifecycle(request []byte) ([]byte, error) {
 	m.autoStop, m.autoDone = autoStop, autoDone
 	snapshotStop, snapshotDone := make(chan struct{}), make(chan struct{})
 	m.snapshotStop, m.snapshotDone = snapshotStop, snapshotDone
+	creditStop, creditDone := make(chan struct{}), make(chan struct{})
+	m.creditStop, m.creditDone = creditStop, creditDone
 	interval := cfg.Catalog.RefreshInterval
 	m.mu.Unlock()
 
@@ -466,6 +474,7 @@ func (m *Manager) handleLifecycle(request []byte) ([]byte, error) {
 	m.startRefreshLoop(cfg, mgr, interval, stop, done)
 	m.startOAuthAutoTask(autoStop, autoDone)
 	m.startPanelSnapshotTask(snapshotStop, snapshotDone)
+	m.startCreditDisableTask(creditStop, creditDone)
 	// 2. 存量凭据的 provider 名迁移必须异步：它要经宿主 host.auth.save 回调
 	// 重新解析并注册模型，同步执行会在宿主等待本次注册返回时反向回调插件。
 	m.startLegacyAuthMigration()
@@ -660,6 +669,9 @@ func (m *Manager) handleQuiesce(shutdown bool) ([]byte, error) {
 	}
 	if snapshotDone := m.closePanelSnapshotTask(); snapshotDone != nil {
 		<-snapshotDone
+	}
+	if creditDone := m.closeCreditDisableTask(); creditDone != nil {
+		<-creditDone
 	}
 	if m.bridge != nil {
 		// The host closes HTTP resources before shutdown. Never return over a

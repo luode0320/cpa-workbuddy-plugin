@@ -131,6 +131,13 @@ type authRecord struct {
 	// Disabled 同理必须建模，否则「导出再导入」一次就会把停用账号全部复活。
 	// 用 boolValue 容忍字符串形态，避免非法形态让整份凭据解析失败。
 	Disabled boolValue `json:"disabled,omitempty"`
+	// LowCreditDisable 系列是积分耗尽自动禁用机制的归属标记。
+	// 必须建模在本结构体里：令牌续期走整文件重写（saveOAuthRecord -> json.Marshal），
+	// 未建模字段会被静默擦除，账号会变成 disabled:true 但归属标记丢失，
+	// 从此再也不会被自动恢复（与 priority 被擦除是同一类问题）。
+	LowCreditDisable      bool    `json:"low_credit_disable,omitempty"`
+	LowCreditDisableBelow float64 `json:"low_credit_disable_below,omitempty"`
+	LowCreditDisableAt    string  `json:"low_credit_disable_at,omitempty"`
 
 	// 以下字段仅用于 OAuth 登录授权账号（key_type=oauth）：
 	// 这类账号没有 API Key，凭 access token 访问模型与签到接口。

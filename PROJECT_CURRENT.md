@@ -6,6 +6,20 @@
 - 范围：仓库内 18 插件体系（registry.json 现为 18 条目 / schema_version=2）的代码实现、单元测试、资产构建、发布流水线、registry 元数据同步等。
   - **对外介绍口径**：README.md 自 2026-12-12 起只展开六插件 —— `workbuddy-provider`（腾讯 CodeBuddy 国内版 + Global 版）、`traework-provider`（Trae SOLO）、`opencode-provider`（OpenCode Go / Go Plus）、`minimax-provider`（MiniMax 订阅 + API Key）、`lobster-provider`（有道龙虾 LobsterAI）、`workbuddy-token-usage`（统一 Token 用量统计看板）。**其余插件仍在仓库与生产维护中，仅不在 README 展开** —— `qoderwork-provider`、`qoder-ai-provider`、`workbuddy-ai-provider`、`cursor-provider`、`zcode-provider`、`copilot-provider`、`qwenwork-provider`、`coze-provider`、`safeguard-killer`、`doubao-provider`、`glm-provider`、`free-provider`。
 - 非范围：CLIProxyAPI 核心服务本体；跨项目文件修改。
+- **本会话（2026-12-13 03:41 - 04:10）：doubao-provider 推理模型测试误用视频文案修复（v1.3.1，代码 + 本地测试 + 提交完成，未发布/未热重载）**：
+  - **需求**：用户报「我们用的是推理模型，不是视频生成，不应该出现这个」，截图为生产面板对 `doubao/deepseek-v4-flash` 测试返回「视频两段式…能否真出片」。
+  - **根因**：面板测试内核原只为生视频设计，工作模式推理模型加入测试目录后未分流——提示词池只有 video、成功判据是视频专用 ACK、文案写死视频两段式、`testModeForModel` 走 `modeForAlias` 丢失 WorkMode 字段。
+  - **实现**：`active_ping.go` 加 text 提示词组 + `isVideo` 分流判据 + `activeTestSuccessMessage`；`models.go` 的 `testModeForModel` 复用 `modeForModel`；`panel.html` 注释改能力中性。
+  - **验证**：`cgo-shim-build.py doubao`（build/vet/test）全绿约 108s；新增 `active_ping_work_model_test.go` 覆盖文案无视频词、文本提示词、工作模式模型键、纯思考块判成功，变异证明通过；6-review STYLE: PASS。版本 1.3.0→1.3.1。
+  - **补强**：评审发现推理模型可能只回思考块，原 `runActiveTest` 仅凭非空文本判输出会误判失败——新增独立 `sawOutput` 命中位（输出与预览分开记），历史 `var(...)` 块改逐行声明，并补纯思考块回归用例。
+  - **提交**：首轮 10 个文件已提交 `9a33a4f` 并推送（未含 PROJECT_CURRENT 与其它会话 minimax 改动）；纯 reasoning 补强与文档修正待随本轮再次提交。
+  - **交接点**：未发布、未热重载、未重启生产容器；生产面板文案待上线后复验。工作树含多会话改动，提交只纳入本轮 doubao 文件与本轮 doc 文档。
+- **本会话（2026-12-13 04:00 - 04:15）：minimax-provider 积分耗尽自动禁用与签到恢复闭环（代码 + 本地测试完成，未提交/未发布）**：
+  - **需求**：用户原话「MiniMax 积分额度用完就应该禁用账号, 等签到后积分够了再自动开启, 就和workbuddy、trae这些插件一样。」用户问答卡两项均选推荐项（阈值沿用 workbuddy、只管 OAuth 账号），并明确「开始实施」。
+  - **实现**：新增 `minimax/internal/plugin/credit_disable.go`（20/50 三档分级 + 归属标记直写物理 auth 文件 + `fetchSignin` 探活恢复 + 2h 陈旧快照校验 + 10min 周期扫描）；新增 `instance_guard.go` 与 `instance_pid_{unix,windows}.go`（tmpfs 标记 `cpa-minimax-provider-instance`，`main.go` init 登记）；`auth.go` 建模三归属键防续期擦除；`oauth_quota.go` 的 `strOrNumField` 兼容数字形态积分（避免积分 0 不禁用）；`plugin.go` 并列启动/注销积分扫描任务。
+  - **验证**：`gofmt` + `go build ./...` + `go vet ./...` + `go test ./... -count=1` 全绿（BUILD/VET/TEST_EXIT=0，internal/plugin 15.196s）；新增 `credit_disable_test.go` 12 顶层用例覆盖 VP-2~VP-9 与保活档恢复/陈旧快照/字段保留/归属隔离。
+  - **文档**：需求主文档、实施总览（状态回填已完成）、测试记录、`6-review`（STYLE: PASS）均已落盘。
+  - **交接点**：本轮未提交、未推送、未发布、未热重载、未重启生产容器；生产真实禁用/恢复行为待上线后观测。工作树含多会话改动，提交时只纳入本轮 minimax 文件与本轮 doc 文档（显式列文件）。
 - **本会话（2026-12-13 03:20 - 03:40）：deveco-provider 0.1.0 首次发布 + 生产热重载生效**：
   - **需求**：用户原话「请按仓库发布链路生成 deveco-provider 产物、补 registry 条目并通过宿主热重载生效」。
   - **发布链**：dispatch CI `plugin=deveco-provider version=0.1.0 allow_partial=true`（run 49015737405，head 9704e724），Release 479768698 建 tag `deveco-provider-v0.1.0`，5 平台 zip + checksums（darwin/arm64 因 runner 取消按 allow_partial 丢弃）；`sha256sum -c` 5/5 OK；registry 条目由本地带真实 sha256 一次写入（`7a92bb3`），远端验证 FINAL ALL PASS。

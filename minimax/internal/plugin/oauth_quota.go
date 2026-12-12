@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -184,7 +185,7 @@ func parseOAuthMembership(raw []byte) oauthMembership {
 		HasTokenPlan:  boolField(root, "has_token_plan") || boolField(data, "has_token_plan"),
 		OpGroupID:     strField(root, "op_group_id"),
 		Tier:          strField(root, "token_plan_tier"),
-		CreditBalance: strField(mapField(root, "op_credit_summary"), "total_remaining_amount"),
+		CreditBalance: strOrNumField(mapField(root, "op_credit_summary"), "total_remaining_amount"),
 	}
 	if member.OpGroupID == "" {
 		member.OpGroupID = strField(data, "op_group_id")
@@ -193,7 +194,7 @@ func parseOAuthMembership(raw []byte) oauthMembership {
 		member.Tier = strField(data, "token_plan_tier")
 	}
 	if member.CreditBalance == "" {
-		member.CreditBalance = strField(mapField(data, "op_credit_summary"), "total_remaining_amount")
+		member.CreditBalance = strOrNumField(mapField(data, "op_credit_summary"), "total_remaining_amount")
 	}
 	if member.CreditBalance == "" {
 		member.CreditBalance = strField(root, "opcredit_balance")
@@ -296,6 +297,24 @@ func numField(source map[string]any, key string) float64 {
 		return value
 	}
 	return 0
+}
+
+// strOrNumField 从 map 中取字符串或数值字段并归一为字符串。
+// 积分余额上游既可能给字符串形态（"1200"），也可能给 JSON 数字（0）；
+// strField 只认字符串，数字 0 会被判成未知导致耗尽账号永不禁用。
+// [参数] source：源 map；key：字段名。
+// [返回] 归一后的字符串；字段不存在或形态不符时返回空串。
+// 最近修改时间：2026-12-13 04:00:00；改动原因：新增，兼容数字形态积分。
+func strOrNumField(source map[string]any, key string) string {
+	if value := strField(source, key); value != "" {
+		return value
+	}
+	if value, ok := source[key]; ok {
+		if number, ok := value.(float64); ok {
+			return strconv.FormatFloat(number, 'f', -1, 64)
+		}
+	}
+	return ""
 }
 
 // probeOAuthAccount 检查一个授权账号的登录是否仍然有效。

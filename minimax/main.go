@@ -73,7 +73,12 @@ var version = "0.0.0-dev"
 
 func main() {}
 
-func init() { plugin.SetVersion(version) }
+func init() {
+	plugin.SetVersion(version)
+	// 热重载后旧实例不会收到 plugin_shutdown，先登记实例所有权，
+	// 让旧实例的积分扫描循环在下一轮自行退出，避免跨代同时写凭据。
+	plugin.ClaimPluginInstance()
+}
 
 // maxRequestLen bounds buffer lengths before size_t→C.int conversion:
 // values >= 2^31 truncate NEGATIVE and C.GoBytes would panic (makeSlice
