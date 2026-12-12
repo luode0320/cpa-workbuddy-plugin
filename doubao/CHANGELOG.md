@@ -1,3 +1,27 @@
+## 1.2.0 (2026-12-12)
+
+### 变更
+
+- **SDK 升到 `CLIProxyAPI/v8 v8.1.17`**：从 v7.2.129 跨大版本升级，`go.mod` 的 go 指令同步到 1.26.10。
+- 升级动机是拿到宿主 v8 的**凭证级错误契约**（`CredentialScoped` / `RetryAfterSeconds`），用于下一条。
+- 插件自定义的 `envelope` / `envelopeError` 结构已删除：它只带 `code` 与 `message`，跨进程序列化时凭证级字段会全部丢失，宿主收到的只是「普通失败」。响应统一改用 `pluginabi.Envelope` / `pluginabi.NewError`。
+- 流式路径另需把 `error_detail` 放进 `host.stream.emit` 载荷，宿主在字段存在时优先于 `Error` 读取。
+- 涉及文件: go.mod / go.sum / main.go / stream.go / executor_stream.go / risk_state.go
+
+### 新增
+
+- **凭证级风控**：上游「人机验证」「访问频繁」按**账号维度**冷却，池内其它账号完全不受牵连。
+- 人机验证（语义选图）冷却 10 分钟，访问频繁冷却 30 秒；两者都置 `CredentialScoped`，让宿主走整账号冷却而非只冷当前模型。
+- 风控判定以 `extra.decision` 的语义为准、错误码只作兜底，避免把语义选图误判为普通限流。
+- 访问频繁（710022002）不再走同请求换号：它是「同一账号 + 同一设备」维度的判定，换号无效，改由该账号单独冷却。
+- 面板新增「风控冷却」行，写明是哪个账号被拦、为什么、还要等多久，与「账号坏了」区分开。
+- 涉及文件: risk_state.go / risk_state_test.go / risk_envelope_test.go / failover.go / executor_failover.go / scheduler.go / management.go / protocol.go / completion.go / panel.html
+
+### 修复
+
+- `panel.html` 行尾被写成双 CR（`\r\r\n`）并随代码进入仓库，导致 Git 把它判为二进制、提交 diff 从 15 行放大到 2228 行，且 `//go:embed` 嵌入的是含双 CR 的字节。已归一为常规 CRLF。
+- 涉及文件: panel.html
+
 ## 1.1.2 (2026-12-12)
 
 ### 变更
