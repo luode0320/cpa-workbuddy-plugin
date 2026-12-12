@@ -194,9 +194,11 @@ for a in arts:
     match=(len(d)==a['size']) and (sha==a['sha256'])
     print(f"  {a['goos']}/{a['goarch']}: size={len(d)}/{a['size']} sha={'OK' if sha==a['sha256'] else 'MISMATCH'}")
     ok=ok and match
-raw=json.dumps(reg)
+# 旧版残留只扫顶层 version + install.artifacts[*].url，禁止扫整个 entry：
+# versions[] 历史块故意保留旧版供宿主回滚（publish-assets.py 标准产物），扫全 entry 必误报（踩坑 62）。
+entry_urls = ' '.join(a['url'] for a in e['install']['artifacts'])
 for old in ['0.14.15','0.14.14','0.13.1','0.13.0']:   # 该插件除当前版本外的近期历史版本
-    if old in raw: print(f'RESIDUE: {old}'); ok=False
+    if old in entry_urls or old == e['version']: print(f'RESIDUE: {old}'); ok=False
 print('FINAL:', 'ALL PASS' if ok else 'FAIL')
 ```
 
@@ -459,6 +461,8 @@ git -c http.proxy=socks5h://127.0.0.1:1080 push origin main
 60. **多源同名插件 `install` 报 409 `plugin_store_source_required`，且用错 key 会按源 IP 封禁 30 分钟（2026-11-08 实测，safeguard-killer 0.1.3 部署）**：65 同时挂了官方商店（`official`，esauvisky 上游 `safeguard-killer` 0.5.x）与本仓库 registry（`source-636fa01121af`，`luode0320/cpa-workbuddy-plugin`）两个源，两家都含该 id 时**不带 source 直接 install 返回 HTTP 409** `{"error":"plugin_store_source_required","message":"multiple plugin store sources contain this plugin id; specify source","sources":[{...}]}`，而 `GET /v0/management/plugins` 看起来一切正常（`registered=true, enabled=true`），极易误判为路由写错。**处置铁律**：① 平台自研插件 install 必须带 `&source=<source_id>`，source id 从 `GET /v0/management/plugin-store` 的 `sources[]` 按 url 匹配取得，**机器生成会变，禁止硬编码**；② 65 的 `management.secret-key` 是 bcrypt hash，明文只能从 `/root/.bash_history` 取候选并用 `python3 -c "import bcrypt; ...checkpw(...)"` 离线验证（服务器有 bcrypt 模块，无 htpasswd / passlib）；③ 用错 key 会**按源 IP 封禁约 30 分钟**（`403 IP banned due to too many failed attempts`），宿主机被封后本机所有 curl 全败，会误读成"密钥错"，此时别继续试——改从 bridge 网络容器打 `http://172.17.0.1:8317`（另一源 IP，未封禁），但**必须先用离线 bcrypt 验明 key 正确**，否则只是把封禁换到容器网段；④ 判定成功的证据仍是 `docker logs cli-proxy-api | grep "hot reloaded"` 里的 `active_version` + `sha256sum <落盘.so>` 与本地 release zip 内 `.so` 一致（本次实测二者一致：`7781177…fae8dd`，29,352,448 字节），并额外用 `GET /v0/resource/plugins/<id>/ui` 取面板 HTML 与本地 `ui.go` 的 `uiHTML` 逐字节比对（本次 59,318 字节完全一致）来证明汉化已真上生产。
 
 61. **`plugin-store install` 会把「停用中」的插件原地激活，`DELETE /v0/management/plugins/<id>` 会连落盘 .so 一起删（2026-11-14 实测铁律，一次发 10 个插件时踩到）**：原以为停用插件 install 只更新二进制、不碰启用状态，实测**完全相反**——5 个停用插件（cursor / qoder-ai / qwenwork / workbuddy-ai / zcode）install 后快照里 `registered` / `enabled` / `effective_enabled` 从 `false` 全部变 `true`，日志出现 `plugin loaded` + `plugin registered`（但**没有** `hot reloaded`）。**处置铁律**：① 停用组 install 后必须执行三步还原 —— `GET /v0/management/plugins/<id>/config` 取完整配置备份到 `/tmp/plugin_cfg_backup_<ts>/` → 顶层 `enabled` 置 `false`、其余字段原样回写 `PUT .../config`（200 `{"status":"ok"}`）→ **必须回读** `GET .../config` 确认 `enabled=false`，**实测 5 个里有 1 个（qoder-ai）首轮 PUT 后回读仍为 `true`，重试一轮才成功，所以"回读"不是可选项**；② **⛔ 禁止用 `DELETE /v0/management/plugins/<id>` 做停用**——实测返回 `{"configured_removed":true,"file_deleted":true,"id":"zcode-provider","restart_required":false}`，同时删除宿主配置条目与落盘 `.so`，日志 `plugin unloaded plugin_id=<id>`，属不可逆卸载；误删恢复 = 重新 `POST /v0/management/plugin-store/<id>/install?version=<ver>&source=<sid>`（200 + loaded + registered）再把 `enabled` 置回 `false`；③ **只看 `GET/PUT /v0/management/plugins/<id>/config` 这两个端点**，其余端点 2026-11-14 已逐个探过全不存在（`POST .../disable`、`POST .../enable` → 400 `{"error":"auth_id is required"}`；`PUT .../enabled`、`PUT /v0/management/plugins/<id>`、`POST /v8/management/plugins/<id>/disable`、`PUT /v8/.../enabled`、`POST /v0/management/plugin-store/<id>/disable` → 全 404；`GET /v0/management/plugins/<id>` → 404），不要在探测端点上浪费时间；④ 收口判据是**逐字段快照 diff 为空**（`STATE_UNCHANGED`），不是"集合一致"，13 个插件的四个布尔字段必须与 install 前完全一致。
+
+62. **远端验证「旧版残留」检查必须只扫顶层 `version` + `install.artifacts[*].url`，不能扫整个 entry（2026-12-12 实测，workbuddy 1.1.1 / traework 1.0.6 发布）**：Step 11 的残留检查若写成 `old in json.dumps(entry)` 会把 `versions[]` 历史块里的旧版本号也算成残留，误报 `RESIDUE: 1.1.0/1.0.5` 并把 `FINAL` 判成 `FAIL`——但 `publish-assets.py` 本来就**故意保留 `versions[]` 历史版本供宿主回滚**，旧版本号出现在 `versions[1].version` 与 `versions[1].install.artifacts[*].url` 是标准产物、正确设计。**正确判据**：`entry["version"] == 目标版本` 且 `install.artifacts[*].url` 全含 `v<目标版本>/` 且不含旧版 URL → 判 ALL PASS；`versions[]` 里的旧版本不是残留，不要扫描、更不要手删（误删会毁掉回滚能力，与历史「误裁历史版本」事故同源）。本次实测顶层 version/5 平台 artifacts 的 size+sha256+URL 版本全 OK、`versions[]` 保留旧版，实际为 ALL PASS。
 
 ## 权责边界与不负责事项
 

@@ -21,6 +21,24 @@
 
 ## 项目概况
 
+- **本会话（2026-12-12 12:29 - ）：workbuddy 1.1.1 / traework 1.0.6 面板新增 token 授权到期时间展示（已发布上线并热重载）**：
+  - 需求：两个面板的账号卡片都要展示 token 授权过期时间（用户本轮唯一诉求）。
+  - 实现（5 文件，均为「已有数据未展示」的最小三处改动）：workbuddy `panel.go` 的 `wbAccount` 加 `ExpiresAt`/`expires_at`（unix 秒 >0 才格式化 RFC3339，`buildDashboardEx` 赋值）+ `panel.html` 加「授权到期」条件行（复用 `fmtCST`）；traework `active_auth.go` 的 `traeAccountView` 加 `ExpiredAt`/`expired_at` + `management.go` 的 `handleAccounts` 赋值 `a.ExpiredAt`（RFC3339）+ `panel.html` 补入同款 `fmtCST` 并加「授权到期」条件行。
+  - 验证：`python scripts/cgo-shim-build.py workbuddy` build/vet/test 全绿（46.9s，本机无 gcc 走标准 cgo-shim）；traework `go build ./...` + `go test -count=1 ./...` 全绿（4.0s）；两 panel.html 内联 JS `node --check` 均 OK；5 改动文件等价污染扫描 POLLUTION: PASS；6-review `doc/6-review/2026-12-12_123000_面板授权到期时间展示_6-review.md` STYLE: PASS。
+  - 文档：`doc/2-需求/2026-12-12_123000_面板授权到期时间展示需求.md`、`doc/5-tests/2026-12-12_123000_面板授权到期时间展示测试.md`。
+  - **发布上线（2026-12-12 13:01，用户当轮显式授权）**：代码 commit `ba1d735`（14 文件，含 3 份研发文档）→ 两次 push（`ba1d735` 代码 + `e15d0ac` registry，中间 `1b13dd4` 为并行会话 minimax registry 更新与本轮无关）→ dispatch run 48932831286/48932829164（Release job 均 success，run 顶层 cancelled 为 allow_partial 预期，各 5 平台 + checksums）→ 两插件 assets ALL CHECKSUMS OK → publish-assets.py 原子更新 registry → 远端验证 5 平台 size/sha256/URL 全 OK。
+  - **生产热重载**：`GET /v0/management/plugin-store` 发现 source id `source-636fa01121af`（不硬编码）；cpa_management_key 经 bcrypt 离线验证 True 后 install。workbuddy `hot reloaded active_version=1.1.1 retired_version=1.1.0`，traework `active_version=1.0.6 retired_version=1.0.5`；落盘 .so sha256 与本地 release zip 逐字节一致（workbuddy `8b1ef663…`、traework `8da029b2…`，排除假发布）；两插件启用态 install 前后全 True（STATE_UNCHANGED）；accounts/panel 均 200；容器 `restarts=0` 未重启。
+  - **经验吸收**：发布 skill 新增踩坑 62 并修正 Step 11 残留检查脚本口径——旧版本号出现在 `versions[]` 历史块是 publish-assets.py 供宿主回滚的标准产物，不是残留；残留检查只能扫顶层 version + install.artifacts[*].url，扫整个 entry 会误报 FAIL。本次首轮验证即因口径过宽误报，精确定位后确认实际 ALL PASS。
+  - 备注：官方污染扫描脚本因仓库根历史遗留 `nul` 保留名文件 rg 报错（os error 1），改用等价正则扫描改动文件；`nul` 已恢复原始 101 字节，未改动。
+
+- **当前会话（2026-12-12 12:35 - ）：lobster-provider 8 小时定时周期 + 面板令牌到期展示（已改码、测试全绿，未发布）**：
+  - 需求：自动签到与自动续期改为 8 小时定时触发一次，账号面板展示 token 过期时间。
+  - 实现（5 文件 + CHANGELOG + 6-review）：`config.go` 续期默认 24h→8h（`defaultRefreshIntervalSecs=8*60*60`）、签到默认 30→480 分钟；`config_test.go` 断言同步；`plugin.go` 配置项描述同步；`management.go` 的 `accountCredits` 新增 `token_expiry`（`expiresAt` 回退 JWT `exp`，UTC RFC3339），`creditsForEntry` 透传；`panel.html` 新增 `fmtExpiry` 本地+UTC 对照并在卡片展示令牌到期。
+  - 语义澄清：`checkin_interval_minutes` 是「当日未签到时的重试间隔」，改 480 后调度器每 8 小时跑一轮，但每账号每天仍最多签一次（成功后当日跳过）；续期 `refresh_interval_seconds` 默认 28800 秒，宿主据此调度 RefreshAuth。
+  - 验证：`go test -count=1 ./...`、`go vet ./...` 全绿；`gofmt -l *.go` 干净；6-review `doc/6-review/2026-12-12_124000_lobster八小时周期与令牌到期展示_6-review.md` STYLE: PASS（路由脚本来源映射缺失，按 9 步人工口径核对）。
+  - 未发布/未验证：本机无 gcc/make，c-shared 构建未执行，故未发布、未热重载。生产 config.yaml 若已显式设置 `refresh_interval_seconds`/`checkin_interval_minutes`，默认值改动不覆盖显式配置，需另行同步。
+  - 时间口径：令牌到期采用本地时间 + UTC 对照，采纳 minimax 面板「到期时间被误读成已过期」的已验证修复口径。
+
 - **本会话续做（2026-12-12 02:50-03:05）：traework-provider 1.0.5 发布收尾 + 生产热重载生效**：
   - 归一化代码（role_normalize.go + executor 两条出站路径、7 用例全 PASS、6-review STYLE: PASS、代码 commit c96f1a4）为上一会话成果，已在远端；本轮完成发布链收尾与生产验证。
   - registry：publish-assets.py traework-provider 1.0.5 --allow-missing 新增 versions[1.0.5] 块（脚本标准产物，非误裁历史版本）；validate-registry OK；路径限定 commit 50ed177 + push 成功。GitHub API 确认远端 version=1.0.5、5 平台 artifact size/sha256 全 OK、versions 块一致（raw CDN 短暂缓存延迟属已知现象）。
