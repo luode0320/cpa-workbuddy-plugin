@@ -1,3 +1,17 @@
+## 1.3.0 (2026-12-13)
+
+### 新增
+
+- **订阅额度查询与面板额度行**：新增 `quota.go` / `quota_panel.go`，走订阅额度与重置卡端点；管理路由 `GET /plugins/doubao-provider/quota` 并行拉取（并发上限 4、跳过禁用账号、单账号失败降级），面板新增额度行与重置时间。
+- **三协议格式（claude / openai / openai-response）**：插件声明三种输入/输出格式，自建 `formats.go` 用 SDK `sdktranslator` 自行翻译请求、响应、流式帧与续接点。
+
+### 变更
+
+- 请求先归一到 OpenAI 形态（`translateRequestToOpenAI`），响应按 `req.Format` 译回客户端格式；续接点由插件从原始请求解析并回填，跨格式流在 `message_stop` / `response.completed` 补写 metadata。
+- 续接点来源按 `OriginalRequest`（主）+ `Payload`（补）逐字段合并，解析错误不再吞；回填先清四个键再写新值。
+- 参数收敛：`translateResponseToClient` / `newStreamTranslator` / `reattachResumePoint` / `splitSSEFrame` 与流式两路径均收敛为结构体入参（≤2 参数）。
+- 涉及文件: formats.go / formats_test.go / executor.go / executor_stream.go / executor_test.go / main.go / go.mod / go.sum / quota.go / quota_panel.go / quota_test.go / quota_panel_test.go / management.go / panel.html / VERSION
+
 ## 1.2.1 (2026-12-12)
 
 ### 变更

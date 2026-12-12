@@ -10,21 +10,12 @@ import (
 )
 
 // 本文件实现 executor 的流式路径。
-//
-// 宿主的 RPC 是「请求/响应」形态而非长连接：流式请求带 stream_id，插件通过
-// host.stream.emit 逐帧回推，最后 host.stream.close 收尾。因此流式路径在
-// 后台 goroutine 里读上游，RPC 立即返回响应头。
 
 // executorExecuteStream 处理流式推理请求。
-//
-// 上游是 SSE 流，插件在后台 goroutine 里边读边转成 OpenAI chunk 推给宿主。
-// RPC 本身立即返回响应头，否则宿主会一直阻塞等不到首帧。
 // [参数] raw: 宿主请求 JSON。
 // [返回] 含响应头的信封 JSON 与错误。
-// 最近修改时间：2026-10-17；改动原因：新增，流式执行入口。
+// 最近修改时间：2026-12-13 01:40:00；改动原因：流式路径接入三协议格式翻译。
 func executorExecuteStream(raw []byte) ([]byte, error) {
-	// 只解一次：decodeExecutorRequest 已经把同一份 raw 解进 pluginapi.ExecutorRequest，
-	// 这里再解一遍只为拿 stream_id，等于把整个请求体（含 StorageJSON）解析两次。
 	req, sa, chat, errDecode := decodeExecutorRequest(raw)
 	if errDecode != nil {
 		return nil, errDecode
@@ -43,18 +34,25 @@ func executorExecuteStream(raw []byte) ([]byte, error) {
 		return nil, errMode
 	}
 
-	// 视频参数在这里归一一次，首轮提示词与确认轮 chat_ability 都从这里取值。
-	// 与 executorExecute 同一套处理：两条路径若各写一份，迟早会分叉。
 	params := normalizeVideoParams(chat.VideoDuration, chat.VideoResolution, chat.VideoRatio)
 	prompt = appendVideoParamHint(prompt, mode, params)
 
 	// 同步收集模式：宿主未提供 stream_id 时一次性返回全部帧。
-	resume := chat.resumePointOf()
+	run := streamRunParams{
+		account:    sa,
+		mode:       mode,
+		resume:     chat.resumePointOf(),
+		video:      params,
+		chat:       chat,
+		prompt:     prompt,
+		translator: newStreamTranslator(newTranslateParams(req, chat)),
+	}
 	if streamID == "" {
-		return collectStreamResponse(sa, mode, resume, params, chat, prompt)
+		return collectStreamResponse(run)
 	}
 
-	go pumpCompletionStream(streamID, sa, mode, resume, params, chat, prompt)
+	run.streamID = streamID
+	go pumpCompletionStream(run)
 	return okEnvelope(streamResponse{Headers: streamHeaders()})
 }
 
@@ -83,12 +81,31 @@ func streamIDOf(raw []byte, req *pluginapi.ExecutorRequest) string {
 	return strings.TrimSpace(probe.StreamID)
 }
 
+// streamRunParams 是流式两条执行路径共用的入参。
+// 最近修改时间：2026-12-13 05:20:00；改动原因：新增，收敛流式执行入参。
+type streamRunParams struct {
+	streamID   string
+	account    *StoredAuth
+	mode       generationMode
+	resume     resumePoint
+	video      videoParams
+	chat       *chatRequest
+	prompt     string
+	translator *streamTranslator
+}
+
 // collectStreamResponse 在无宿主流标识时同步收集全部帧。
-// [参数] sa: 账号；mode: 已解析的生成模式；resume: 会话续接点；chat: 客户端请求；
-// prompt: 折叠后的提示词。
+// [参数] params: 本次执行的入参。
 // [返回] 含帧列表的信封 JSON 与错误。
-// 最近修改时间：2026-11-17 01:40:00；改动原因：新增续接点入参，视频确认轮要靠它续接。
-func collectStreamResponse(sa *StoredAuth, mode generationMode, resume resumePoint, params videoParams, chat *chatRequest, prompt string) ([]byte, error) {
+// 最近修改时间：2026-12-13 05:20:00；改动原因：入参收敛为结构体。
+func collectStreamResponse(run streamRunParams) ([]byte, error) {
+	sa := run.account
+	mode := run.mode
+	resume := run.resume
+	chat := run.chat
+	prompt := run.prompt
+	translator := run.translator
+	params := run.video
 	var chunks []pluginapi.ExecutorStreamChunk
 	first := true
 	res, used, errRun := runWithFailover(sa, time.Duration(currentConfig().StreamTimeoutSeconds)*time.Second, mode, prompt, resume, func(delta string) {
@@ -110,34 +127,43 @@ func collectStreamResponse(sa *StoredAuth, mode generationMode, resume resumePoi
 	}
 	// 终止帧：finish_reason=stop，宿主据此收尾。
 	chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: streamStopFrame(chat.Model, res.resumePointOf())})
+
+	// 1. 先把整条流翻译成客户端格式。
+	chunks = translator.translateChunks(chunks)
+	// 2. 再补终止帧。
+	for _, frame := range translator.finish() {
+		chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: frame})
+	}
 	return okEnvelope(streamResponse{Headers: streamHeaders(), Chunks: chunks})
 }
 
-// pumpCompletionStream 后台读取上游并把每个增量转成 OpenAI chunk 推给宿主。
-//
-// 退出路径必须保证 stream.close 只调一次：宿主流关闭后继续 emit 会报错，
-// 且未关闭的流会让宿主侧资源泄漏。
-// [参数] streamID: 宿主流标识；sa: 账号；mode: 已解析的生成模式；resume: 会话续接点；
-// chat: 客户端请求；prompt: 提示词。
+// pumpCompletionStream 后台读取上游并把每个增量转成客户端格式的帧推给宿主。
+// [参数] params: 本次执行的入参。
 // [返回] 无。
-// 最近修改时间：2026-12-12 23:10:00；改动原因：流式失败透传凭证级错误明细，
-// 让宿主能只冷却被风控的单个账号。
-func pumpCompletionStream(streamID string, sa *StoredAuth, mode generationMode, resume resumePoint, params videoParams, chat *chatRequest, prompt string) {
+// 最近修改时间：2026-12-13 05:20:00；改动原因：入参收敛为结构体。
+func pumpCompletionStream(run streamRunParams) {
+	streamID := run.streamID
+	sa := run.account
+	mode := run.mode
+	resume := run.resume
+	chat := run.chat
+	prompt := run.prompt
+	translator := run.translator
+	params := run.video
 	defer streamClose(streamID)
 
 	first := true
 	res, used, errRun := runWithFailover(sa, time.Duration(currentConfig().StreamTimeoutSeconds)*time.Second, mode, prompt, resume, func(delta string) {
 		payload := streamDelta(chat.Model, delta, first)
 		first = false
-		_ = streamEmit(streamID, payload)
+		translator.emit(streamID, payload)
 	}, params)
 	if errRun != nil {
-		// 把凭证级错误明细一起带给宿主：宿主从 error_detail 读
-		// CredentialScoped 与 RetryAfterSeconds，决定该不该只冷却这个账号。
+		// 错误明细带上凭证级冷却字段。
 		streamEmitErrorDetail(streamID, errRun.Error(), pluginabiErrorOf(errRun))
 		return
 	}
-	// 视频成品只能异步回灌；拉不到就把失败推给客户端，而不是发一个空结局。
+	// 视频成品异步回灌，失败时推给客户端。
 	if errVideo := ensureVideoAsset(used, mode, resume, res); errVideo != nil {
 		streamEmitError(streamID, errVideo.Error())
 		return
@@ -146,13 +172,17 @@ func pumpCompletionStream(streamID string, sa *StoredAuth, mode generationMode, 
 	// 收尾：先补思考内容（若有），再发生成结果，最后发终止帧。
 	if res.Reasoning != "" {
 		if payload, errMarshal := json.Marshal(streamChunk(chat.Model, res.ConversationID, map[string]any{"reasoning_content": res.Reasoning}, "")); errMarshal == nil {
-			_ = streamEmit(streamID, payload)
+			translator.emit(streamID, payload)
 		}
 	}
 	for _, payload := range streamAssetFrames(chat.Model, res.Assets) {
-		_ = streamEmit(streamID, payload)
+		translator.emit(streamID, payload)
 	}
 	if payload := streamStopFrame(chat.Model, res.resumePointOf()); payload != nil {
-		_ = streamEmit(streamID, payload)
+		translator.emit(streamID, payload)
+	}
+	// 终止帧：跨格式下由翻译器生成。
+	for _, frame := range translator.finish() {
+		_ = streamEmit(streamID, frame)
 	}
 }

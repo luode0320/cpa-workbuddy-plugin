@@ -57,6 +57,8 @@ type chatRequest struct {
 	VideoResolution string `json:"video_resolution,omitempty"`
 	// VideoRatio 是画面比例，如 16:9、9:16、auto。
 	VideoRatio string `json:"video_ratio,omitempty"`
+	// openaiBody 是翻译后的 OpenAI 形态请求体原文。
+	openaiBody []byte
 }
 
 // resumePointOf 把客户端带的三个续接字段收敛成续接点。
@@ -84,7 +86,7 @@ func (r *chatRequest) resumePointOf() resumePoint {
 // 最后一步 —— 早于请求体解析拿不到 conversation_id。
 // [参数] raw: 宿主请求 JSON。
 // [返回] 宿主请求、账号、OpenAI 请求与错误。
-// 最近修改时间：2026-11-21 00:18:00；改动原因：新增会话粘性修正，续接请求回钉首轮账号。
+// 最近修改时间：2026-12-13 01:30:00；改动原因：接入三协议格式翻译，请求先归一到 OpenAI 形态。
 func decodeExecutorRequest(raw []byte) (*pluginapi.ExecutorRequest, *StoredAuth, *chatRequest, error) {
 	var req pluginapi.ExecutorRequest
 	if len(raw) > 0 {
@@ -98,9 +100,10 @@ func decodeExecutorRequest(raw []byte) (*pluginapi.ExecutorRequest, *StoredAuth,
 		return nil, nil, nil, errAuth
 	}
 
-	payload := req.Payload
-	if len(payload) == 0 {
-		payload = req.OriginalRequest
+	// 1. 把客户端格式翻译成 OpenAI 形态。
+	payload, errTranslate := translateRequestToOpenAI(&req, resolveClientFormat(&req))
+	if errTranslate != nil {
+		return nil, nil, nil, errTranslate
 	}
 	chat := &chatRequest{}
 	if len(payload) > 0 {
@@ -108,6 +111,8 @@ func decodeExecutorRequest(raw []byte) (*pluginapi.ExecutorRequest, *StoredAuth,
 			return nil, nil, nil, fmt.Errorf("解析请求体失败：%w", errUnmarshal)
 		}
 	}
+	// 翻译后的 OpenAI 形态请求体原文。
+	chat.openaiBody = payload
 	if chat.Model == "" {
 		chat.Model = req.Model
 	}
@@ -115,7 +120,23 @@ func decodeExecutorRequest(raw []byte) (*pluginapi.ExecutorRequest, *StoredAuth,
 		return nil, nil, nil, fmt.Errorf("请求中没有 messages")
 	}
 
-	// 会话粘性：带续接点的请求必须回到首轮那个账号，否则上游认不出上下文。
+	// 2. 续接点逐字段合并：原始请求体优先，载荷补齐缺项。
+	resume, errResume := resumePointFromOriginal(req.OriginalRequest)
+	if errResume != nil {
+		return nil, nil, nil, errResume
+	}
+	if len(req.Payload) > 0 {
+		fromPayload, errPayload := resumePointFromOriginal(req.Payload)
+		if errPayload != nil {
+			return nil, nil, nil, errPayload
+		}
+		resume = mergeResumePoint(resume, fromPayload)
+	}
+	chat.ConversationID = resume.ConversationID
+	chat.SectionID = resume.SectionID
+	chat.LastMessageIndex = resume.MessageIndex
+
+	// 3. 会话粘性：续接请求回钉首轮账号。
 	sa, errSticky := applySessionSticky(sa, chat.resumePointOf())
 	if errSticky != nil {
 		return nil, nil, nil, errSticky
@@ -183,10 +204,10 @@ func resolveGenerationMode(model string) (generationMode, error) {
 
 // executorExecute 处理非流式推理请求。
 // [参数] raw: 宿主请求 JSON。
-// [返回] 含 OpenAI 响应的信封 JSON 与错误。
-// 最近修改时间：2026-10-17；改动原因：新增，非流式执行入口。
+// [返回] 含客户端格式响应的信封 JSON 与错误。
+// 最近修改时间：2026-12-13 01:30:00；改动原因：响应按客户端格式翻译后再返回。
 func executorExecute(raw []byte) ([]byte, error) {
-	_, sa, chat, errDecode := decodeExecutorRequest(raw)
+	req, sa, chat, errDecode := decodeExecutorRequest(raw)
 	if errDecode != nil {
 		return nil, errDecode
 	}
@@ -237,6 +258,17 @@ func executorExecute(raw []byte) ([]byte, error) {
 	body, errMarshal := json.Marshal(resp)
 	if errMarshal != nil {
 		return nil, errMarshal
+	}
+
+	// 翻译成客户端格式并回填续接点。
+	cf := resolveClientFormat(req)
+	if cf.NeedsResponseTranslate {
+		body = translateResponseToClient(newTranslateParams(req, chat), body)
+		body = reattachResumePoint(reattachParams{
+			payload: body,
+			resume:  res.resumePointOf(),
+			format:  cf.Format,
+		})
 	}
 	return okEnvelope(pluginapi.ExecutorResponse{
 		Payload: body,

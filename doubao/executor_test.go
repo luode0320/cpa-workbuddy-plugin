@@ -475,9 +475,6 @@ func TestExecutorExecuteStreamSyncCollect(t *testing.T) {
 }
 
 // TestPumpCompletionStreamEmitsError 校验上游失败时向宿主发送错误信号。
-//
-// 宿主不可用时 streamEmitError 内部静默返回，本用例只验证函数不会 panic 且
-// 错误路径被走到（通过上游返回错误帧）。
 // [参数] t: 测试上下文。
 // [返回] 无。
 // 最近修改时间：2026-10-17；改动原因：新增，流式错误路径覆盖。
@@ -487,11 +484,10 @@ func TestPumpCompletionStreamEmitsError(t *testing.T) {
 	defer cleanup()
 	sa.PhysicalPath = ""
 
-	// 无宿主桥时 emit/close 静默失败，这里只要求不 panic、不阻塞。
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		pumpCompletionStream("test-stream", sa, generationMode{Skill: skillVideoGen, Kind: "video"}, resumePoint{}, normalizeVideoParams(0, "", ""), &chatRequest{Model: "doubao/video"}, "生成一段海浪短视频")
+		pumpCompletionStream(streamRunParams{streamID: "test-stream", account: sa, mode: generationMode{Skill: skillVideoGen, Kind: "video"}, resume: resumePoint{}, video: normalizeVideoParams(0, "", ""), chat: &chatRequest{Model: "doubao/video"}, prompt: "生成一段海浪短视频"})
 	}()
 	select {
 	case <-done:
@@ -501,9 +497,6 @@ func TestPumpCompletionStreamEmitsError(t *testing.T) {
 }
 
 // TestStreamIDOf 校验流标识的取值顺序与容错。
-//
-// stream_id 不在 pluginapi.ExecutorRequest 里，是插件自己的信封字段；为了不再
-// 把整份请求体解析两次，改成「先看 Metadata，再对 raw 做最小解析」。
 // [参数] t: 测试上下文。
 // [返回] 无。
 // 最近修改时间：2026-11-21 13:32:00；改动原因：新增，锁定单次解析后的取值路径。

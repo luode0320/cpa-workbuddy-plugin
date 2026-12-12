@@ -67,7 +67,7 @@ const (
 
 var (
 	// version 当前插件版本号。本地构建兜底值，发布流水线用 -ldflags "-X main.version=<v>" 覆盖。
-	version      = "1.2.1"
+	version      = "1.3.0"
 	hostAPI      *C.cliproxy_host_api
 	hostAPIMu    sync.RWMutex
 	activeConfig atomic.Value
@@ -365,8 +365,8 @@ func doubaoRegistration() registration {
 			AuthProvider:          true,
 			Executor:              true,
 			ExecutorModelScope:    pluginapi.ExecutorModelScopeOAuth,
-			ExecutorInputFormats:  []string{"openai"},
-			ExecutorOutputFormats: []string{"openai"},
+			ExecutorInputFormats:  []string{"openai", "claude", "openai-response"},
+			ExecutorOutputFormats: []string{"openai", "claude", "openai-response"},
 			Scheduler:             true,
 			ManagementAPI:         true,
 			UsagePlugin:           false,
