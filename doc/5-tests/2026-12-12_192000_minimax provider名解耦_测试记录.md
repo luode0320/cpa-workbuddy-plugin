@@ -47,10 +47,11 @@ ok  github.com/luode0320/cpa-workbuddy-plugin/minimax/internal/protocol      0.0
 | `TestRefreshAuthStripsLegacyOAuthBaseURL` | 续期摘掉遗留 base_url；API Key 的 base_url 原样保留；非本插件 provider 属性不动 | PASS |
 | `TestAuthParseAcceptsLegacyProviderRecord` | 旧 `type:"minimax"` / 旧 `provider:"minimax"` / 新旧混用 三种存量形态均 Handled=true 且材料化为新 ProviderID；无关 provider 与无关记录 Handled=false | PASS |
 | `TestExecutorIdentifierAndCountTokens` | executor identifier 等于 ProviderID | PASS |
+| `TestRefreshAuthRewritesLegacyProvider` | 续期把旧 provider 名回写为当前 ProviderID；非本插件 provider 不被改写 | PASS |
 | `TestPublicID` | 对外模型名仍为 `minimax/MiniMax-M3` | PASS |
 
 ## 未验证项（诚实声明）
 
 - **生产行为未验证**：本轮未发布、未热重载、未重启容器。宿主是否如源码推断那样在属性去掉 base_url 后改注册插件 executor，只能在上线后由真实请求证实。
 - **存量凭据重新材料化路径未验证**：`RefreshAuth` 摘除 base_url 依赖宿主在续期时重新材料化属性，生产 4 个账号的实际属性变化未观测。
-- **宿主版本对应关系**：源码判读基于本地 `v8.0.32` 与 `v8.1.17`，生产 commit 为 `a372e61`；此前已逐段比对 `service_executors.go` 语义一致，但 `hasNativeOpenAICompatExecutorConfig` 的 `compat_name` 分支属 v8.1.17 新增，v8.0.32 无此项，不影响本轮判定（本插件不写 `compat_name`）。
+- **宿主版本对应关系**：源码判读基于本地 `v8.0.32` 与 `v8.1.17`，生产 commit 为 `a372e61`；已逐段比对 `service_executors.go` 语义一致。`hasNativeOpenAICompatExecutorConfig` 在 v8.0.32 与 v8.1.17 中都含 `compat_name` 分支，两个版本该项一致（本插件不写 `compat_name`，故不被该分支命中）。

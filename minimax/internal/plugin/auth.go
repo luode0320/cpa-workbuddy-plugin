@@ -230,7 +230,16 @@ func (authProvider) RefreshAuth(_ context.Context, req pluginapi.AuthRefreshRequ
 			attrs = merged
 		}
 	}
-	return pluginapi.AuthRefreshResponse{Auth: pluginapi.AuthData{Provider: req.AuthProvider, ID: req.AuthID, StorageJSON: req.StorageJSON, Metadata: req.Metadata, Attributes: attrs}}, nil
+	// Provider 必须回写为当前 ProviderID。宿主 adapters_executors.go 的 Refresh
+	// 只在插件返回的 Provider 为空时才回填旧值，否则直接采用插件给的值；
+	// 若这里原样透传旧名 "minimax"，续期后凭据的 Provider 仍是旧名，
+	// executorKeyFromAuth 照旧把它路由到原生 openai-compatibility executor。
+	// 非本插件的 provider 一律原样透传，不越界改动别人的凭据。
+	provider := req.AuthProvider
+	if isOwnProvider(provider) {
+		provider = ProviderID
+	}
+	return pluginapi.AuthRefreshResponse{Auth: pluginapi.AuthData{Provider: provider, ID: req.AuthID, StorageJSON: req.StorageJSON, Metadata: req.Metadata, Attributes: attrs}}, nil
 }
 
 // accountLabel is presentation only. A configured name wins, then an existing

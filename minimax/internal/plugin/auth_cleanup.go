@@ -111,7 +111,7 @@ func (m *Manager) cleanupAuthRecords(ctx context.Context, cfg config.Config) err
 	}
 	var failure error
 	for _, entry := range entries {
-		if entry.RuntimeOnly || entry.Provider != "" && entry.Provider != ProviderID || entry.Type != "" && entry.Type != ProviderID {
+		if entry.RuntimeOnly || entry.Provider != "" && !isOwnProvider(entry.Provider) || entry.Type != "" && !isOwnProvider(entry.Type) {
 			continue
 		}
 		if err := m.cleanupAuthFile(ctx, cfg, entry); err != nil {

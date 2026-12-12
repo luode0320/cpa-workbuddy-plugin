@@ -36,6 +36,10 @@
 - `resolveCredential` 与 `resolveExecution` 各有一处等价的 oauth base_url 回填（同一历史补丁的两个落点）→ 两处一并移除，避免留下半套逻辑。
 - `TestOAuthRecordCarriesDerivedBaseURL` / `TestRefreshAuthBackfillsDerivedBaseURL` 断言的是已被证伪的旧结论 → 改写为 `TestOAuthRecordOmitsBaseURL` / `TestRefreshAuthStripsLegacyOAuthBaseURL`，并补充「API Key 记录 base_url 原样保留」「非本插件 provider 不受影响」两条防误伤断言。
 - `TestExecutorIdentifierAndCountTokens` 硬编码 `"identifier":"minimax"` → 改为按 `ProviderID` 拼接，避免以后改名再次漏改。
+- **收口复核发现只改 `ParseAuth` 的兼容不够**：宿主 `adapters_executors.go` 的 `Refresh` 在插件返回 Provider 非空时**直接采用插件值**（空值才回填旧值），若 `RefreshAuth` 原样透传旧名，续期后凭据 `Provider` 仍是 `minimax`，`executorKeyFromAuth` 照旧路由到原生 executor → `RefreshAuth` 增加 Provider 回写为当前 ProviderID，并新增 `TestRefreshAuthRewritesLegacyProvider`。
+- **同批复核发现三处同类严格比较会给存量账号造成可见影响**：`panel.go` 账号列表过滤（旧名账号在面板凭空消失）、`auth_cleanup.go` 清理任务遍历（旧名凭据永不被清理）、`plugin.go` 注册去重（旧名记录不去重，可能重复写凭据）→ 三处统一改用 `isOwnProvider`。
+- `quota.go` 的 `req.Provider != ProviderID` 保持不变：额度查询由宿主按当前 provider 发起，不属于存量文件过滤路径。
+- 修正测试记录中「`compat_name` 分支属 v8.1.17 新增、v8.0.32 无此项」的错误表述：实测 v8.0.32 同函数已含该项，两版本一致。
 
 ## 边界
 

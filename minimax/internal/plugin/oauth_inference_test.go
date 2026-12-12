@@ -185,3 +185,34 @@ func TestRefreshAuthStripsLegacyOAuthBaseURL(t *testing.T) {
 		t.Fatalf("foreign base_url = %q, want it untouched", got)
 	}
 }
+
+// TestRefreshAuthRewritesLegacyProvider 校验续期把旧 provider 名回写为当前
+// ProviderID。
+//
+// 宿主 adapters_executors.go 的 Refresh 只在插件返回 Provider 为空时才回填旧值，
+// 否则直接采用插件给的值（data.Provider = pluginResp.Auth.Provider）。若这里原样
+// 透传旧名 "minimax"，续期后凭据依旧被 executorKeyFromAuth 路由到原生
+// openai-compatibility executor，改 provider 名等于没改。
+func TestRefreshAuthRewritesLegacyProvider(t *testing.T) {
+	p := authProvider{}
+	for _, input := range []string{LegacyProviderID, ProviderID} {
+		refreshed, err := p.RefreshAuth(context.Background(), pluginapi.AuthRefreshRequest{
+			AuthID: "legacy-oauth", AuthProvider: input,
+			Attributes: map[string]string{"region": "cn", "key_type": "oauth"},
+		})
+		if err != nil {
+			t.Fatalf("refresh auth from %q: %v", input, err)
+		}
+		if got := refreshed.Auth.Provider; got != ProviderID {
+			t.Fatalf("refresh from %q returned provider %q, want %q", input, got, ProviderID)
+		}
+	}
+	// 非本插件的 provider 不得被改写。
+	foreign, err := p.RefreshAuth(context.Background(), pluginapi.AuthRefreshRequest{AuthID: "x", AuthProvider: "claude"})
+	if err != nil {
+		t.Fatalf("refresh foreign: %v", err)
+	}
+	if got := foreign.Auth.Provider; got != "claude" {
+		t.Fatalf("foreign provider = %q, want it untouched", got)
+	}
+}

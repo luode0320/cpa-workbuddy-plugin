@@ -485,7 +485,7 @@ func (m *Manager) materializeAuthRecords(ctx context.Context, cfg config.Config)
 		// Before the auth manager is ready, v8 lists disk files without IDs.
 		// Recover identity from those host-reported paths to avoid duplicates
 		// when a credential has a readable filename.
-		if (entry.Provider == ProviderID || entry.Type == ProviderID) && !strings.HasPrefix(entry.ID, authIDPrefix) {
+		if (isOwnProvider(entry.Provider) || isOwnProvider(entry.Type)) && !strings.HasPrefix(entry.ID, authIDPrefix) {
 			// An unreadable record cannot be matched to a key; skip it rather
 			// than fail registration, at worst saving one duplicate record.
 			if key := readAuthRecordKey(entry.Path); key != "" {

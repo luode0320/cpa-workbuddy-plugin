@@ -400,7 +400,9 @@ func (m *Manager) minimaxAuthEntries(ctx context.Context) ([]pluginapi.HostAuthF
 	}
 	out := make([]pluginapi.HostAuthFileEntry, 0, len(entries))
 	for _, entry := range entries {
-		if entry.Provider != ProviderID && entry.Type != ProviderID {
+		// 面板必须同时认旧 provider 名：存量凭据文件里仍是 type:"minimax"，
+		// 只按当前 ProviderID 过滤会让这些账号在面板上凭空消失。
+		if !isOwnProvider(entry.Provider) && !isOwnProvider(entry.Type) {
 			continue
 		}
 		out = append(out, entry)
