@@ -52,18 +52,6 @@ func buildLoginURL(cfg featureConfig, port int, secret string) string {
 		cfg.upstreamBase(), port, cfg.appID(), urlQueryEscape(secret))
 }
 
-// handlePollLogin 拒绝宿主通用「添加账号」轮询入口。
-//
-// 授权改由插件面板发起与轮询（/v0/management/plugins/deveco-provider/login/*），
-// 这里没有可用的 loopback 会话，直接返回明确引导而不是误导性的 unknown state。
-//
-// [参数] raw 宿主请求字节。
-// [返回] []byte 回包字节；error 引导信息。
-// 最近修改时间：2026-12-13 08:50:00；改动原因：原生轮询入口改为面板引导。
-func handlePollLogin(raw []byte) ([]byte, error) {
-	return nil, fmt.Errorf("DevEco 授权请在管理中心 → DevEco 面板完成并提交 tempToken")
-}
-
 // handleRefreshAuth 用已存的 jwtToken 续期 accessToken。
 //
 // [参数] raw 宿主请求字节。

@@ -184,17 +184,14 @@ button:disabled{opacity:.5;cursor:default}
     <span class="meta" id="svtime"></span>
   </div>
   <div id="loginBox" class="card login-box" style="display:none">
-    <h2 style="font-size:14px;margin:0 0 6px">手动回调授权 <span class="badge stat" id="loginPhase">进行中</span></h2>
-    <div class="hint">在新标签打开下面的华为授权链接并登录；浏览器最后会跳到一个打不开的本地地址，这是正常现象：</div>
-    <div style="margin:6px 0"><a class="lnk" id="loginUrl" href="#" target="_blank" rel="noopener noreferrer"></a></div>
+    <h2 style="font-size:14px;margin:0 0 6px">书签一键授权 <span class="badge stat" id="loginPhase">进行中</span></h2>
+    <div class="hint">已打开授权引导页。按下面三步操作，账号会自动出现在本面板：</div>
     <ol class="steps">
-      <li>在华为页面完成登录后，按 F12 打开开发者工具，切到 Network（网络）面板，并勾选 Preserve log。</li>
-      <li>找到名为 <code>temptoken</code> 的请求，在 Response（响应）里复制 <code>tempToken</code> 的值；或在失败的 <code>callback</code> 请求 Payload / Form Data 里复制。</li>
-      <li>把复制到的 <code>tempToken</code>（或整段回调参数）粘贴到下方，点「完成登录」。</li>
-      <li>授权成功后账号会自动出现在下方列表中。</li>
+      <li>在刚打开的引导页里，把「DevEco 一键授权」按钮拖到浏览器书签栏（只需做一次）。</li>
+      <li>在引导页点「打开华为授权页」并完成华为账号登录。</li>
+      <li>登录完成后确认地址栏是 <code>cn.devecostudio.huawei.com/console</code>（不是 CAS 登录页），再点一下书签栏里的「DevEco 一键授权」，页面会自动跳回完成授权。</li>
     </ol>
-    <textarea id="loginCallback" placeholder="粘贴 tempToken 或完整回调参数" style="width:100%;box-sizing:border-box;min-height:64px;border:1px solid var(--border);border-radius:8px;padding:8px;font-family:monospace;font-size:12px;background:var(--input-bg);color:var(--fg)"></textarea>
-    <div style="margin-top:8px"><button id="loginSubmitBtn" onclick="submitCallback()">完成登录</button></div>
+    <div style="margin:6px 0"><a class="lnk" id="loginUrl" href="#" target="_blank" rel="noopener noreferrer">重新打开引导页</a></div>
   </div>
   <div id="summary" class="summary" style="display:none"></div>
   <div class="grid" id="grid"><div class="loading">加载中…</div></div>
@@ -476,7 +473,6 @@ async function startLogin(){
     const box=document.getElementById("loginBox");
     const link=document.getElementById("loginUrl");
     link.href=d.url;link.textContent=d.url;
-    document.getElementById("loginCallback").value="";
     document.getElementById("loginPhase").textContent="进行中";
     box.style.display="block";
     try{window.open(d.url,"_blank","noopener,noreferrer")}catch(e){}
@@ -514,20 +510,6 @@ function pollLogin(){
     }
   };
   tick();
-}
-
-async function submitCallback(){
-  const val=(document.getElementById("loginCallback").value||"").trim();
-  if(!val){toast("提交失败","err","请先粘贴 tempToken");return}
-  if(!loginState){toast("提交失败","err","授权会话已失效，请重新发起登录");return}
-  const btn=document.getElementById("loginSubmitBtn");
-  busy(btn,true,"提交中…");
-  try{
-    const d=await api("/login/submit",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({state:loginState,callback:val})});
-    if(d.error||d.ok===false)throw new Error(d.error||"提交失败");
-    toast("票据已提交","ok","正在换取凭据…");
-  }catch(e){toast("提交失败","err",e&&e.message?e.message:String(e))}
-  finally{busy(btn,false)}
 }
 
 function stopLoginPolling(){

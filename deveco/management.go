@@ -32,9 +32,8 @@ func managementRegistration() pluginapi.ManagementRegistrationResponse {
 			{Method: http.MethodPost, Path: base + "/refresh", Description: "强制刷新全部账号的配额与令牌状态。"},
 			{Method: http.MethodGet, Path: base + "/models", Description: "某账号可用模型列表（auth_index 查询参数）。"},
 			{Method: http.MethodPost, Path: base + "/test-active", Description: "对某账号的指定模型发起一次最小推理探测（body: {auth_index, model}）。"},
-			{Method: http.MethodPost, Path: base + "/login/start", Description: "发起 DevEco 浏览器授权登录，返回授权页地址与轮询 state。"},
-			{Method: http.MethodGet, Path: base + "/login/poll", Description: "轮询 DevEco 授权登录结果，成功后落盘账号（query: state）。"},
-			{Method: http.MethodPost, Path: base + "/login/submit", Description: "提交从华为页面复制的 tempToken 回调（body: {state, callback}）。"},
+			{Method: http.MethodPost, Path: base + "/login/start", Description: "发起书签授权，返回引导页地址与轮询 state。"},
+			{Method: http.MethodGet, Path: base + "/login/poll", Description: "轮询书签授权结果，成功后落盘账号（query: state）。"},
 			{Method: http.MethodPost, Path: base + "/delete", Description: "删除一个账号及其认证文件（body: {auth_index}）。"},
 			{Method: http.MethodGet, Path: base + "/export", Description: "导出全部账号为 JSON 备份文件。"},
 			{Method: http.MethodGet, Path: base + "/export/zip", Description: "导出全部账号为 ZIP（每账号一个 JSON）。"},
@@ -42,6 +41,8 @@ func managementRegistration() pluginapi.ManagementRegistrationResponse {
 		},
 		Resources: []pluginapi.ResourceRoute{
 			{Path: resourcePath, Menu: menuLabel, Description: "DevEco Code 面板：账号授权登录、配额、模型与数据导入导出。"},
+			{Path: "/login", Description: "书签授权引导页：安装一次授权书签，之后在华为页面点一下即可完成授权。"},
+			{Path: bridgeCallbackPath, Description: "书签授权回调页：接收 tempToken 并换票落盘（免管理密钥）。"},
 		},
 	}
 }
@@ -50,19 +51,26 @@ func managementRegistration() pluginapi.ManagementRegistrationResponse {
 //
 // [参数] raw 宿主请求字节。
 // [返回] []byte 回包字节；error 处理失败原因。
-// 最近修改时间：2026-12-13 08:25:00；改动原因：手动回调登录提交分派，移除桥接资源路由。
+// 最近修改时间：2026-12-13 10:00:00；改动原因：书签授权资源路由与回调分派。
 func handleManagement(raw []byte) ([]byte, error) {
 	var req pluginapi.ManagementRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return nil, err
 	}
 	path := strings.TrimRight(req.Path, "/")
+	rememberPublicOrigin(req.Headers)
 
 	// 浏览器资源页不鉴权：页面是静态 HTML，不含任何凭据；
 	// 所有数据都走带鉴权的 management 前缀。
 	resPrefix := "/v0/resource/plugins/" + providerName
 	if req.Method == http.MethodGet && strings.HasPrefix(path, resPrefix) {
 		sub := strings.TrimPrefix(path, resPrefix)
+		if sub == "/login" {
+			return okEnvelope(handleLoginBridge(req.Query.Get("state")))
+		}
+		if sub == bridgeCallbackPath {
+			return okEnvelope(handleLoginCallback(req))
+		}
 		return okEnvelope(mgmtHTMLResponse(servePanel(sub)))
 	}
 
@@ -80,8 +88,6 @@ func handleManagement(raw []byte) ([]byte, error) {
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, handlePanelLoginStart()))
 	case req.Method == http.MethodGet && path == base+"/login/poll":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, handlePanelLoginPoll(req)))
-	case req.Method == http.MethodPost && path == base+"/login/submit":
-		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleManualSubmit(req)))
 	case req.Method == http.MethodPost && path == base+"/delete":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleDeleteAuth(req)))
 	case req.Method == http.MethodGet && path == base+"/export":

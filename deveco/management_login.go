@@ -4,36 +4,55 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
 
-// handlePanelLoginStart 从面板发起一次手动回调授权登录。
+// handlePanelLoginStart 从面板发起一次书签授权登录。
 //
 // [参数] 无。
-// [返回] map[string]any 授权页地址与轮询键。
-// 最近修改时间：2026-12-13 08:25:00；改动原因：改用手动提交 tempToken 完成授权。
+// [返回] map[string]any 引导页地址与轮询键。
+// 最近修改时间：2026-12-13 10:00:00；改动原因：面板授权改用书签一键授权。
 func handlePanelLoginStart() map[string]any {
-	return manualStartResponse()
+	state := newBridgeSession()
+	return map[string]any{
+		"ok":         true,
+		"url":        bridgeURL(state, ""),
+		"state":      state,
+		"expires_at": time.Now().Add(bridgeTTL).UTC().Format("2006-01-02T15:04:05Z"),
+	}
 }
 
-// handlePanelLoginPoll 轮询手动回调授权结果，成功后落盘。
+// handlePanelLoginPoll 轮询书签授权结果，成功后落盘。
 //
 // [参数] req 管理请求（state 取自 query 或 body）。
 // [返回] map[string]any 轮询状态。
-// 最近修改时间：2026-12-13 08:25:00；改动原因：轮询手动回调会话并落盘。
+// 最近修改时间：2026-12-13 10:00:00；改动原因：面板轮询书签授权会话。
 func handlePanelLoginPoll(req pluginapi.ManagementRequest) map[string]any {
 	state := loginStateFromRequest(req)
 	if state == "" {
 		return map[string]any{"status": "error", "error": "missing state"}
 	}
-	return manualPollResult(state)
+	result := bridgePoll(state)
+	if !result.ok {
+		return map[string]any{"status": "error", "error": "登录会话不存在或已过期"}
+	}
+	if result.auth == nil {
+		message := "等待在华为 DevEco 页面点击授权书签"
+		if last := bridgeLastError(state); last != "" {
+			message = "上次尝试失败：" + last
+		}
+		return map[string]any{"status": "pending", "message": message}
+	}
+	consumeBridgeSession(state)
+	return map[string]any{"status": "success", "saved": result.auth.FileName}
 }
 
 // loginStateFromRequest 取出轮询用的 state。
 //
 // [参数] req 管理请求。
-// [返回] string：state，缺失时为空串。
+// [返回] string state，缺失时为空串。
 // 最近修改时间：2026-12-13 06:50:00；改动原因：新增面板驱动的授权登录轮询。
 func loginStateFromRequest(req pluginapi.ManagementRequest) string {
 	if v := strings.TrimSpace(req.Query.Get("state")); v != "" {
