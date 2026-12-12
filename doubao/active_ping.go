@@ -26,12 +26,7 @@ const activeTestTimeout = 20 * time.Second
 
 // testPingPromptsByKind 是按能力分组的测试提示词池。
 //
-// 不能再用「你好」这类对话提示词：本插件只做生视频，发对话提示词上游会用一段
-// 文字作答，账号看似活跃、实际一段片子也出不来（2026-11-17 决定收紧）。
-// 所以每种能力配一组真的要求出产物的短提示词。
-//
-// 池子里放多条是为了轮换：同一账号反复发送相同提示词会建出一串内容一致的会话，
-// 上游按内容重复度判定异常并触发风控（2026-11-16 用户明确要求）。
+// 池子里放多条是为了轮换，避免同一账号反复使用同一条提示词。
 var testPingPromptsByKind = map[string][]string{
 	"video": {
 		"生成一段海浪拍打礁石的短视频",
@@ -40,13 +35,17 @@ var testPingPromptsByKind = map[string][]string{
 		"生成一段云在天空飘动的短视频",
 		"生成一段蜡烛燃烧的短视频",
 	},
+	"text": {
+		"用一句话说明今天星期几",
+		"请计算 17 乘以 23 的结果",
+		"用一句话解释什么是光合作用",
+		"请列出三种常见的编程语言",
+		"用一句话描述水的三态变化",
+	},
 }
 
 // testPingFallbackKind 是能力未知时使用的提示词组。
-//
-// 目录里只剩 video 一种能力，走到这里说明调用方传了未注册的 Kind；用视频提示词
-// 至少还能验证「账号能不能出产物」，比退回对话提示词有意义。
-const testPingFallbackKind = "video"
+const testPingFallbackKind = "text"
 
 // testPingCounters 是各能力提示词池的轮换游标。
 //
@@ -60,11 +59,11 @@ var testPingCounters sync.Map
 //
 // 取模用原子计数而不是时间：Windows 时钟精度约 15.6ms，纳秒值的低位在连续
 // 调用里不变，时间取模会稳定落在同一条上（2026-11-16 实测 32 次只取到 1 条）。
-// [参数] kind: 能力类型（video）。
+// [参数] kind: 能力类型（video / text）。
 // [返回] 一条短提示词。
-// 最近修改时间：2026-11-17 22:30:00；改动原因：改为按能力分池取词。
+// 最近修改时间：2026-12-13 03:50:00；改动原因：新增文本提示词组，回退能力改为 text。
 func testPingPromptFor(kind string) string {
-	// 1. 能力未知时回落到视频池，保证永远能取到一条出产物的提示词。
+	// 1. 能力未知时回落到文本池，保证永远能取到一条提示词。
 	prompts, ok := testPingPromptsByKind[kind]
 	if !ok || len(prompts) == 0 {
 		prompts = testPingPromptsByKind[testPingFallbackKind]
@@ -253,19 +252,12 @@ func findAccountForTest(authIndex string) (*StoredAuth, error) {
 
 // runActiveTest 对指定账号发起一次真实生成，给出可用性结论。
 //
-// 判据只能是「会话建起来了」：视频是两段式，首轮只回参数确认文本，产物要等确认
-// 轮之后异步回灌，首轮永远不会有产物帧。会话 id 是首轮能拿到的最强证据，文案
-// 必须写清楚它证明不了「一定能出片」。
-//
-// 不能「见文本即停」：上游先由模型说一段话再建会话，见文本就关闭流会永远读不到
-// ACK。2026-11-17 生产实测：旧实现 2.2 秒就判失败，而同账号走正式链路真的出了图
-// ——典型的假阴性。
-//
+// 视频按「会话建起来了」判定，文本按「实际返回结果」判定。
 // 成功判定不能只看「流里有字节」：上游在 HTTP 200 下用 STREAM_ERROR 帧表达
 // 额度耗尽/限流，只看首包会把死号判成活跃。故必须解析帧语义，错误帧立即失败。
 // [参数] sa: 账号；model: 客户端模型名。
 // [返回] 测试结果。
-// 最近修改时间：2026-11-18 22:50:00；改动原因：图片能力删除，判据只剩首轮会话。
+// 最近修改时间：2026-12-13 03:50:00；改动原因：按能力分流提示词、判据与文案。
 func runActiveTest(sa *StoredAuth, model string) map[string]any {
 	// 1. 严格解析模型名：未命中别名直接失败，避免静默替换模型后给出假结论。
 	mode, alias, ok := testModeForModel(model)
@@ -276,9 +268,10 @@ func runActiveTest(sa *StoredAuth, model string) map[string]any {
 		}
 	}
 	model = modelIDPrefix + alias.ID
+	isVideo := mode.Kind == "video"
 
 	start := time.Now()
-	// 提示词按能力取：发对话提示词回来一段文字，测不出「账号能不能出产物」。
+	// 提示词按能力取，避免用视频任务去测文本模型。
 	body := buildCompletionRequest(sa, testPingPromptFor(mode.Kind), mode, "", "", 0, true)
 
 	ctx, cancel := context.WithTimeout(context.Background(), activeTestTimeout)
@@ -326,13 +319,8 @@ func runActiveTest(sa *StoredAuth, model string) map[string]any {
 		return map[string]any{"error": fmt.Sprintf("测试失败（模型: %s）：%v", model, errStream), "model": model}
 	}
 
-	// 2. 首轮通路判据：首轮不产生产物，只验证会话建起来了。
-	//    这条判据证明不了「一定能出片」：上游也可能先建会话、再用一段文本拒答
-	//    （2026-11-17 生产多次实测到该形态），仅凭会话 id 无法区分。所以成功文案
-	//    必须写明这只是首轮通路，出片要等确认轮。
-	if !sawResume {
-		// 能出字但没建会话是最容易误判的一态：账号完全可用，只是没被投放视频能力、
-		// 或额度耗尽。文案必须把这两种可能摆明了，不能笼统说「不可用」。
+	// 2. 视频按会话通路判定，文本按实际输出判定。
+	if isVideo && !sawResume {
 		if sawText {
 			return map[string]any{
 				"error": fmt.Sprintf("测试失败（模型: %s）：账号能正常出字，但上游没有建立会话（可能未投放视频能力或额度已用尽）", model),
@@ -341,10 +329,14 @@ func runActiveTest(sa *StoredAuth, model string) map[string]any {
 		}
 		return map[string]any{"error": fmt.Sprintf("测试失败（模型: %s）：上游没有返回任何输出", model), "model": model}
 	}
+	if !isVideo && !sawText {
+		return map[string]any{"error": fmt.Sprintf("测试失败（模型: %s）：上游没有返回任何输出", model), "model": model}
+	}
 
 	log.Printf("[doubao] manual active test success for %s with model %s (took %v)", sa.AuthID, model, elapsed)
-	message := fmt.Sprintf("首轮通路正常 (模型: %s, 能力: %s, 耗时: %v)：视频两段式首轮只回参数确认，能否真出片要带会话续接点再发确认轮",
-		model, mode.Kind, elapsed)
+	message := activeTestSuccessMessage(activeTestMessageParams{
+		Model: model, Kind: mode.Kind, Elapsed: elapsed, IsVideo: isVideo,
+	})
 	// 只追加「有意义」的预览：上游常在参数确认前后补一个句号或空白，直接拼会得到
 	// 「…耗时 15.1s）：。」这种尾巴（2026-11-17 真机复验实测到）。
 	if p := meaningfulPreview(preview); p != "" {
@@ -356,6 +348,26 @@ func runActiveTest(sa *StoredAuth, model string) map[string]any {
 		"elapsed": elapsed.String(),
 		"message": message,
 	}
+}
+
+// activeTestMessageParams 是测试结果文案的构造入参。
+type activeTestMessageParams struct {
+	Model   string
+	Kind    string
+	Elapsed time.Duration
+	IsVideo bool
+}
+
+// activeTestSuccessMessage 按能力生成测试结果文案。
+// [参数] p: 文案入参。
+// [返回] 结果文案。
+// 最近修改时间：2026-12-13 03:50:00；改动原因：新增，视频与文本分别给出对应文案。
+func activeTestSuccessMessage(p activeTestMessageParams) string {
+	if p.IsVideo {
+		return fmt.Sprintf("首轮通路正常 (模型: %s, 能力: %s, 耗时: %v)：视频两段式首轮只回参数确认，能否真出片要带会话续接点再发确认轮",
+			p.Model, p.Kind, p.Elapsed)
+	}
+	return fmt.Sprintf("测试成功 (模型: %s, 能力: %s, 耗时: %v)：模型已正常返回结果", p.Model, p.Kind, p.Elapsed)
 }
 
 // activeTestOutput 判断一帧是否携带可证明「账号能出字」的输出。

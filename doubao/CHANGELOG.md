@@ -1,3 +1,10 @@
+## 1.3.1 (2026-12-13)
+
+### 修复
+
+- **推理模型测试误用视频文案**：面板「测试模型」选工作模式推理模型（如 `doubao/deepseek-v4-flash`，能力 text）时，结果曾固定出现「视频两段式首轮只回参数确认，能否真出片」等视频文案，且被套用视频专用的会话 ACK 判据。按能力分流测试链路：新增 text 提示词组、文本按实际输出判定、文案按能力生成；`testModeForModel` 改为复用 `modeForModel`，让工作模式测试命中真实模型配置。
+- 涉及文件: active_ping.go / active_ping_prompt_test.go / active_ping_work_model_test.go / models.go / panel.html / VERSION / main.go / CHANGELOG.md
+
 ## 1.3.0 (2026-12-13)
 
 ### 新增

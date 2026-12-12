@@ -476,13 +476,17 @@ func modelInfoForAlias(alias modelAlias) pluginapi.ModelInfo {
 // 静默替换模型会让结论失去意义。
 // [参数] requested: 客户端模型名。
 // [返回] 生成模式、命中的别名与是否命中。
-// 最近修改时间：2026-11-14 16:05:00；改动原因：新增，活跃测试严格解析模型名。
+// 最近修改时间：2026-12-13 03:50:00；改动原因：工作模式测试改为复用 modeForModel，命中真实模型字段。
 func testModeForModel(requested string) (generationMode, modelAlias, bool) {
 	alias, ok := aliasForTestModel(requested)
 	if !ok {
 		return generationMode{}, modelAlias{}, false
 	}
-	return modeForAlias(alias), alias, true
+	mode, ok := modeForModel(requested)
+	if !ok {
+		return generationMode{}, modelAlias{}, false
+	}
+	return mode, alias, true
 }
 
 // filterExcludedModels 剔除宿主 oauth-excluded-models 中为本插件列出的模型。

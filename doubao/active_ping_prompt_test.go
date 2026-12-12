@@ -1,8 +1,5 @@
 // 校验测试提示词按能力分组且能轮换。
 //
-// 依据（2026-11-18）：本插件只做生视频，原来那套「你好 / 今天几号」的对话提示词会
-// 让上游用文字作答，账号看似活跃、实际一段片子也出不来。
-//
 // 依据（2026-11-16）：用户明确要求「不要频繁用相同的提示词测试新会话，会出现风控的」，
 // 面板测试与探活每次都发同一句「hi」会被上游按内容重复度判定异常。
 package main
@@ -15,10 +12,10 @@ import (
 // TestTestPingPromptRotates 校验提示词池非空、不重复、能轮换。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-11-18 23:10:00；改动原因：图片能力删除，只剩生视频一个池。
+// 最近修改时间：2026-12-13 03:50:00；改动原因：提示词池扩为视频与文本两组。
 func TestTestPingPromptRotates(t *testing.T) {
-	if len(testPingPromptsByKind) != 1 {
-		t.Fatalf("提示词池只应有生视频一组，实际 %d 组", len(testPingPromptsByKind))
+	if len(testPingPromptsByKind) != 2 {
+		t.Fatalf("提示词池应有生视频与文本两组，实际 %d 组", len(testPingPromptsByKind))
 	}
 	for kind, prompts := range testPingPromptsByKind {
 		if len(prompts) < 2 {
@@ -45,14 +42,19 @@ func TestTestPingPromptRotates(t *testing.T) {
 		}
 	}
 
-	// 2. 提示词必须是「生成一段…」，不能用对话式提问：后者只会换来一段文字。
-	for _, prompt := range testPingPromptsByKind[testPingFallbackKind] {
+	// 2. 视频提示词必须是「生成一段…」，文本提示词只需非空。
+	for _, prompt := range testPingPromptsByKind["video"] {
 		if !strings.HasPrefix(prompt, "生成") {
 			t.Errorf("生视频提示词必须描述生成任务，实际 %q", prompt)
 		}
 	}
+	for _, prompt := range testPingPromptsByKind["text"] {
+		if strings.TrimSpace(prompt) == "" {
+			t.Error("文本提示词不能为空串")
+		}
+	}
 
-	// 3. 能力未知时回落到生视频池，绝不能返回空串。
+	// 3. 能力未知时回落到文本池，绝不能返回空串。
 	if got := testPingPromptFor("unknown-kind"); got == "" {
 		t.Error("未知能力必须回落到可用提示词，实际空串")
 	}
