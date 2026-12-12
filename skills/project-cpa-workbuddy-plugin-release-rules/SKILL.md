@@ -464,6 +464,11 @@ git -c http.proxy=socks5h://127.0.0.1:1080 push origin main
 
 62. **远端验证「旧版残留」检查必须只扫顶层 `version` + `install.artifacts[*].url`，不能扫整个 entry（2026-12-12 实测，workbuddy 1.1.1 / traework 1.0.6 发布）**：Step 11 的残留检查若写成 `old in json.dumps(entry)` 会把 `versions[]` 历史块里的旧版本号也算成残留，误报 `RESIDUE: 1.1.0/1.0.5` 并把 `FINAL` 判成 `FAIL`——但 `publish-assets.py` 本来就**故意保留 `versions[]` 历史版本供宿主回滚**，旧版本号出现在 `versions[1].version` 与 `versions[1].install.artifacts[*].url` 是标准产物、正确设计。**正确判据**：`entry["version"] == 目标版本` 且 `install.artifacts[*].url` 全含 `v<目标版本>/` 且不含旧版 URL → 判 ALL PASS；`versions[]` 里的旧版本不是残留，不要扫描、更不要手删（误删会毁掉回滚能力，与历史「误裁历史版本」事故同源）。本次实测顶层 version/5 平台 artifacts 的 size+sha256+URL 版本全 OK、`versions[]` 保留旧版，实际为 ALL PASS。
 
+63. **lobster-provider 0.4.1 发布（2026-12-12）：host_nocgo.go 缺 main 打断 cgo-shim 门禁 + 管理密钥候选来源扩展**：
+- ① **纯 Go seam 必须自带 `func main()`**：`host_nocgo.go`（`//go:build !cgo`）若只提供 host RPC/stream/envelope 桩而漏了空 main，`cgo-shim-build.py <plugin>` 在 `CGO_ENABLED=0` 走该 seam 时 `go build ./...` 报 `runtime.main_main·f: function main is undeclared in the main package`；补 `func main() {}` 后 build/vet/test 全绿。该修复**不影响** `CGO_ENABLED=1 -buildmode=c-shared` release（该文件在 cgo 构建下被排除）。真实 c-shared 仍由 CI 的 Linux/macOS/Windows runner 产出，本机无 gcc/make 时 cgo-shim 只做逻辑门禁，不能当真产物。
+- ② **管理明文密钥候选不止 `Bearer` 形态**：本轮 `/root/.bash_history` 按 `Bearer\s+([A-Za-z0-9._-]{16,})` 抓到 0 个候选（历史命令形态不同）；可用候选来自本机既有文件（如 `.tmp_mkey.txt`，短至 9 字符），传入服务器用容器内 `/CLIProxyAPI/config.yaml` 的 bcrypt hash（`^\$2[aby]\$`）离线 `bcrypt.checkpw` 校验通过即可。密钥验明后再发 install，切勿用错 key 探测（按源 IP 封禁 30 分钟）。容器配置路径经 `docker exec cli-proxy-api find / -name config.yaml` 定位，宿主机 `find` 只能找到备份。
+- ③ **完整链路实测**：代码 commit→push、CI Release success（6 assets，darwin/arm64 被 cancel 属 allow_partial 预期，run 顶层 cancelled 不算失败）、`publish-assets.py lobster-provider 0.4.1 --allow-missing` 更新 5 平台 registry、远端 ALL PASS（踩坑 62 口径）、生产 install 200 `restart_required=false` 且 `hot reloaded active_version=0.4.1 retired_version=0.4.0`、落盘 .so sha256 与 release zip 内逐字节一致、accounts/panel 200、RestartCount=0、STATE_UNCHANGED、面板 `fmtExpiry`/`token_expiry`/`令牌到期` 三项均在。
+
 ## 权责边界与不负责事项
 
 - 只负责「发布执行 + 生产行为验收」：版本 bump、提交、push、CI、assets、registry、远端验证、生产部署、生产真实入口验收

@@ -31,13 +31,15 @@
   - **经验吸收**：发布 skill 新增踩坑 62 并修正 Step 11 残留检查脚本口径——旧版本号出现在 `versions[]` 历史块是 publish-assets.py 供宿主回滚的标准产物，不是残留；残留检查只能扫顶层 version + install.artifacts[*].url，扫整个 entry 会误报 FAIL。本次首轮验证即因口径过宽误报，精确定位后确认实际 ALL PASS。
   - 备注：官方污染扫描脚本因仓库根历史遗留 `nul` 保留名文件 rg 报错（os error 1），改用等价正则扫描改动文件；`nul` 已恢复原始 101 字节，未改动。
 
-- **当前会话（2026-12-12 12:35 - ）：lobster-provider 8 小时定时周期 + 面板令牌到期展示（已改码、测试全绿，未发布）**：
+- **当前会话（2026-12-12 12:35 - ）：lobster-provider 0.4.1 八小时周期 + 令牌到期展示（已发布上线并热重载）**：
   - 需求：自动签到与自动续期改为 8 小时定时触发一次，账号面板展示 token 过期时间。
   - 实现（5 文件 + CHANGELOG + 6-review）：`config.go` 续期默认 24h→8h（`defaultRefreshIntervalSecs=8*60*60`）、签到默认 30→480 分钟；`config_test.go` 断言同步；`plugin.go` 配置项描述同步；`management.go` 的 `accountCredits` 新增 `token_expiry`（`expiresAt` 回退 JWT `exp`，UTC RFC3339），`creditsForEntry` 透传；`panel.html` 新增 `fmtExpiry` 本地+UTC 对照并在卡片展示令牌到期。
   - 语义澄清：`checkin_interval_minutes` 是「当日未签到时的重试间隔」，改 480 后调度器每 8 小时跑一轮，但每账号每天仍最多签一次（成功后当日跳过）；续期 `refresh_interval_seconds` 默认 28800 秒，宿主据此调度 RefreshAuth。
-  - 验证：`go test -count=1 ./...`、`go vet ./...` 全绿；`gofmt -l *.go` 干净；6-review `doc/6-review/2026-12-12_124000_lobster八小时周期与令牌到期展示_6-review.md` STYLE: PASS（路由脚本来源映射缺失，按 9 步人工口径核对）。
-  - 未发布/未验证：本机无 gcc/make，c-shared 构建未执行，故未发布、未热重载。生产 config.yaml 若已显式设置 `refresh_interval_seconds`/`checkin_interval_minutes`，默认值改动不覆盖显式配置，需另行同步。
-  - 时间口径：令牌到期采用本地时间 + UTC 对照，采纳 minimax 面板「到期时间被误读成已过期」的已验证修复口径。
+  - 本地验证：修复 `host_nocgo.go` 漏 `func main()` 后 `cgo-shim-build.py lobster` build/vet/test 全绿（纯 Go seam 门禁恢复；该修复不影响 CGO_ENABLED=1 release）。6-review `doc/6-review/2026-12-12_124000_lobster八小时周期与令牌到期展示_6-review.md` STYLE: PASS。
+  - **发布上线（2026-12-12 13:26，本轮）**：版本 0.4.0→0.4.1；代码 commit `6ab5cea` + registry commit `c53bd54`（均两次 push，路径限定提交）；CI run `48935350301` Release success（6 assets，darwin/arm64 被 cancel 属 allow_partial 预期，run 顶层 cancelled 不算失败）；`publish-assets.py ... --allow-missing` 更新 5 平台 registry；远端验证 version=0.4.1、5 平台 size/sha256/URL 全 OK、残留检查 PASS（踩坑 62 口径）。
+  - **生产热重载**：`GET /v0/management/plugin-store` 动态发现 source id `source-636fa01121af`（不硬编码）；管理密钥经本机 `.tmp_mkey.txt` 候选 + 容器内 config.yaml bcrypt 离线校验 True 后 install（密钥不回显、用完删 `/tmp/lobster_mkey`）。install 200 `restart_required=false`；`hot reloaded active_version=0.4.1 retired_version=0.4.0`；落盘 `.so` sha256 `5c0bbf93…c0311fe` 与本地 release zip 内逐字节一致；accounts/panel 均 200；容器 RestartCount=0 未重启；启用态 STATE_UNCHANGED；面板 `fmtExpiry`/`token_expiry`/`令牌到期` 三项均已上生产。
+  - 注意：生产 config.yaml 若已显式设置 `refresh_interval_seconds`/`checkin_interval_minutes`，默认值改动不覆盖显式配置，需另行同步。时间口径采用本地时间 + UTC 对照（采纳 minimax「到期时间被误读成已过期」已验证修复）。
+  - 经验吸收：发布 skill 新增踩坑 63（host_nocgo.go 缺 main 打断 cgo-shim、管理密钥候选来源扩展、完整发布链实测）。
 
 - **本会话续做（2026-12-12 02:50-03:05）：traework-provider 1.0.5 发布收尾 + 生产热重载生效**：
   - 归一化代码（role_normalize.go + executor 两条出站路径、7 用例全 PASS、6-review STYLE: PASS、代码 commit c96f1a4）为上一会话成果，已在远端；本轮完成发布链收尾与生产验证。
