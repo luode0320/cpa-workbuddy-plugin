@@ -119,6 +119,7 @@ type traeAccountView struct {
 	Label         string       `json:"label,omitempty"`
 	Name          string       `json:"name,omitempty"`
 	UID           string       `json:"uid"`
+	ExpiredAt     string       `json:"expired_at,omitempty"` // token 过期时间 (RFC3339)，来自 credential.expiredAt
 	Remain        int64        `json:"remain"`
 	Credits       *traeCredits `json:"credits,omitempty"`
 	Exhausted     bool         `json:"exhausted"`

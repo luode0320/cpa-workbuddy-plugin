@@ -450,6 +450,13 @@ function api(path, opts){
   });
 }
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+// 统一北京时间展示：RFC3339/ISO 输入 → "YYYY-MM-DD HH:mm:ss"（Asia/Shanghai）。
+function fmtCST(s){
+  if(!s) return "";
+  const d=new Date(s);
+  if(isNaN(d.getTime())) return String(s);
+  return d.toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}).replaceAll("/","-");
+}
 function msg(s){const el=document.getElementById("msg");if(el)el.textContent=s}
 function toast(title,kind,detail){
   const box=document.getElementById("toasts");
@@ -609,6 +616,7 @@ function card(a){
   return '<div class="card'+(a.active?" selected":"")+'" data-auth="'+esc(a.auth_index)+'" data-f="'+filterClass(a)+'">'+
     '<h2 style="display:flex;align-items:center;justify-content:space-between;gap:8px">'+esc(a.nickname||a.label||a.name||a.uid||a.auth_index)+'<span style="display:flex;gap:6px;align-items:center">'+(cool?cool:"")+'<button type="button" class="card-del" onclick="openDeleteModal(\''+esc(a.auth_index)+'\')" title="删除账号（需二次确认）" aria-label="删除账号">×</button></span></h2>'+
     "<div class='uid'>"+esc(a.uid||"")+(a.name?" · "+esc(a.name):"")+"</div>"+
+    (a.expired_at?"<div class='uid'>授权到期 "+esc(fmtCST(a.expired_at))+"</div>":"")+
     "<div>"+badges.join(" ")+"</div>"+
     progressHTML(a)+
     (a.error?'<div class="row"><span class="k">错误</span><span class="v err">'+esc(a.error)+"</span></div>":"")+

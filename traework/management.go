@@ -231,6 +231,7 @@ func handleAccounts() map[string]any {
 			Label:      f.Label,
 			Name:       f.Name,
 			UID:        a.UserID,
+			ExpiredAt:  a.ExpiredAt,
 			Disabled:   phys.Disabled || f.Disabled,
 			TestFailed: isTestFailed(f.ID),
 		}

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.1 (2026-12-12)
+
+### 变更：账号面板新增 token 授权到期时间展示
+
+- 需求：面板账号卡片直接展示 token 授权过期时间，便于判断账号可用状态。
+- 改动：`wbAccount` 新增 `expires_at` 字段（RFC3339）；`buildDashboardEx` 从 `sa.Auth.ExpiresAt`（unix 秒）转换，0 表示未知/旧账号不展示。
+- 面板 `panel.html` 复用 `fmtCST` 渲染「授权到期」条件行，无授权时间则隐藏。
+- 仅透传已有数据，不新增采集链路、不改令牌刷新/保活逻辑。
+- 涉及文件: panel.go / panel.html / VERSION / main.go
 ## 1.1.0 (2026-12-11)
 
 ### 变更：session 模式新会话分配引入积分充裕度分档（对齐 traework）

@@ -23,6 +23,7 @@ type wbAccount struct {
 	Plan         string          `json:"plan"`
 	Status       string          `json:"status"`
 	CreatedAt    string          `json:"created_at,omitempty"` // account creation time (RFC3339), from JWT auth_time
+	ExpiresAt    string          `json:"expires_at,omitempty"` // token 过期时间 (RFC3339)，来自 auth.expiresAt
 	Disabled     bool            `json:"disabled"`
 	Exhausted    bool            `json:"exhausted"`
 	LowCredits   bool            `json:"low_credits"`           // 保活档：20~50，可路由但排最后
@@ -136,6 +137,10 @@ func buildDashboardEx(force, fetchCredits bool) map[string]any {
 			// legacy files whose token carries no auth_time.
 			if t, ok := parseCreatedAtFromAccessToken(sa.Auth.AccessToken); ok {
 				acct.CreatedAt = t.Format(time.RFC3339)
+			}
+			// ExpiresAt：access token 过期时间（unix 秒）；0 表示未知/旧账号，不展示。
+			if sa.Auth.ExpiresAt > 0 {
+				acct.ExpiresAt = time.Unix(sa.Auth.ExpiresAt, 0).UTC().Format(time.RFC3339)
 			}
 			// Physical file is source of truth for disabled (host list may lag).
 			if phys != nil {

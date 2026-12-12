@@ -1,5 +1,14 @@
 # TraeWork Plugin Changelog
 
+## 1.0.6 (2026-12-12)
+
+### 变更：账号面板新增 token 授权到期时间展示
+
+- 需求：面板账号卡片直接展示 token 授权过期时间，与 workbuddy 面板口径一致。
+- 改动：`traeAccountView` 新增 `expired_at` 字段（RFC3339）；`handleAccounts` 从 `a.ExpiredAt` 透传。
+- 面板 `panel.html` 补入同款 `fmtCST` 并新增「授权到期」条件行，无授权时间则隐藏。
+- 仅透传已有数据，不新增采集链路、不改令牌刷新/保活逻辑。
+- 涉及文件: active_auth.go / management.go / panel.html / VERSION / rpc.go
 ## 1.0.5 (2026-12-12)
 
 ### 修复：Codex developer 角色归一化，消除空响应重试风暴
