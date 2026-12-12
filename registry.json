@@ -1826,28 +1826,6 @@
           }
         ]
       }
-    },
-    {
-      "id": "deveco-provider",
-      "name": "DevEco Code Provider",
-      "description": "Huawei DevEco Code (the AI coding assistant built into DevEco Studio) provider for CLIProxyAPI: loopback callback authorization login, token exchange and renewal, dynamic model discovery, OpenAI-compatible executor with SSE streaming, usage quota, and a workbuddy-style management panel.",
-      "author": "luode0320",
-      "version": "0.1.0",
-      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
-      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/deveco",
-      "license": "MIT",
-      "tags": [
-        "Provider",
-        "DevEco",
-        "Huawei",
-        "OAuth",
-        "Quota",
-        "Management"
-      ],
-      "install": {
-        "type": "direct",
-        "artifacts": []
-      }
     }
   ]
 }
