@@ -85,7 +85,7 @@
 ### 6.2 生产效果（真实请求证据）
 
 - **401 `missing provider baseURL` 已消除**：全量日志中该错误最后一次出现于 `2026-12-12 16:31:43`（0.2.19 热重载之前），此后任意真实请求、任意账号均未再出现该错误。
-- 4 个账号的冷却原因由 `reason=unauthorized / http_status=401` 全部变为 `reason=not_found / http_status=404`，`status_message` 变为上游 HTML 页面原文，证明请求已经由插件发往真实的账号网关，而不是被宿主 compat executor 以 401 拦下。
+- 4 个账号的冷却原因由 `reason=unauthorized / http_status=401` 全部变为 `reason=not_found / http_status=404`，`status_message` 变为上游 HTML 页面原文。**注意：本节当时据此推断「请求已由插件发往账号网关」，该推断已在第七节被推翻**——404 页面归属确认落在 `agent.minimaxi.com`，但更可能是宿主原生 compat executor 按它自己的路径规则发出的请求，而不是插件 executor。
 - **通道仍未恢复**：`POST /v1/chat/completions`（model `minimax-flash`）现返回 404，上游返回 hailuoai Next.js 页面并带 `model_not_found`。
 
 ### 6.3 0.2.19 才生效的原因（0.2.18 的缺口）
@@ -136,9 +136,28 @@
 - **临时把 config.yaml 里 `name: "minimax"` 的原生 openai-compatibility 条目改为 `disabled: true`**，清冷却后复测仍 404，页面归属仍是 `agent.minimaxi.com`。原因是 `hasNativeOpenAICompatExecutorConfig` 的属性判断在 config 遍历之前返回 true；且日志未出现配置重载，实验未真正落实。配置已还原，md5 `0c9782b7…` 与备份一致。
 - **重新上传凭据触发 `ParseAuth`**（用 `probe_marker` 制造哈希变化）：文件确实被改写（393 字节）、宿主记录了 `auth file changed (WRITE)`，但请求仍 404；随后已清除标记并恢复原文（标记计数 0）。
 
-### 7.5 下一步待验证（未执行）
+### 7.5 生产宿主版本复核（已完成）
 
-1. 生产宿主真实版本：`/CLIProxyAPI/CLIProxyAPI --version` 给出 `a372e61`、BuiltAt `2026-11-27T13:47:56Z`；需取该 commit 的 `service_executors.go` 复核 compat 保留分支是否与 v8.0.32 一致。
-2. 若语义一致，修复方向改为「不让宿主为 `minimax` 保留原生 compat executor」：凭据不携带 `base_url`，使 `hasNativeOpenAICompatExecutorConfig` 返回 false，同时确保 compat 条目被移除或改名，让 `registerPluginExecutors` 正常接管。
-3. 收尾核对：`docker top` 确认宿主单进程；config.yaml 已还原；凭据已去标记；容器 `restarts=0`。
+生产宿主版本：`/CLIProxyAPI/CLIProxyAPI --version` → `a372e61`，BuiltAt `2026-11-27T13:47:56Z`。已拉取该 commit 的 `sdk/cliproxy/service_executors.go` 原文逐段比对：
+
+- `hasNativeOpenAICompatExecutorConfig` 与 v8.0.32 **完全一致**：`Attributes["base_url"]` 非空即返回 true，判断在所有 config 遍历之前。
+- `default` 分支与 v8.0.32 **完全一致**：`HasExecutorCandidateProvider(providerKey) && !hasNativeOpenAICompatExecutorConfig(...)` 才 `unregisterOpenAICompatExecutor` 并返回；否则仍走 `registerOpenAICompatProviderExecutor`。
+- 差异仅在同 commit 引入了 `registerExecutor` 封装与 `copilot` 分支，与 minimax 路径无关。
+
+结论：可以按本 commit 的语义判定根因，无需再怀疑版本差异。
+
+### 7.6 仍缺的一环（未能取证）
+
+生产 404 响应体的日志展示被宿主截断，只保留到 `<title>` 之前（`...prod-w...`），因此**无法**从生产报文取得页面标题，也就无法用「MiniMax Code / MiniMax Agent」区分复核。可复核的旁证有两条：
+
+1. 宿主的出站路径由 `openai_compat_executor.go` 写死为 baseURL + `/chat/completions`；若凭据带 `base_url=https://agent.minimaxi.com`，落点正好是实测会 404 的 `/chat/completions`。
+2. 若请求真由插件 executor 发出，落点应是 `/mavis/api/v1/llm/v1/messages`，该路径实测返回 401 结构化 JSON，与观察到的 404 HTML 不符。
+
+因此根因方向（宿主原生 compat executor 抢占）证据充分，但仍属强推断，未取得直接报文级证据。
+
+### 7.7 实施前的约束（重要）
+
+- **不能直接删除 or 改名 config.yaml 中 `name: "minimax"` 的 openai-compatibility 条目**：该条目是唯一暴露 `alias: minimax → MiniMax-M4` 的来源（实测 `/v1/models` 里 `MiniMax-M4` 不出现，只有 `minimax` / `minimax-m4` 别名在列）。删除会连带丢掉这条能力。
+- 因此「让 `hasNativeOpenAICompatExecutorConfig` 返回 false」必须换一条不牺牲 M4 别名的路：例如把该条目改名为非 `minimax` 的 provider name，同时用别名继续暴露 M4；或让插件凭据不携带 `base_url` / `compat_name` 的同时给该条目配置 `compat_name` 隔离。
+- 任何需要重启 `cli-proxy-api` 容器才能验证的方案，必须取得当轮明确确认（默认授权只覆盖热重载，不覆盖重启）。
 
