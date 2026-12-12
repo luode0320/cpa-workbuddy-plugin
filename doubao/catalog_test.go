@@ -153,11 +153,11 @@ func TestWorkAliasesFromMenuUsesStableID(t *testing.T) {
 	menu := map[string]any{"mode_list": map[string]any{"item_list": []any{
 		map[string]any{"agent_mode": 1, "mode_id": "3", "model_list": map[string]any{"item_list": []any{
 			map[string]any{
-				"model_item_key":         "person-deepseek-v4-1-flash-261017",
-				"item_id":               "31",
-				"name":                  "DeepSeek V4.1 Flash",
-				"sub_title_name":        "速度快、额度低",
-				"model_extra_params":    map[string]any{"memory_profile": "300k_230", "total_window_size": "300000"},
+				"model_item_key":     "person-deepseek-v4-1-flash-261017",
+				"item_id":            "31",
+				"name":               "DeepSeek V4.1 Flash",
+				"sub_title_name":     "速度快、额度低",
+				"model_extra_params": map[string]any{"memory_profile": "300k_230", "total_window_size": "300000"},
 				"reasoning_effort_config": map[string]any{"default_level": 5, "option_list": []any{
 					map[string]any{"level": 3, "name": "低"},
 					map[string]any{"level": 5, "name": "高"},
@@ -216,8 +216,8 @@ func TestCachedWorkModelsCachesFailure(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer server.Close()
-	defer swapWorkLaunchEndpoint(server.URL+workLaunchPath)()
-	defer swapWorkBriefEndpoint(server.URL+workModelDiscoveryPath)()
+	defer swapWorkLaunchEndpoint(server.URL + workLaunchPath)()
+	defer swapWorkBriefEndpoint(server.URL + workModelDiscoveryPath)()
 
 	sa := workTestAccount()
 	if _, err := cachedWorkModels(sa, false); err == nil {
@@ -267,8 +267,8 @@ func TestCachedWorkModelsSingleFlight(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	defer swapWorkLaunchEndpoint(server.URL+workLaunchPath)()
-	defer swapWorkBriefEndpoint(server.URL+workModelDiscoveryPath)()
+	defer swapWorkLaunchEndpoint(server.URL + workLaunchPath)()
+	defer swapWorkBriefEndpoint(server.URL + workModelDiscoveryPath)()
 
 	sa := workTestAccount()
 	var wg sync.WaitGroup

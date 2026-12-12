@@ -257,7 +257,7 @@ type accountSummary struct {
 	// 一起显示出来，否则看不出是没到期还是续期循环停了。
 	RenewDueAt string `json:"renew_due_at,omitempty"`
 	// RenewAgeSeconds 是距今距上次成功续期的秒数；-1 表示从未续期。
-	RenewAgeSeconds int64 `json:"renew_age_seconds"`
+	RenewAgeSeconds int64  `json:"renew_age_seconds"`
 	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
 }
@@ -275,15 +275,15 @@ func handleListAccounts() ([]byte, error) {
 	list := make([]accountSummary, 0, len(accounts))
 	for _, acc := range accounts {
 		list = append(list, accountSummary{
-			AuthID:     acc.AuthID,
-			AuthIndex:  acc.AuthID,
-			Label:      acc.Label,
-			ScreenName: acc.ScreenName,
-			Mobile:     acc.Mobile,
-			SecUserID:  maskIdentifier(acc.SecUserID),
-			Disabled:   acc.Disabled,
-			AuthState:  authStateOf(acc),
-			SignState:  signStateOf(acc),
+			AuthID:          acc.AuthID,
+			AuthIndex:       acc.AuthID,
+			Label:           acc.Label,
+			ScreenName:      acc.ScreenName,
+			Mobile:          acc.Mobile,
+			SecUserID:       maskIdentifier(acc.SecUserID),
+			Disabled:        acc.Disabled,
+			AuthState:       authStateOf(acc),
+			SignState:       signStateOf(acc),
 			CreatedAt:       acc.CreatedAt,
 			UpdatedAt:       acc.UpdatedAt,
 			LastRenewAt:     acc.LastRenewAt,
@@ -441,6 +441,7 @@ func setAccountDisabled(authID string, disabled bool) error {
 	}
 	return fmt.Errorf("账号不存在：%s", authID)
 }
+
 // renewDueAtOf 计算下一次续期应发生的时间。
 //
 // 续期循环的周期来自配置 renew_interval_seconds；把「上次续期 + 周期」算出来，

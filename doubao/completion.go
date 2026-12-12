@@ -1464,8 +1464,8 @@ type samanthaFrame struct {
 // 因此两处都要能接住。
 type samanthaStreamPayload struct {
 	Message struct {
-		Content    json.RawMessage `json:"content"`
-		ContentType int            `json:"content_type"`
+		Content     json.RawMessage `json:"content"`
+		ContentType int             `json:"content_type"`
 	} `json:"message"`
 	Status int `json:"status"`
 }
@@ -1499,11 +1499,11 @@ func parseSamanthaFrame(data []byte) (samanthaFrame, bool) {
 		// 本通道没有 error_code 包装，业务码直接躺在 event_data 顶层，因此按
 		// 通用对象解一次再落到 streamError，而不是只认 `error_code` 键。
 		var raw struct {
-			Code     int             `json:"code"`
-			ErrorCode int            `json:"error_code"`
-			Message  string          `json:"message"`
-			ErrorMsg string          `json:"error_msg"`
-			Extra    json.RawMessage `json:"extra"`
+			Code      int             `json:"code"`
+			ErrorCode int             `json:"error_code"`
+			Message   string          `json:"message"`
+			ErrorMsg  string          `json:"error_msg"`
+			Extra     json.RawMessage `json:"extra"`
 		}
 		if json.Unmarshal(envelope.EventData, &raw) == nil && (raw.Code != 0 || raw.ErrorCode != 0) {
 			code := raw.ErrorCode

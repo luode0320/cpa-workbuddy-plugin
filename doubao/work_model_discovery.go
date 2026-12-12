@@ -65,7 +65,7 @@ type workModelExtra struct {
 type workModeGroup struct {
 	AgentMode int `json:"agent_mode"`
 	// ModeID 是模式编号；上游同样出现过数字形态（2026-12-12 实测）。
-	ModeID catalogFlexString `json:"mode_id"`
+	ModeID    catalogFlexString `json:"mode_id"`
 	ModelList struct {
 		ItemList []workMenuEntry `json:"item_list"`
 	} `json:"model_list"`
@@ -115,8 +115,8 @@ type workModelCache struct {
 	fetchedAt time.Time
 	authID    string
 	// lastErr 是上一次失败的错误；非空且未过期时直接复用，不再打上游。
-	lastErr   error
-	errAt     time.Time
+	lastErr error
+	errAt   time.Time
 	// inflight 是单飞标记：并发刷新只让一个请求真正打上游，其余等它落缓存。
 	inflight chan struct{}
 }
