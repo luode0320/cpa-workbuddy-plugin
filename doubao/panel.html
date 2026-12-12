@@ -591,6 +591,72 @@ function renderSummary(accounts){
     '</div>';
 }
 
+/* ---------- 额度观测 ----------
+   额度查询独立于账号列表请求：额度要打真实上游，耗时可达秒级，
+   并进 /accounts 会把整张卡片的常规刷新一起拖慢。因此账号列表先渲染，
+   额度随后到位再补一次渲染（renderGrid 会保留筛选与排序状态）。 */
+let quotaByAuthID={};
+
+// quotaRow 渲染账号的订阅额度行。
+//
+// 三条信息缺一不可：剩余额度（还能用多少）、额度重置时间（什么时候恢复）、
+// 重置卡张数（能不能手动补额度）。缺了任何一条用户都得去别处找答案。
+function quotaRow(a){
+  const q=quotaByAuthID[a.auth_id||a.auth_index||""];
+  if(!q) return "";
+  // 查询失败时只说明失败原因，不显示半截额度，避免把空值误读成「额度为零」。
+  if(q.error){
+    const tip=q.auth_invalid
+      ? "登录态已失效，重新授权后即可看到额度"
+      : "额度查询失败：" + q.error;
+    return '<div class="row"><span class="k">订阅额度</span><span class="v err" title="'+esc(tip)+'">'+esc(q.auth_invalid?"需重新授权":"查询失败")+'</span></div>';
+  }
+  const rows=[];
+  // 1. 剩余额度与套餐名：套餐名让用户知道这份额度属于哪一档。
+  //
+  // 上游没给额度值时不能默认显示 0：那会被读成「额度已耗尽」，
+  // 与「查不到」是完全不同的结论，缺额度就只显示已用与总量。
+  const plan=q.product_name||q.product_short_name||"";
+  const remain=q.remaining_amount||"";
+  const exhausted=q.usage_exhausted;
+  if(!remain&&!q.total_amount&&!q.used_amount) return "";
+  const quotaText=remain?("剩余 "+remain):"额度未知";
+  rows.push('<div class="row"><span class="k">订阅额度</span><span class="v '+(exhausted?"err":"ok")+'" title="'+
+    esc((plan?("套餐："+plan+"；"):"")+quotaText+(q.total_amount?(" / 总量 "+q.total_amount):"")+(q.used_amount?("，已用 "+q.used_amount):""))+
+    '">'+esc(remain||"未知")+(plan?(' <span class="muted">'+esc(plan)+'</span>'):"")+(exhausted?"（已用尽）":"")+'</span></div>');
+  // 2. 重置时间：额度窗口什么时候翻篇。
+  if(q.reset_time_text){
+    rows.push('<div class="row"><span class="k">额度重置</span><span class="v" title="额度窗口结束并重置的时间（北京时间）">'+esc(q.reset_time_text)+'</span></div>');
+  }
+  // 3. 重置卡张数：0 张时不必单独占一行，非 0 才提示还能手动补额度。
+  if(typeof q.reset_card_count==="number"&&q.reset_card_count>0){
+    rows.push('<div class="row"><span class="k">重置卡</span><span class="v ok" title="可用于手动重置额度的卡片数量">'+esc(String(q.reset_card_count))+' 张</span></div>');
+  }
+  return rows.join("");
+}
+
+// loadQuota 拉取额度并补渲染。
+//
+// 失败时保留账号列表已渲染的结果：额度是附加信息，拉不到不该让整个面板变空白。
+async function loadQuota(){
+  if(!getKey()) return;
+  try{
+    const d=await api("/quota");
+    if(d&&d.error){
+      toast("额度查询失败","err",String(d.error||""));
+      return;
+    }
+    const list=(d&&Array.isArray(d.quotas))?d.quotas:[];
+    const map={};
+    list.forEach(q=>{if(q&&q.auth_id)map[q.auth_id]=q;});
+    quotaByAuthID=map;
+    renderGrid();
+  }catch(e){
+    const msg=e&&e.message?e.message:String(e);
+    toast("额度查询失败","err",msg);
+  }
+}
+
 /* ---------- 账号卡片 ---------- */
 function card(a){
   const id=esc(a.auth_id||"");
@@ -616,6 +682,7 @@ function card(a){
       : '')+
     renewRow(a)+
     riskRow(a)+
+    quotaRow(a)+
     '<div class="row"><span class="k">创建时间</span><span class="v">'+esc(fmtCST(a.created_at)||"-")+'</span></div>'+
     '<div class="row"><span class="k">更新时间</span><span class="v">'+esc(fmtCST(a.updated_at)||"-")+'</span></div>'+
     '<div class="actions">'+
@@ -684,6 +751,8 @@ async function load(){
     applyCardVisibility();
     updateFilterCounts(accounts);
     renderSummary(accounts);
+    // 额度独立拉取：账号列表先渲染，额度到位后再补一次，不让上游耗时拖慢列表。
+    loadQuota();
   }catch(e){
     const msg=e&&e.message?e.message:String(e);
     if(!lastAccounts.length) g.innerHTML='<div class="loading">'+esc(msg)+"</div>";

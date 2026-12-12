@@ -76,6 +76,7 @@ func managementRegistration() managementRegistrationResponse {
 			{Method: http.MethodPost, Path: base + "/enable", Description: "启用一个豆包账号。"},
 			{Method: http.MethodPost, Path: base + "/disable", Description: "禁用一个豆包账号。"},
 			{Method: http.MethodGet, Path: base + "/models", Description: "列出账号可测试的模型（query: auth_index）。"},
+			{Method: http.MethodGet, Path: base + "/quota", Description: "查询账号订阅额度与重置时间（query: auth_index 可选，缺省查全部）。"},
 			{Method: http.MethodPost, Path: base + "/test-active", Description: "对单个账号发起一次真实推理测试（body: {auth_index, model?}）。"},
 		},
 		Resources: []resourceRoute{
@@ -193,6 +194,9 @@ func handleManagement(raw []byte) ([]byte, error) {
 
 	case method == http.MethodGet && subPath == "/models":
 		return makeJSONResponse(handleModelsQuery(req))
+
+	case method == http.MethodGet && subPath == "/quota":
+		return makeJSONResponse(handleQuotaQuery(req))
 
 	case method == http.MethodPost && subPath == "/test-active":
 		return makeJSONResponse(handleTestActive(req))
