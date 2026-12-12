@@ -115,6 +115,12 @@ func (p authProvider) parseOAuthRecord(req pluginapi.AuthParseRequest, record au
 			"region":   region,
 			"key_type": config.KeyTypeOAuth,
 			"priority": strconv.Itoa(config.DefaultPriority[config.KeyTypeOAuth]),
+			// 宿主在为同名 provider 保留原生 OpenAI-compat executor 时，会按
+			// executor 键把不带 base_url 的凭据路由过去并恒报 401
+			// 「missing provider baseURL」，401 属终态未授权，整池各冷 30 分钟
+			// （2026-12-12 生产实证）。这里显式给出账号网关端点，让凭据恒带
+			// base_url；真正的推理请求仍由本插件拼装端点，与该值无关。
+			"base_url": oauthAgentOrigin(region),
 		},
 	}}, nil
 }
@@ -140,6 +146,14 @@ func resolveCredential(cfg config.Config, key, region, keyType, baseURL string) 
 	t, ok := config.ResolveKeyType(key, keyType)
 	if !ok {
 		return entry, fmt.Errorf("minimax auth record has an unsupported key_type")
+	}
+	// 登录授权账号没有 base_url 属性；宿主在为同一 provider 名保留原生
+	// OpenAI-compat executor 时（config.yaml 的 openai-compatibility 存在一条
+	// name=minimax 的原生条目），会把不带 base_url 的凭据路由过去，直接 401
+	// 「missing provider baseURL」并逐号冻结整池（2026-12-12 生产实证）。
+	// 推理端点由本插件按区域自行拼装，这里补一个等价端点，保证凭据恒带 base_url。
+	if baseURL == "" && t == config.KeyTypeOAuth {
+		baseURL = oauthAgentOrigin(entry.Region)
 	}
 	if baseURL != "" {
 		var err error

@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -112,5 +113,24 @@ func TestExecuteOAuthRecordWithoutStorageFails(t *testing.T) {
 	}
 	if got := len(f.callsOf(pluginabi.MethodHostHTTPDo)); got != before {
 		t.Fatal("failed resolution reached upstream")
+	}
+}
+
+// TestOAuthRecordCarriesDerivedBaseURL 校验登录授权账号的材料化属性一定带
+// base_url：宿主在执行时按 executor 键路由，不带 base_url 的凭据一旦遇上同名
+// 原生 OpenAI-compat executor 就会恒报 401「missing provider baseURL」并冻结整池
+// （2026-12-12 生产实证）。
+func TestOAuthRecordCarriesDerivedBaseURL(t *testing.T) {
+	m, _ := newOAuthManager(t, func(hostHTTPReq) pluginapi.HTTPResponse {
+		return pluginapi.HTTPResponse{StatusCode: http.StatusOK, Headers: http.Header{"Content-Type": {"application/json"}}, Body: []byte(oauthClaudeBody)}
+	})
+	resp, errParse := (authProvider{cfg: m.cfg}).ParseAuth(context.Background(), pluginapi.AuthParseRequest{
+		Provider: ProviderID, FileName: "minimax-oauth-test.json", RawJSON: oauthStorage(oauthTestToken, "cn"),
+	})
+	if errParse != nil || !resp.Handled {
+		t.Fatalf("parse auth: handled=%t err=%v", resp.Handled, errParse)
+	}
+	if got := resp.Auth.Attributes["base_url"]; got != "https://agent.minimaxi.com" {
+		t.Fatalf("oauth credential base_url = %q, want the account gateway origin", got)
 	}
 }
