@@ -277,12 +277,11 @@ func runActiveTest(sa *StoredAuth, model string) map[string]any {
 	ctx, cancel := context.WithTimeout(context.Background(), activeTestTimeout)
 	defer cancel()
 
-	var (
-		sawText   bool
-		sawResume bool
-		preview   string
-		streamErr error
-	)
+	var sawText bool
+	var sawResume bool
+	var sawOutput bool
+	var preview string
+	var streamErr error
 
 	errStream := streamCompletion(ctx, sa, body, func(ev completionEvent) bool {
 		switch ev.Name {
@@ -303,9 +302,13 @@ func runActiveTest(sa *StoredAuth, model string) map[string]any {
 			return false
 		}
 
-		if text, ok := activeTestOutput(ev); ok && text != "" {
-			sawText = true
-			preview = text
+		// 输出命中与预览分开记：纯思考块也算输出，但没有可展示的文本。
+		if text, ok := activeTestOutput(ev); ok {
+			sawOutput = true
+			if text != "" {
+				sawText = true
+				preview = text
+			}
 		}
 		// 关键：文本帧只作记录，不得终止读取——视频首轮是「先说话、再建会话」。
 		return true
@@ -329,7 +332,7 @@ func runActiveTest(sa *StoredAuth, model string) map[string]any {
 		}
 		return map[string]any{"error": fmt.Sprintf("测试失败（模型: %s）：上游没有返回任何输出", model), "model": model}
 	}
-	if !isVideo && !sawText {
+	if !isVideo && !sawOutput {
 		return map[string]any{"error": fmt.Sprintf("测试失败（模型: %s）：上游没有返回任何输出", model), "model": model}
 	}
 

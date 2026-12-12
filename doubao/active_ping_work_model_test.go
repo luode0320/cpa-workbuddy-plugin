@@ -55,6 +55,23 @@ func TestRunActiveTestTextModel(t *testing.T) {
 	}
 }
 
+// TestRunActiveTestTextModelAcceptsReasoningOnly 校验纯思考块也算文本模型输出。
+// [参数] t: 测试上下文。
+// [返回] 无。
+// 最近修改时间：2026-12-13 04:15:00；改动原因：新增，覆盖推理模型只回思考块的场景。
+func TestRunActiveTestTextModelAcceptsReasoningOnly(t *testing.T) {
+	stream := "event: STREAM_MSG_NOTIFY\ndata: " +
+		`{"content":{"content_block":[{"block_type":10040,"content":{"text_block":{"text":"先推理一下"}}}]}}` +
+		"\n\n" + "event: SSE_REPLY_END\ndata: {}\n\n"
+	_, sa, cleanup := newCompletionTestServer(t, stream)
+	defer cleanup()
+
+	res := runActiveTest(sa, modelIDPrefix+"deepseek-v4-flash")
+	if res["ok"] != true {
+		t.Fatalf("纯思考块也应判文本模型成功，实际 %+v", res)
+	}
+}
+
 // TestActiveTestSuccessMessageByKind 校验成功文案按能力分流。
 // [参数] t: 测试上下文。
 // [返回] 无。
