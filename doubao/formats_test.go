@@ -243,6 +243,29 @@ func TestResumePointFromOriginalReadsMetadata(t *testing.T) {
 	}
 }
 
+// TestMergeResumePointFillsOnlyMissing 校验逐字段合并不覆盖主续接点已有值。
+// [参数] t: 测试上下文。
+// [返回] 无。
+// 最近修改时间：2026-12-13 03:55:00；改动原因：新增，补来源逐字段合并覆盖。
+func TestMergeResumePointFillsOnlyMissing(t *testing.T) {
+	primary := resumePoint{ConversationID: "conv-a", SectionID: "sec-a", MessageIndex: 5}
+	fallback := resumePoint{ConversationID: "conv-b", SectionID: "sec-b", MessageIndex: 9}
+	merged := mergeResumePoint(primary, fallback)
+	if merged != primary {
+		t.Errorf("主续接点已有全部字段，合并后不应变化：%+v", merged)
+	}
+	partial := resumePoint{ConversationID: "conv-a", MessageIndex: 5}
+	merged = mergeResumePoint(partial, fallback)
+	if merged.SectionID != "sec-b" || merged.ConversationID != "conv-a" || merged.MessageIndex != 5 {
+		t.Errorf("只补缺失的 section_id：%+v", merged)
+	}
+	partial = resumePoint{SectionID: "sec-b"}
+	merged = mergeResumePoint(partial, resumePoint{ConversationID: "conv-b", MessageIndex: 9})
+	if merged.ConversationID != "conv-b" || merged.MessageIndex != 9 || merged.SectionID != "sec-b" {
+		t.Errorf("补 conversation_id 与 message_index：%+v", merged)
+	}
+}
+
 // TestReattachResumePointWritesClientShape 校验续接点按客户端格式回填。
 // [参数] t: 测试上下文。
 // [返回] 无。
