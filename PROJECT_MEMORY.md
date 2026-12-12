@@ -119,6 +119,12 @@
 
 ### 关键设计决策
 
+- **凭据文件「持久化结构体」漏字段 = 每次整文件重写都擦一次用户设置（2026-12-12 minimax 0.2.22 定案，可迁移判据）**：minimax 面板「调用优先级」长期被用户反馈「经常恢复为 0」，根因是**两个独立缺陷叠加**，只修任一都仍表现为「不持久化」：
+  - **缺陷 A（真丢）**：`minimax/internal/plugin/auth.go` 的 `authRecord` 是凭据文件的**序列化载体**（`accountops.go:116` 导入 / `oauth_refresh.go:277 saveOAuthRecord` / `oauth.go:338 completeDeviceLogin` / `accountops.go:185` 导出 zip 全部以它为 Marshal 源），但它**未建模 `priority`**。「读文件 → Unmarshal → Marshal 写回」每走一次就擦一次；OAuth 续期是 **8 小时自动任务**，用户完全不操作也会在一天内归零。**通用判据**：任何「读整文件→改几个字段→写回」的路径，凡序列化用的是**窄结构体**而非 `map[string]any`，未建模字段必然静默丢失。**排查指纹**：幸存文件与丢失文件的**字段集合差异**能直接指认——本例幸存者含 `priority` 且 `type=minimax-oauth`，丢失者 `priority` 消失且 `type` 退回旧名 `minimax`（旧结构体整体重写的铁证）。**修法**：补 `Priority *int \`json:"priority,omitempty"\``（用指针区分「用户设为 0」与「从未设定」，后者才回落类型默认值）+ 同源缺失的 `Disabled bool`（不建模会让「导出再导入」复活停用账号）。
+  - **缺陷 B（假丢）**：`panel.go` 的 `resolvePanelPriority` 注释写「配置优先，其次记录内值」，实现里**根本没读记录值**，对无 API Key 的 OAuth 账号恒定返回 `config.DefaultPriority["oauth"]`=0。**判据**：宿主 `ApplyAuthPriorityMetadata`（`sdk/auth/filestore.go:307`、`internal/pluginhost/auth_callbacks.go:413`）**以凭据文件 priority 覆盖插件属性值** ⇒ 真正生效的是文件值 ⇒ 面板展示必须**文件值优先**，否则面板显示与真实调度永远不一致。
+  - **Why**：只修结构体，面板仍显示 0（用户以为没修好）；只修面板，文件值仍被续期擦掉（第二天照样归零）。**How to apply**：① 凡「设置类字段」（priority / disabled / 标签 / 备注）都要确认它在**每一条整文件重写路径**的序列化结构里；② 写这类字段一律用 `map[string]any` 承载原始字段只替换目标键（本例 `handlePriority` 本身实现正确，故未改行为、只补注释）；③ 面板展示口径以**真正生效的源**为准，不以「自己觉得应该优先的源」为准。
+  - **不可恢复事实**：被擦掉的 4 个账号 priority 原值无法从日志或文件恢复（唯一幸存者 kTn=30），修复上线后需在面板重新设置一次——**不得猜测写回**。
+
 - **插件面板 management key 只能从父页 localStorage 取，且必须兼容宿主混淆格式演进（2026-10-31 生产事故后固化）**：宿主 `management.html` 渲染 `/plugin-pages/:id/:idx` iframe 时**不通过 URL 传 key**，插件只能读父页 `localStorage["cli-proxy-auth"]` 再解密。该文件由 `managementasset` **每 3 小时自动拉取更新**，2026-10-31 05:45:30 那次把格式从 `enc::v1::`（XOR key = `salt|host|userAgent`）改为 `enc::v2::`（`salt|host`），插件只认 v1 → 密文原样返回 → `JSON.parse` 失败 → 面板报「management key 无效或缺失」且计数器归零。**三条硬要求**：① 同时认 `enc::v1::` 与 `enc::v2::` 双前缀，v2 派生**不含** UA；② v1 分支保留以解升级前已落盘的旧值，不可把 v2 派生套到 v1；③ sessionStorage 中的 key 若以 `enc::` 开头必须丢弃——旧版插件曾把未解密密文写进 sessionStorage，而 `getKey()` 优先读 sessionStorage，会持续用错误 Bearer 打到 401 且不自愈。**将来同类症状复发的排查入口**：`docker cp` 出生产 `management.html`，比对其 `enc::v` 前缀与密钥派生函数，不要先怀疑账号数据或插件后端鉴权。
 - **扣子每日登录积分由 `credit/balance/check` 触发，且 pass 字段与发放无关（2026-10-24 九账号实证）**：
   每日 1500 分「每日登录」活动积分**有效期仅 1 天、当天不领即归零**，是账号池长期 0 分的真因。
