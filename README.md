@@ -345,3 +345,4 @@ python scripts/validate-registry.py registry.json
 2026-12-12 21:45:00 ci: [构建流程] opencode-provider 标签可触发 Release
 2026-12-12 22:05:00 chore: [项目记忆] 记录 build.yml 标签触发链修复收口
 2026-12-12 22:20:00 docs: [项目记忆] 修正 glm-provider 登记缺口的错误表述
+2026-12-12 22:40:00 ci: [构建流程] 补齐 glm 与 free-provider 的发布登记

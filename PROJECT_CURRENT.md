@@ -10,6 +10,13 @@
 
 ## 项目概况
 
+- **本会话续做（2026-12-12 22:35）：glm-provider 与 free-provider 的登记缺口补齐（用户当轮裁决「都修掉」）**：
+  - **背景**：上一轮修复 `opencode-provider` 时已实证这两处同类缺口并如实上报，用户在收口卡片上选择「都修掉」，本轮据此补齐。
+  - **修复（6 行新增 / 0 行删除）**：① `if` 白名单补 `startsWith(github.ref, 'refs/tags/free-provider-v')`（`glm-provider` 该处本已有，第 456 行）；② `elif` 链补 `glm-provider-v*` 分支（插在 `doubao-provider` 与 `opencode-provider` 之间，与 `if` 白名单中 `glm-provider-v` 位于 `opencode-provider-v` 之前的相对顺序一致）；③ `elif` 链补 `free-provider-v*` 分支（插在 `opencode-provider` 与 `lobster-provider` 之间）；④ `DISPLAY` 映射补 `free-provider) DISPLAY="Free Provider"`（`glm-provider` 该处本已有，第 610 行）。
+  - **验证（本机无 actionlint / yamllint / shellcheck，改用真实执行）**：① `pyyaml` 解析通过，`jobs` 齐全；② 六处登记点全量交叉审计 —— `on.push.tags` / `dispatch options` / `test matrix dirs` / `prepare PLUGINS` / `release if 白名单` / `DISPLAY case` 均为 18 项且互相无差集，`release elif 链` 为 17 项（缺的 `workbuddy-token-usage` 属既有设计，由 `else` 兜底承接，实测正确）；③ 逐 tag 模拟解析 18 个插件全部正确，**结论 0 个 BAD**（修复前为 2 个 BAD）；④ 用 `pyyaml` 从 `build.yml` 原样抽取 `Resolve plugin + version` 的 `run` 块，以真实 `GITHUB_REF_NAME` 跑真实 bash、回读临时 `GITHUB_OUTPUT`，19 例全 PASS —— `glm-provider-v1.0.0` → `plugin=glm-provider version=1.0.0`、`free-provider-v0.1.1` → `plugin=free-provider version=0.1.1`（修复前两者均落 `else` 兜底被误判成 `workbuddy-token-usage` + 错误 version），上一轮 `opencode-provider` 与其余 15 个插件解析全部不变，`else` 兜底行为未改变；⑤ `prepare` job 的 tag → 源码目录解析：`glm-provider` → `src=glm`、`free-provider` → `src=free-provider` 均正确。
+  - **编码与格式**：CRLF 665→671（+6 行）、孤立 LF 恒 0、无 BOM、制表符 0、尾随空白 0，`git diff --numstat` 为 `6 0` 纯新增；`DISPLAY=` 起始列分布为 `{25: 18}`，18 行全部同列对齐。
+  - **6-review**：归档 `doc/6-review/2026-12-12_223500_glm与free-provider登记缺口补齐_6-review.md`，结论 STYLE: PASS（STYLE-01/02/03/04/09，路由 5 项）。
+  - **收口状态**：18 个插件的六处登记点现已全部齐备（`elif` 链 17 项 + `else` 兜底 1 项 = 18），**无剩余登记缺口**。
 - **本会话（2026-12-12 21:40 - ）：build.yml 补登记 opencode-provider 的 Release 触发链（已提交推送，CI 验证通过）**：
   - **需求**：用户「修复 .github/workflows/build.yml，让 opencode-provider 标签触发 Release，并验证工作流」。
   - **根因（本轮实证）**：`release` job 用**两份独立的手工清单**判定发布哪个插件 —— ① `if` 里的 `startsWith(github.ref, 'refs/tags/<id>-v')` 白名单链；② `Resolve plugin + version` 的 `elif` 分支链（末尾 `else` 兜底为 `workbuddy-token-usage`）。`on.push.tags` 早已含 `opencode-provider-v*`，所以 tag 能派发 run、能构建出 artifact，但 ① 缺登记使 `release` job 恒被 `skipped`；② 缺分支使 tag 落入 `else` 被误判成 `workbuddy-token-usage` + 错误 version。历史症状实证：`opencode-provider-v1.0.15` 的 tag 推送 run 48601775375 里 Release job 为 `skipped`，其 Release 实由 `workflow_dispatch` 产生。
