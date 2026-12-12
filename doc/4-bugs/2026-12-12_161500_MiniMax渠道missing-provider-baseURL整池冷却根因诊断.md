@@ -104,9 +104,24 @@
 
 用户明确：本插件**不使用 api_key**，四个账号都是免费授权（OAuth）账号。因此「api_key 非空导致不走 oauth 分支」这一假设不成立：生产凭据实测 `api_key: ""`、`key_type: "oauth"`、`region: "cn"`，而 `executor.go` 正是以 api_key 为空作为进入 oauth 分支的条件，判定链是通的。
 
-### 7.2 决定性证据：404 页面的归属域
+### 7.2 决定性证据（最终结论）：用真实令牌直连插件自己的上游路径返回 200
 
-在生产主机对同一批路径做无鉴权直连对照，按页面标题区分流量落点：
+在生产主机用凭据文件里的真实 `access_token`（只在远端读取，未回显）直连插件本应使用的端点：
+
+```
+POST https://agent.minimaxi.com/mavis/api/v1/llm/v1/messages
+Authorization: Bearer <真实令牌>
+Content-Type: application/json
+anthropic-version: 2023-06-01
+{"model":"MiniMax-M3","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}
+→ 200 {"id":"076c40a7…","type":"message","model":"MiniMax-M3","content":[{"text":"Hi! How can I help you today",...}],"stop_reason":"max_tokens"}
+```
+
+结论：**凭据有效、上游路径正确、上游协议也正确**。插件 executor 的整条链路没有任何问题；生产 404 只可能来自「请求根本没有走插件 executor」。
+
+### 7.2b 路径对照表（用于确认 404 归属域）
+
+对同一批路径做无鉴权直连对照，按页面标题区分流量落点：
 
 | 目标 | 状态 | 页面标题 |
 | --- | --- | --- |
@@ -120,7 +135,10 @@
 
 结论：生产 404 的页面属于 **MiniMax Code** 站，说明流量落在 `agent.minimaxi.com`（账号网关），而不是 `api.minimax.cn`（开放平台）。这排除了「请求走到开放平台 anthropic 端点」的假设，因为那里会返回 401 JSON。
 
-同时纠正一处旧误判：早前「`agent.minimaxi.com/anthropic/v1/messages` 与生产报错同源」的对照没有带鉴权头，缺少鉴别力；加入标题区分后，同域名下 `/chat/completions` 指向另一套站点（MiniMax Agent），可用于进一步定位具体路径。
+同时纠正两处旧误判：
+
+1. 早前「`agent.minimaxi.com/anthropic/v1/messages` 与生产报错同源」的对照没有带鉴权头，缺少鉴别力。
+2. 上表只能证明「404 来自 `agent.minimaxi.com` 域的某个非 mavis 路径」，**不能**区分是 `/chat/completions` 还是 `/anthropic/v1/messages`——生产日志里的报文在 `<title>` 之前就被截断了（见 7.6），两张 404 页又共用 hailuoai 的 CDN 资源。真正的判定依据是 7.2 的真实令牌 200 实验。
 
 ### 7.3 宿主的 executor 抢占（按本地 v8.0.32 源码判读）
 
@@ -129,7 +147,14 @@
 - `internal/pluginhost/adapters_executors.go:272-278` `providerHasNativeExecutor`：provider 上已有非插件所有 executor 时，插件 executor 被跳过注册。
 - `internal/runtime/executor/openai_compat_executor.go:150`：出站 URL 是 `baseURL + "/chat/completions"`，路径段写死。
 
-由此得到最强假设：**插件补的 `base_url`（`https://agent.minimaxi.com`）会让宿主保留原生 compat executor，并把请求发到 `https://agent.minimaxi.com/chat/completions`**，该路径实测返回 MiniMax Agent 站 404，与生产现象同类。也就是说，「用属性让宿主保留原生 executor」这个假设本身可能站不住。
+判定链要分两段，缺一不可：
+
+- **第一段（已证实）**：`Attributes["base_url"]` 非空时该函数立即返回 true，插件 executor 被跳过注册。这是 0.2.18/0.2.19 补的 `base_url` 带来的直接后果。
+- **第二段（同样成立，不能只归因于 base_url）**：即便把凭据上的 `base_url` 去掉，config.yaml 里 `name: "minimax"` 的 openai-compatibility 条目仍会命中该函数的 candidates 循环（candidate 来自 `a.Provider` = `minimax`，与 `compat.Name` 相等），函数照样返回 true。
+
+因此正确的表述是：**「provider 名 minimax 既有插件 executor 候选、又被 config.yaml 的原生 compat 条目覆盖」才是根因**；`base_url` 只是让这条判定更早、更无解。两者都必须处理，只去 `base_url` 不会让插件 executor 注册成功。
+
+后果方向一致：原生 compat executor 的出站 URL 是 `baseURL + "/chat/completions"`，落点 `https://agent.minimaxi.com/chat/completions` 实测返回 MiniMax Agent 站 404，与生产现象同类。
 
 ### 7.4 已做但无效的实验
 
@@ -157,7 +182,18 @@
 
 ### 7.7 实施前的约束（重要）
 
-- **不能直接删除 or 改名 config.yaml 中 `name: "minimax"` 的 openai-compatibility 条目**：该条目是唯一暴露 `alias: minimax → MiniMax-M4` 的来源（实测 `/v1/models` 里 `MiniMax-M4` 不出现，只有 `minimax` / `minimax-m4` 别名在列）。删除会连带丢掉这条能力。
-- 因此「让 `hasNativeOpenAICompatExecutorConfig` 返回 false」必须换一条不牺牲 M4 别名的路：例如把该条目改名为非 `minimax` 的 provider name，同时用别名继续暴露 M4；或让插件凭据不携带 `base_url` / `compat_name` 的同时给该条目配置 `compat_name` 隔离。
+- **不能直接删除 config.yaml 中 `name: "minimax"` 的 openai-compatibility 条目**：它挂着一个 `sk-cp-…` 的付费 Key，属于另一条独立能力，删除会牵动别的调用方。
+- **该条目与 M4 别名的关系尚未证实**。实测 `/v1/models` 中对外暴露的 `minimax` 归属 `traework-provider`、`minimax-m4` 归属 `workbuddy-provider`，都不来自这条 compat 条目；`MiniMax-M4` 这个名字当前完全不出现。因此「删条目会丢 M4」这一说法**没有证据支撑，已撤回**。真正要确认的是这条 compat 条目当前对外贡献了哪些模型名。
+- 「让 `hasNativeOpenAICompatExecutorConfig` 返回 false」必须同时处理两段判定（凭据属性 + 条目名匹配），单独去 `base_url` 无效（见 7.3）。
 - 任何需要重启 `cli-proxy-api` 容器才能验证的方案，必须取得当轮明确确认（默认授权只覆盖热重载，不覆盖重启）。
+
+### 7.8 结论与下一步
+
+根因已锁定为「宿主为 provider `minimax` 保留了原生 openai-compatibility executor，插件 executor 从未被注册」。0.2.18/0.2.19 修复的 401 是同一个根因的另一面（原生 executor 缺少 `base_url` 时直接以 401 失败），补上 `base_url` 后错误形态变成 404，但通道依旧由原生 executor 承载，永远不会走插件的 oauth 逻辑。
+
+下一步有两条互斥路线，都需要用户决策：
+
+1. **改宿主侧配置**：把 `minimax` 这条 openai-compatibility 条目改名或停用，让插件 executor 接管 provider `minimax`。代价是这条付费 Key 的调用入口要另作安排，且需要重启容器才生效。
+2. **改插件侧设计**：不再与 `minimax` 这个 provider 名撞车（例如改用独立 provider 名），让插件 executor 天然不与原生条目冲突。代价是客户端模型名/前缀要跟着调整，并且要发新版本。
+
 
