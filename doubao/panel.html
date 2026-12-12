@@ -389,6 +389,46 @@ function fmtCST(s){
   return d.toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}).replaceAll("/","-");
 }
 
+
+// renewRow 渲染会话续期观测行。
+//
+// 豆包不对外暴露会话到期时刻，用户唯一能验证「插件还在续期」的信号是上次
+// 成功换发时间有没有在推进，因此这里同时给出上次续期、已过时长与下次应续
+// 时间：三者一起看才能区分「还没到点」「刚续过」「循环停了」。
+function renewRow(a){
+  const last=fmtCST(a.last_renew_at);
+  const due=fmtCST(a.renew_due_at);
+  const age=a.renew_age_seconds;
+  if(!last){
+    return '<div class="row"><span class="k">会话续期</span><span class="v warn" title="还没发生过成功续期：插件启动后会先跑一轮，之后按 renew_interval_seconds 周期续期">尚未续期</span></div>';
+  }
+  // 超过一个周期 1.5 倍仍未续期，说明续期循环可能已停。
+  const stale=typeof age==="number"&&age>0&&age>(state_renewIntervalSeconds()*1.5);
+  const ageText=typeof age==="number"&&age>=0?("（"+fmtAge(age)+"前）"):"";
+  return '<div class="row"><span class="k">上次续期</span><span class="v '+(stale?"err":"ok")+'" title="'+
+    esc((stale?"已超过续期周期 1.5 倍，续期可能已停止":"会话最近一次成功换发的时间")+(due?("；下次预计续期："+due):""))+
+    '">'+esc(last)+esc(ageText)+'</span></div>';
+}
+// state_renewIntervalSeconds 返回续期周期秒数；后端未下发时按默认 4 小时。
+function state_renewIntervalSeconds(){
+  const v=window.__renewIntervalSeconds;
+  return (typeof v==="number"&&v>0)?v:14400;
+}
+// rememberRenewInterval 记录账号列表接口下发的续期周期，供卡片超期判定使用。
+function rememberRenewInterval(payload){
+  const v=payload&&payload.renew_interval_seconds;
+  if(typeof v==="number"&&v>0) window.__renewIntervalSeconds=v;
+}
+// fmtAge 把秒数转成「x 天 y 小时」「y 小时 z 分」「z 分」这类可读时长。
+function fmtAge(sec){
+  const s=Math.max(0,Math.floor(sec));
+  const d=Math.floor(s/86400),h=Math.floor((s%86400)/3600),m=Math.floor((s%3600)/60);
+  if(d>0) return d+" 天 "+h+" 小时";
+  if(h>0) return h+" 小时 "+m+" 分";
+  if(m>0) return m+" 分";
+  return s+" 秒";
+}
+
 /* ---------- 请求层 ----------
    401 累计 3 次才清 key：单次偶发 401（宿主重启 / key 轮换中）属可自愈的
    瞬时状态，无条件清 key 会把面板永久打回鉴权态。403 若命中 IP 封禁则按
@@ -557,6 +597,7 @@ function card(a){
     (a.sign_state==="missing"
       ? '<div class="row"><span class="k">请求签名</span><span class="v err" title="缺少 msToken：该账号的对话请求会被上游按未签名拒绝，重新点一次授权书签即可补齐">未采集（需重新授权）</span></div>'
       : '')+
+    renewRow(a)+
     '<div class="row"><span class="k">创建时间</span><span class="v">'+esc(fmtCST(a.created_at)||"-")+'</span></div>'+
     '<div class="row"><span class="k">更新时间</span><span class="v">'+esc(fmtCST(a.updated_at)||"-")+'</span></div>'+
     '<div class="actions">'+
@@ -606,6 +647,7 @@ async function load(){
       else toast("加载账号失败，已保留上次数据","err",String(d.error||""));
       return;
     }
+    rememberRenewInterval(d);
     const accounts=(d&&d.accounts)||[];
     // 后端瞬时返回空列表时抹掉网格会被用户感知为「数据被清空」。
     if(!accounts.length&&lastAccounts.length){

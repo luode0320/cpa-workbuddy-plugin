@@ -36,14 +36,20 @@ const (
 type workMenuEntry struct {
 	// ModelItemKey 是上游模型主键，工作模式请求三处都要用它。
 	ModelItemKey string `json:"model_item_key"`
+	// ItemID 是菜单条目 ID，模型键无法派生别名时作为兜底。
+	ItemID string `json:"item_id"`
 	// Name 是菜单展示名（如 GLM 5.4）。
 	Name string `json:"name"`
+	// SubTitleName 是菜单副标题，用作模型说明。
+	SubTitleName string `json:"sub_title_name"`
 	// ModelExtraParams 承载记忆档位与上下文窗口。
 	ModelExtraParams json.RawMessage `json:"model_extra_params"`
-	// ReasoningEffortConfig 承载默认推理档位。
-	ReasoningEffortConfig struct {
-		DefaultLevel int `json:"default_level"`
-	} `json:"reasoning_effort_config"`
+	// ReasoningEffortConfig 承载推理档位表；档位表可空，旧版菜单只给默认档位。
+	ReasoningEffortConfig *catalogReasoningConfig `json:"reasoning_effort_config"`
+	// SubscribeConfig 标记该模型是否需要升级套餐才能用。
+	SubscribeConfig *struct {
+		NeedUpgrade bool `json:"need_upgrade"`
+	} `json:"subscribe_config"`
 }
 
 // workModelExtra 是 model_extra_params 的取值。
@@ -96,11 +102,19 @@ type workLaunchResponse struct {
 }
 
 // workModelCache 缓存一次工作模式模型菜单。
+//
+// 成功结果按账号缓存 workModelDiscoveryTTL；失败结果按 catalogFailureTTL
+// 负缓存，避免宿主每次轮询模型列表都把同一个失败请求重打一遍上游。
 type workModelCache struct {
 	mu        sync.Mutex
 	aliases   []modelAlias
 	fetchedAt time.Time
 	authID    string
+	// lastErr 是上一次失败的错误；非空且未过期时直接复用，不再打上游。
+	lastErr   error
+	errAt     time.Time
+	// inflight 是单飞标记：并发刷新只让一个请求真正打上游，其余等它落缓存。
+	inflight chan struct{}
 }
 
 var workAliasCache workModelCache
@@ -313,10 +327,21 @@ func appendWorkAlias(out *[]modelAlias, seen map[string]struct{}, item workMenuE
 	if key == "" {
 		return
 	}
-	if _, dup := seen[key]; dup {
+	// 需要升级套餐的模型不出现在目录里：选它只会换来一次付费墙错误。
+	if item.SubscribeConfig != nil && item.SubscribeConfig.NeedUpgrade {
 		return
 	}
-	seen[key] = struct{}{}
+	name := strings.TrimSpace(item.Name)
+
+	// 1. 派生稳定 ID：契约表优先，避免上游改版后客户端模型名漂移。
+	id := stableCatalogModelID(key, item.ItemID, name)
+	if id == "" {
+		id = workAliasID(name, key)
+	}
+	if _, dupID := seen[id]; dupID {
+		return
+	}
+	seen[id] = struct{}{}
 
 	var extra workModelExtra
 	if len(item.ModelExtraParams) > 0 {
@@ -325,20 +350,30 @@ func appendWorkAlias(out *[]modelAlias, seen map[string]struct{}, item workMenuE
 			extra = workModelExtra{}
 		}
 	}
-	name := strings.TrimSpace(item.Name)
 	alias := modelAlias{
-		ID:            workAliasID(name, key),
+		ID:            id,
 		DisplayName:   name,
 		Description:   workAliasDescription(name),
 		ModelItemKey:  key,
 		MemoryProfile: strings.TrimSpace(extra.MemoryProfile),
 		TotalWindow:   strings.TrimSpace(extra.TotalWindow),
+		Version:       catalogKeyVersion(key),
 	}
 	if alias.DisplayName == "" {
 		alias.DisplayName = alias.ID
 	}
-	if item.ReasoningEffortConfig.DefaultLevel > 0 {
-		alias.ReasoningEffort = strconv.Itoa(item.ReasoningEffortConfig.DefaultLevel)
+	if subtitle := strings.TrimSpace(item.SubTitleName); subtitle != "" {
+		alias.Description = subtitle
+	}
+
+	// 2. 归一推理档位：菜单给了档位表就完整带上，否则只带默认档位。
+	levels, names, defaultLevel := catalogEffortConfig(item.ReasoningEffortConfig)
+	alias.EffortLevels = levels
+	alias.EffortNames = names
+	if defaultLevel > 0 {
+		alias.ReasoningEffort = strconv.Itoa(defaultLevel)
+	} else if len(levels) > 0 {
+		alias.ReasoningEffort = strconv.Itoa(levels[len(levels)-1])
 	}
 	*out = append(*out, alias)
 }
@@ -394,26 +429,114 @@ func cachedWorkModels(sa *StoredAuth, force bool) ([]modelAlias, error) {
 		return nil, fmt.Errorf("账号为空")
 	}
 
-	workAliasCache.mu.Lock()
-	if !force && workAliasCache.authID == sa.AuthID && len(workAliasCache.aliases) > 0 &&
-		time.Since(workAliasCache.fetchedAt) < workModelDiscoveryTTL {
-		cached := workAliasCache.aliases
-		workAliasCache.mu.Unlock()
+	// 1. 先看失败负缓存：同一账号刚失败过就不要再打上游。
+	//
+	// 顺序必须在成功缓存之前：刷新失败时旧目录仍保留，若先命中成功缓存，
+	// 负缓存永远不生效，宿主的模型列表轮询会每秒重打一次上游。
+	if errRecent := workModelsRecentFailure(sa.AuthID, force); errRecent != nil {
+		return nil, errRecent
+	}
+	// 2. 成功缓存。
+	if cached, ok := workModelsCached(sa.AuthID, force); ok {
 		return cached, nil
 	}
-	workAliasCache.mu.Unlock()
 
-	aliases, errDiscover := discoverWorkModels(sa, modelDiscoveryTimeout)
-	if errDiscover != nil {
-		return nil, errDiscover
+	// 3. 单飞：并发刷新只放一个请求出去，其余等它写回缓存。
+	release, leader := workModelsAcquireFetch()
+	if !leader {
+		<-release
+		if cached, ok := workModelsCached(sa.AuthID, false); ok {
+			return cached, nil
+		}
+		if errRecent := workModelsRecentFailure(sa.AuthID, false); errRecent != nil {
+			return nil, errRecent
+		}
+		return nil, fmt.Errorf("菜单刷新协调失败")
 	}
 
+	aliases, errDiscover := discoverWorkModels(sa, modelDiscoveryTimeout)
+	workModelsStoreFetch(sa.AuthID, aliases, errDiscover)
+	return aliases, errDiscover
+}
+
+// workModelsCached 读取成功缓存。
+// [参数] authID: 账号标识；force: true 时忽略缓存。
+// [返回] 缓存的别名副本与是否命中。
+// 最近修改时间：2026-12-12 19:10:00；改动原因：新增，从 cachedWorkModels 抽出便于单飞复用。
+func workModelsCached(authID string, force bool) ([]modelAlias, bool) {
+	if force {
+		return nil, false
+	}
 	workAliasCache.mu.Lock()
-	workAliasCache.aliases = aliases
-	workAliasCache.fetchedAt = time.Now()
-	workAliasCache.authID = sa.AuthID
-	workAliasCache.mu.Unlock()
-	return aliases, nil
+	defer workAliasCache.mu.Unlock()
+	if workAliasCache.authID != authID || len(workAliasCache.aliases) == 0 {
+		return nil, false
+	}
+	if time.Since(workAliasCache.fetchedAt) >= workModelDiscoveryTTL {
+		return nil, false
+	}
+	out := make([]modelAlias, len(workAliasCache.aliases))
+	copy(out, workAliasCache.aliases)
+	return out, true
+}
+
+// workModelsRecentFailure 读取失败负缓存。
+// [参数] authID: 账号标识；force: true 时忽略负缓存（用户主动刷新要重试）。
+// [返回] 未过期的上次错误；无负缓存时返回 nil。
+// 最近修改时间：2026-12-12 19:10:00；改动原因：新增，失败也要缓存，避免轮询打爆上游。
+func workModelsRecentFailure(authID string, force bool) error {
+	if force {
+		return nil
+	}
+	workAliasCache.mu.Lock()
+	defer workAliasCache.mu.Unlock()
+	if workAliasCache.authID != authID || workAliasCache.lastErr == nil {
+		return nil
+	}
+	if time.Since(workAliasCache.errAt) >= catalogFailureTTL {
+		return nil
+	}
+	return workAliasCache.lastErr
+}
+
+// workModelsAcquireFetch 取得单飞权。
+// [参数] 无。
+// [返回] leader 为 true 时 release 供自己调用；否则阻塞在 release 上等结果。
+// 最近修改时间：2026-12-12 19:10:00；改动原因：新增，避免并发刷新重复打上游。
+func workModelsAcquireFetch() (chan struct{}, bool) {
+	workAliasCache.mu.Lock()
+	defer workAliasCache.mu.Unlock()
+	if workAliasCache.inflight != nil {
+		return workAliasCache.inflight, false
+	}
+	done := make(chan struct{})
+	workAliasCache.inflight = done
+	return done, true
+}
+
+// workModelsStoreFetch 写回一次刷新结果并释放单飞权。
+// [参数] authID: 账号标识；aliases: 成功结果；errDiscover: 失败原因。
+// [返回] 无。
+// 最近修改时间：2026-12-12 19:10:00；改动原因：新增，成功与失败分别落缓存。
+func workModelsStoreFetch(authID string, aliases []modelAlias, errDiscover error) {
+	workAliasCache.mu.Lock()
+	defer workAliasCache.mu.Unlock()
+	done := workAliasCache.inflight
+	workAliasCache.inflight = nil
+	workAliasCache.authID = authID
+	// 1. 失败不清空既有成功缓存：旧目录仍可用，比空目录强。
+	if errDiscover != nil {
+		workAliasCache.lastErr = errDiscover
+		workAliasCache.errAt = time.Now()
+	} else {
+		workAliasCache.aliases = aliases
+		workAliasCache.fetchedAt = time.Now()
+		workAliasCache.lastErr = nil
+		workAliasCache.errAt = time.Time{}
+	}
+	if done != nil {
+		close(done)
+	}
 }
 
 // refreshWorkModels 尝试刷新工作模式菜单缓存。
@@ -452,5 +575,8 @@ func resetWorkModelCache() {
 	workAliasCache.aliases = nil
 	workAliasCache.fetchedAt = time.Time{}
 	workAliasCache.authID = ""
+	workAliasCache.lastErr = nil
+	workAliasCache.errAt = time.Time{}
+	workAliasCache.inflight = nil
 	workAliasCache.mu.Unlock()
 }

@@ -48,6 +48,7 @@ import "C"
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -137,6 +138,26 @@ type Config struct {
 	WorkEnableSandbox bool `yaml:"work_enable_sandbox" json:"work_enable_sandbox"`
 	// WorkWorkspace 工作模式工作目录；空表示不启用本地目录映射。
 	WorkWorkspace string `yaml:"work_workspace" json:"work_workspace"`
+	// DialogEndpoint 是对话请求使用的上游端点族。
+	//
+	// 两个取值："chat" 走 /chat/completion（需 msToken + a_bogus 签名，支持三段
+	// 续接点与 chat_ability）、"samantha" 走 /samantha/chat/completion（免签名，
+	// 但只能新建会话，不支持视频确认轮的三段续接）。
+	//
+	// 为什么必须是显式配置而不是「有模型选型就自动切」：开源实现
+	// doujie-oauth go/doubao.go:118-123 用 hasSelection 自动切 chat，结果是
+	// 用户以为在用 samantha 免签名通道、实际每次都被切到需要外部签名器的 chat
+	// 通道（该仓库 go/dispatch.go:72 自述 chat "usually needs an external signer"）。
+	// 隐式切换会让「为什么还是失败」变成无法从配置推断的问题，因此本插件要求
+	// 调用方显式选择。
+	//
+	// 视频请求永远走 chat，与本项无关。
+	DialogEndpoint string `yaml:"dialog_endpoint" json:"dialog_endpoint"`
+	// DialogDeepThink 是对话通道是否开启深度思考。
+	//
+	// samantha 通道把深度思考表达为 completion_option.use_deep_think + 档位字符串，
+	// 与工作模式的 need_deep_think=10001 不是同一套字段，故单独配置。
+	DialogDeepThink bool `yaml:"dialog_deep_think" json:"dialog_deep_think"`
 }
 
 // defaultConfig 返回插件默认配置。
@@ -161,6 +182,8 @@ func defaultConfig() Config {
 		WorkReasoningEffort:      defaultWorkReasoningEffort,
 		WorkMemoryProfile:        defaultWorkMemoryProfile,
 		WorkTotalWindow:          defaultWorkTotalWindow,
+		DialogEndpoint:           defaultDialogEndpoint,
+		DialogDeepThink:          false,
 	}
 }
 
@@ -340,6 +363,8 @@ func doubaoRegistration() registration {
 				{Name: "work_total_window", Type: pluginapi.ConfigFieldTypeString, Description: "工作模式默认上下文窗口（如 300000）。"},
 				{Name: "work_enable_sandbox", Type: pluginapi.ConfigFieldTypeBoolean, Description: "是否声明本地沙箱；无人值守部署必须为 false，否则请求会挂到超时。"},
 				{Name: "work_workspace", Type: pluginapi.ConfigFieldTypeString, Description: "工作模式工作目录；留空表示不声明本地目录。"},
+				{Name: "dialog_endpoint", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: []string{dialogEndpointChat, dialogEndpointSamantha}, Description: "对话端点族：chat 走 /chat/completion（需签名，支持续接）；samantha 走 /samantha/chat/completion（免签名，仅新建会话）。视频始终走 chat。"},
+				{Name: "dialog_deep_think", Type: pluginapi.ConfigFieldTypeBoolean, Description: "对话通道是否开启深度思考（仅 samantha 通道生效）。"},
 			},
 		},
 		Capabilities: registrationCapability{
@@ -441,6 +466,8 @@ type configOverride struct {
 	WorkTotalWindow          string `yaml:"work_total_window"`
 	WorkEnableSandbox        bool   `yaml:"work_enable_sandbox"`
 	WorkWorkspace            string `yaml:"work_workspace"`
+	DialogEndpoint           string `yaml:"dialog_endpoint"`
+	DialogDeepThink          *bool  `yaml:"dialog_deep_think"`
 }
 
 // configurePlugin 解析宿主下发的 YAML 配置并更新运行期配置。
@@ -516,6 +543,21 @@ func configurePlugin(raw []byte) error {
 		}
 		if decoded.WorkWorkspace != "" {
 			cfg.WorkWorkspace = decoded.WorkWorkspace
+		}
+		if decoded.DialogEndpoint != "" {
+			// 非法取值回落到 chat 而不是报错：本项只影响走哪条通道，
+			// 因一个拼写错误让整份配置加载失败会连带把其它已生效项打回默认值。
+			if normalized, ok := normalizeDialogEndpoint(decoded.DialogEndpoint); ok {
+				cfg.DialogEndpoint = normalized
+			} else {
+				log.Printf("[doubao] unknown dialog_endpoint %q, falling back to %s", decoded.DialogEndpoint, dialogEndpointChat)
+				cfg.DialogEndpoint = dialogEndpointChat
+			}
+		}
+		// 指针字段：只有显式出现在配置里才覆盖，缺省保留原有默认值。
+		// 用值字段会无法区分「配了 false」与「没配」，前者是合法配置。
+		if decoded.DialogDeepThink != nil {
+			cfg.DialogDeepThink = *decoded.DialogDeepThink
 		}
 		cfg.WorkEnableSandbox = decoded.WorkEnableSandbox
 	}

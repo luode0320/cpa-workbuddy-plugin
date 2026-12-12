@@ -125,7 +125,61 @@ const (
 
 	// workWorkspaceMarker 是客户端工作目录标记。
 	workWorkspaceMarker = "\\Doubao"
+
+	// dialogEndpointChat 表示对话走 /chat/completion（需 msToken + a_bogus 签名）。
+	dialogEndpointChat = "chat"
+
+	// dialogEndpointSamantha 表示对话走 /samantha/chat/completion（免签名）。
+	dialogEndpointSamantha = "samantha"
+
+	// defaultDialogEndpoint 是对话端点的缺省取值。
+	//
+	// 缺省保持 chat 而不是跟开源实现一样默认 samantha：本插件的对话能力当前
+	// 以工作模式（agent_mode=1）为主，而工作模式的模型选型必须走 /chat/completion
+	// 的 model_config 三段结构；samantha 通道没有等价字段，切过去只会静默退回
+	// 账号默认模型。让免签名通道成为显式选项，避免「切了通道模型悄悄变了」。
+	defaultDialogEndpoint = dialogEndpointChat
 )
+
+// normalizeDialogEndpoint 归一化对话端点配置值。
+//
+// 只接受 chat / samantha 两个取值（忽略大小写与首尾空白）；其余返回 false，
+// 由调用方决定回落策略。
+// [参数] raw: 配置里的原始字符串。
+// [返回] 归一后的取值与是否合法。
+// 最近修改时间：2026-12-12 16:40:00；改动原因：新增，对话端点配置归一化。
+func normalizeDialogEndpoint(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case dialogEndpointChat:
+		return dialogEndpointChat, true
+	case dialogEndpointSamantha:
+		return dialogEndpointSamantha, true
+	default:
+		return "", false
+	}
+}
+
+// useSamanthaDialog 判断本次对话是否应走 samantha 免签名通道。
+//
+// 续接请求（resume 非零）一律不走 samantha：该通道没有 section_id /
+// message_index / chat_ability 的对应字段，续接过去会变成一条孤立新消息，
+// 参数确认永远等不到「开始生成」。
+// [参数] mode: 生成模式；resume: 会话续接点。
+// [返回] 应走 samantha 通道时返回 true。
+// 最近修改时间：2026-12-12 16:40:00；改动原因：新增，通道选择唯一判据。
+func useSamanthaDialog(mode generationMode, resume resumePoint) bool {
+	// 1. 视频链路只能走 /chat/completion（需要 chat_ability 与三段续接）。
+	if mode.Kind == "video" || mode.Skill == skillVideoGen {
+		return false
+	}
+	// 2. 续接请求同样只能走 /chat/completion。
+	if !resume.isZero() {
+		return false
+	}
+	// 3. 其余按显式配置决定。
+	endpoint, ok := normalizeDialogEndpoint(currentConfig().DialogEndpoint)
+	return ok && endpoint == dialogEndpointSamantha
+}
 
 // videoParams 是一次视频请求归一后的参数集合。
 //

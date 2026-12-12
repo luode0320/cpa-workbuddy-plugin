@@ -998,6 +998,103 @@ func scanSSE(r io.Reader, onEvent func(completionEvent) bool) error {
 	return scanner.Err()
 }
 
+// samanthaStreamError 把上游非 200 的响应体解成结构化错误。
+//
+// samantha 通道出问题时上游仍会回 JSON 而非 SSE，若不还原业务码，换号与冷却
+// 只能看到一个裸 HTTP 状态，把「账号被风控」误判成「上游故障」。
+// [参数] status: HTTP 状态码；payload: 响应体（已截断）。
+// [返回] 结构化上游错误。
+// 最近修改时间：2026-12-12 17:05:00；改动原因：新增，samantha 非 200 响应结构化。
+func samanthaStreamError(status int, payload []byte) error {
+	var body struct {
+		Code int    `json:"code"`
+		Msg  string `json:"message"`
+	}
+	code := 0
+	message := strings.TrimSpace(string(payload))
+	if json.Unmarshal(payload, &body) == nil {
+		if body.Code != 0 {
+			code = body.Code
+		}
+		if strings.TrimSpace(body.Msg) != "" {
+			message = body.Msg
+		}
+	}
+	if len(message) > 200 {
+		message = message[:200]
+	}
+	return &upstreamError{
+		StatusCode: status,
+		Code:       code,
+		Message:    fmt.Sprintf("上游返回 HTTP %d：%s", status, message),
+	}
+}
+
+// streamSamanthaCompletion 发起一次 samantha 对话请求并逐帧回调。
+//
+// 与 streamCompletion 的结构刻意保持一致（同样的闸门、同样的 msToken 采纳、
+// 同样的 jar 落盘），差别只在三处，都是通道本身的属性：
+//  1. 端点走 samanthaURL，不带 msToken 与 a_bogus 签名；
+//  2. 请求体是 samanthaCompletionRequest，不复用 completionRequest；
+//  3. 分帧器兼容 event_type/event_data 形态，见 scanSamanthaStream。
+//
+// [参数] ctx: 上下文；sa: 账号；body: samantha 请求体；deepThink: 是否开深度思考；
+// onEvent: 事件回调（返回 false 提前结束）。
+// [返回] 请求或读取错误。
+// 最近修改时间：2026-12-12 17:05:00；改动原因：新增，免签名通道发流。
+func streamSamanthaCompletion(ctx context.Context, sa *StoredAuth, body *samanthaCompletionRequest, deepThink bool, onEvent func(completionEvent) bool) error {
+	// 1. 先编码请求体：后续几个分支都要用原始字节，避免重复序列化。
+	raw, errMarshal := json.Marshal(body)
+	if errMarshal != nil {
+		return fmt.Errorf("编码 samantha 请求失败：%w", errMarshal)
+	}
+
+	req, errReq := http.NewRequestWithContext(ctx, http.MethodPost, samanthaURL(sa), bytes.NewReader(raw))
+	if errReq != nil {
+		return fmt.Errorf("构造 samantha 请求失败：%w", errReq)
+	}
+	for key, values := range samanthaRequestHeaders() {
+		for _, v := range values {
+			req.Header.Set(key, v)
+		}
+	}
+
+	// 2. 与 chat 通道共用传输层与闸门：并发配额是账号级的，分两条通道只会削弱限制。
+	client, jar := newUpstreamClient(sa, 0)
+	ticket, errTicket := acquireUpstream(ctx, sa.AuthID, upstreamKindChat)
+	if errTicket != nil {
+		return errTicket
+	}
+	var gateErr error
+	defer func() {
+		releaseUpstream(ticket, gateErr)
+	}()
+
+	resp, errDo := client.Do(req)
+	if errDo != nil {
+		gateErr = errDo
+		return fmt.Errorf("请求 samantha 上游失败：%w", errDo)
+	}
+	defer resp.Body.Close()
+	defer func() {
+		_ = jar.persist(sa)
+	}()
+
+	// 3. msToken 仍要接：即便本通道当前不用它签名，它也是账号下一条 /chat/completion
+	//    请求的凭据，丢了等于让视频链路提前过期。
+	adoptMsTokenFromHeader(sa, jar, resp.Header)
+
+	if resp.StatusCode != http.StatusOK {
+		payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		gateErr = samanthaStreamError(resp.StatusCode, payload)
+		return gateErr
+	}
+
+	// 4. 流内错误同样不体现在返回值上，另行截取业务码供闸门判定。
+	errStream := scanSamanthaStream(resp.Body, wrapStreamErrorProbe(onEvent, &gateErr))
+	return errStream
+}
+
 // newUpstreamClient 构造带上游凭据的 HTTP 客户端。
 //
 // 使用 durableJar 而非原始 header：上游下发的 Set-Cookie 需要被捕获并落盘
@@ -1321,6 +1418,356 @@ func collectCompletion(ctx context.Context, sa *StoredAuth, text string, mode ge
 	return collectCompletionWithResume(ctx, sa, text, mode, resumePoint{ConversationID: conversationID}, needCreate, onDelta)
 }
 
+// samantha 通道的事件类型码（对方 go/doubao.go:280-341 同源）。
+//
+// 关键事实：samantha 的分帧没有 `event:` 行，事件名与负载都包在 data 的
+// event_type / event_data 里，且 **event_type 是整数而不是字符串**。
+// 按字符串解会把每一帧都当空事件丢掉，表现为「上游 200 但一个字都没有」。
+const (
+	// samanthaEventFinish 表示消息结束，可以停止读取。对方把它作为唯一的结束判据。
+	samanthaEventFinish = 2003
+	// samanthaEventError 表示流内失败，event_data 里带业务错误对象。
+	samanthaEventError = 2005
+
+	// samanthaContentTypeThinkMix 是「思考 + 正文」混合内容类型。
+	samanthaContentTypeThinkMix = 2008
+	// samanthaContentTypeThinkOnly 是纯思考内容类型。
+	samanthaContentTypeThinkOnly = 10040
+)
+
+// samanthaEventEnvelope 是 samantha 通道的事件信封形态。
+type samanthaEventEnvelope struct {
+	// EventType 是事件类型码，**整数**。
+	EventType int `json:"event_type"`
+	// EventData 是该事件的负载，可能是对象、也可能是二次编码的字符串。
+	EventData json.RawMessage `json:"event_data"`
+}
+
+// samanthaFrame 是本通道一帧解析出来的结果。
+type samanthaFrame struct {
+	// Text 是正文增量。
+	Text string
+	// Think 是思考内容增量。
+	Think string
+	// Failure 是流内失败文案，非空即应终止本次请求。
+	Failure string
+	// Code 是流内失败的业务码，供换号与冷却判定。
+	Code int
+	// Finished 表示这是结束帧。
+	Finished bool
+}
+
+// samanthaTextDeltas 是 samantha 单帧的候选结构。
+//
+// 上游在 event_data 里直接给 message 对象，同时 message.content 可能是对象、
+// 也可能是二次编码的字符串（对方 parseDoubaoEvent 的两个类型分支即此意），
+// 因此两处都要能接住。
+type samanthaStreamPayload struct {
+	Message struct {
+		Content    json.RawMessage `json:"content"`
+		ContentType int            `json:"content_type"`
+	} `json:"message"`
+	Status int `json:"status"`
+}
+
+// samanthaContentBody 是 message.content 解出来的内容体。
+type samanthaContentBody struct {
+	Text  string `json:"text"`
+	Think string `json:"think"`
+	Title string `json:"title"`
+}
+
+// parseSamanthaFrame 解析一帧 samantha 事件。
+//
+// 逻辑与对方 parseDoubaoEvent 对齐，但只保留本插件需要的部分：
+// 文本、思考、失败、结束。生成结果（图片/视频）不在本通道出现，故不解析。
+// [参数] data: 事件负载（data: 行的内容）。
+// [返回] 帧结果；无法识别时 ok 为 false。
+// 最近修改时间：2026-12-12 17:20:00；改动原因：修正 event_type 为整数并补齐二次编码解包。
+func parseSamanthaFrame(data []byte) (samanthaFrame, bool) {
+	var frame samanthaFrame
+	var envelope samanthaEventEnvelope
+	if json.Unmarshal(data, &envelope) != nil || envelope.EventType == 0 {
+		return frame, false
+	}
+
+	// 1. 失败帧：event_data 要么是错误对象，要么是一句纯文本原因。
+	//    业务码必须原样带回：换号与冷却判定全靠它（failover.go:102 shouldRotate），
+	//    只传文案会让「账号被风控」被当成「上游偶发失败」，账号永远不换。
+	if envelope.EventType == samanthaEventError {
+		frame.Finished = true
+		// 本通道没有 error_code 包装，业务码直接躺在 event_data 顶层，因此按
+		// 通用对象解一次再落到 streamError，而不是只认 `error_code` 键。
+		var raw struct {
+			Code     int             `json:"code"`
+			ErrorCode int            `json:"error_code"`
+			Message  string          `json:"message"`
+			ErrorMsg string          `json:"error_msg"`
+			Extra    json.RawMessage `json:"extra"`
+		}
+		if json.Unmarshal(envelope.EventData, &raw) == nil && (raw.Code != 0 || raw.ErrorCode != 0) {
+			code := raw.ErrorCode
+			if code == 0 {
+				code = raw.Code
+			}
+			message := strings.TrimSpace(raw.ErrorMsg)
+			if message == "" {
+				message = strings.TrimSpace(raw.Message)
+			}
+			frame.Code = code
+			// 复用既有的错误码文案表：decisive 的是「人机验证 vs 限流」这种区分，
+			// 自己拼文案会让两条通道对同一个 710022004 给出不同提示。
+			frame.Failure = statusCodeHint(code, message)
+			return frame, true
+		}
+		if e, ok := parseStreamError(envelope.EventData); ok {
+			frame.Code = e.ErrorCode
+			frame.Failure = streamErrorHint(e)
+			return frame, true
+		}
+		var detail string
+		if json.Unmarshal(envelope.EventData, &detail) == nil {
+			frame.Failure = strings.TrimSpace(detail)
+		} else {
+			frame.Failure = truncateText(string(envelope.EventData), 200)
+		}
+		if frame.Failure == "" {
+			frame.Failure = "上游流内返回失败"
+		}
+		return frame, true
+	}
+
+	// 2. 结束帧：正文在此之前已经全部到达。
+	if envelope.EventType == samanthaEventFinish {
+		frame.Finished = true
+		return frame, true
+	}
+
+	// 3. 普通帧：event_data 可能是对象，也可能是一段二次编码的 JSON 字符串。
+	payloadRaw := envelope.EventData
+	var probe map[string]any
+	if json.Unmarshal(payloadRaw, &probe) != nil {
+		var inner string
+		if json.Unmarshal(payloadRaw, &inner) != nil {
+			return frame, false
+		}
+		payloadRaw = []byte(inner)
+	}
+	var payload samanthaStreamPayload
+	if json.Unmarshal(payloadRaw, &payload) != nil {
+		return frame, false
+	}
+	// 没有 message 段的帧（ACK、推荐追问等）解析成功但无文本，交给调用方忽略。
+	content := decodeSamanthaContent(payload.Message.Content)
+
+	// 按 content_type 决定这段内容是正文还是思考：同一帧里 text 与 think 可能同时
+	// 存在，不看类型会让整段思考被当正文拼进回答（对方 go/doubao.go:325-337 同源）。
+	// 2008 是「思考 + 正文混合」，两种都取；10040 只取思考。
+	switch payload.Message.ContentType {
+	case samanthaContentTypeThinkMix:
+		frame.Think = content.Think
+		frame.Text = content.Text
+	case samanthaContentTypeThinkOnly:
+		frame.Think = content.Think
+		if frame.Think == "" {
+			frame.Think = content.Title
+		}
+	default:
+		frame.Text = content.Text
+		// 类型缺失或未知时仍尝试取思考内容：思考帧不带 content_type 时
+		// 完全不取会让思考链整段丢失，而这比多取一段文本代价小。
+		if content.Think != "" && content.Text == "" {
+			frame.Think = content.Think
+		}
+	}
+	return frame, true
+}
+
+// decodeSamanthaContent 把 message.content 解成内容体。
+//
+// content 既可能是对象，也可能是二次编码的字符串，两种都要认；解不出来时
+// 返回空内容体，让上层按「本帧无文本」处理，而不是把整帧当解析失败。
+// [参数] raw: 原始 JSON。
+// [返回] 内容体。
+// 最近修改时间：2026-12-12 17:20:00；改动原因：新增，content 双形态解包。
+func decodeSamanthaContent(raw json.RawMessage) samanthaContentBody {
+	var body samanthaContentBody
+	if len(raw) == 0 {
+		return body
+	}
+	// 1. 字符串形态优先：它对 content 是"字符串化的对象"，直接解对象只会得到零值。
+	var inner string
+	if json.Unmarshal(raw, &inner) == nil {
+		var decoded samanthaContentBody
+		if json.Unmarshal([]byte(inner), &decoded) == nil {
+			return decoded
+		}
+	}
+	// 2. 对象形态。
+	_ = json.Unmarshal(raw, &body)
+	return body
+}
+
+// scanSamanthaStream 逐帧解析 samantha 通道的 SSE 流。
+//
+// 与 scanSSE 的差别只有一处：本通道可能把事件名与负载包在 data 里的
+// event_type / event_data 中，因此在标准 `event:`/`data:` 分帧后多做一步解包。
+// 标准形态仍然原样通过，所以两条通道可以共用同一套事件回调。
+//
+// onEvent 返回 false 表示调用方已拿到所需内容，立即停止读取。
+// [参数] r: 流读取器；onEvent: 事件回调。
+// [返回] 读取错误。
+// 最近修改时间：2026-12-12 17:05:00；改动原因：新增，samantha 分帧器。
+func scanSamanthaStream(r io.Reader, onEvent func(completionEvent) bool) error {
+	return scanSSE(r, func(ev completionEvent) bool {
+		frame, ok := parseSamanthaFrame(ev.Data)
+		if !ok {
+			// 纯文本 data（非 JSON）直接当正文：上游偶有裸文本帧。
+			if text := strings.TrimSpace(string(ev.Data)); text != "" && ev.Name == "" {
+				if !json.Valid(ev.Data) {
+					return onEvent(completionEvent{Name: "CHUNK_DELTA", Data: mustJSONText(text)})
+				}
+			}
+			return true
+		}
+		if frame.Failure != "" {
+			// 业务码与文案一起递上去：只传文案会让上层拿到 code=0，
+			// 换号判据失效（见 SAMANTHA_FAILURE 分支的说明）。
+			if payload, errMarshal := json.Marshal(map[string]any{"code": frame.Code, "message": frame.Failure}); errMarshal == nil {
+				return onEvent(completionEvent{Name: "SAMANTHA_FAILURE", Data: payload})
+			}
+			return onEvent(completionEvent{Name: "SAMANTHA_FAILURE", Data: mustJSONText(frame.Failure)})
+		}
+		if frame.Text != "" {
+			// 借助既有回调形状复用上层累加逻辑：正文→CHUNK_DELTA，思考→STREAM_MSG_NOTIFY。
+			if !onEvent(completionEvent{Name: "CHUNK_DELTA", Data: mustJSONText(frame.Text)}) {
+				return false
+			}
+		}
+		if frame.Think != "" {
+			// 思考内容单独编码一次：mustJSONText 产出的是 {"delta":...}，
+			// 思考帧的负载是裸字符串，两者形状不同，不能复用。
+			if payload, errMarshal := json.Marshal(frame.Think); errMarshal == nil {
+				if !onEvent(completionEvent{Name: "SAMANTHA_THINK", Data: payload}) {
+					return false
+				}
+			}
+		}
+		if frame.Finished {
+			return onEvent(completionEvent{Name: "SSE_REPLY_END"})
+		}
+		return true
+	})
+}
+
+// mustJSONText 把纯文本包成 CHUNK_DELTA 期望的 {"delta":"..."} 形状。
+//
+// 为什么绕这一下而不是直接传原文本：上层的事件分发统一按 JSON 解包，
+// 直接塞裸文本会让每一帧解析失败、静默丢字。
+// [参数] text: 文本增量。
+// [返回] 序列化后的字节；失败时返回空对象。
+// 最近修改时间：2026-12-12 17:20:00；改动原因：新增，裸文本帧转标准形状。
+func mustJSONText(text string) []byte {
+	raw, errMarshal := json.Marshal(map[string]string{"delta": text})
+	if errMarshal != nil {
+		return []byte("{}")
+	}
+	return raw
+}
+
+// collectSamanthaWithResume 走免签名通道执行一轮对话并聚合完整结果。
+//
+// 调用方保证 resume.isZero() 成立（见 useSamanthaDialog）：本通道没有
+// section_id / message_index，接不住续接请求。
+// [参数] ctx: 上下文；sa: 账号；text: 用户文本；mode: 生成模式；
+// onDelta: 文本增量回调。
+// [返回] 聚合结果与错误。
+// 最近修改时间：2026-12-12 17:05:00；改动原因：新增，免签名通道聚合。
+func collectSamanthaWithResume(ctx context.Context, sa *StoredAuth, text string, mode generationMode, onDelta func(string)) (*completionResult, error) {
+	cfg := currentConfig()
+	deepThink := cfg.DialogDeepThink
+	body := buildSamanthaRequest(sa, text, mode, deepThink)
+
+	var (
+		textBuf   strings.Builder
+		fullText  string
+		reasoning strings.Builder
+		convID    string
+		streamErr error
+	)
+
+	// 1. 正文按到达顺序累加，并同步回调增量。
+	appendText := func(piece string) {
+		if piece == "" {
+			return
+		}
+		textBuf.WriteString(piece)
+		if onDelta != nil {
+			onDelta(piece)
+		}
+	}
+
+	// 2. 事件分发：samantha 只有文本类事件，没有 creation / chat_ability。
+	//    帧形状由 scanSamanthaStream 归一，这里只认三种：正文、思考、失败+结束。
+	handleEvent := func(ev completionEvent) bool {
+		switch ev.Name {
+		case "CHUNK_DELTA":
+			var payload struct {
+				Delta string `json:"delta"`
+			}
+			if json.Unmarshal(ev.Data, &payload) == nil {
+				appendText(payload.Delta)
+			}
+
+		case "SAMANTHA_THINK":
+			var think string
+			if json.Unmarshal(ev.Data, &think) == nil && think != "" {
+				reasoning.WriteString(think)
+			}
+
+		case "SAMANTHA_FAILURE":
+			// 负载是 {code, message} 结构：业务码必须带出去，否则换号与冷却
+			// 判据（failover.go:102 shouldRotate）看到的是 code=0，账号永不轮换。
+			var failure struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			}
+			_ = json.Unmarshal(ev.Data, &failure)
+			if strings.TrimSpace(failure.Message) == "" {
+				failure.Message = "上游流内返回失败"
+			}
+			streamErr = &upstreamError{Code: failure.Code, Message: failure.Message}
+			return false
+
+		case "SSE_REPLY_END":
+			return false
+		}
+		return true
+	}
+
+	// 3. 发起请求并收尾。
+	if errStream := streamSamanthaCompletion(ctx, sa, body, deepThink, handleEvent); errStream != nil {
+		return nil, errStream
+	}
+	if streamErr != nil {
+		return nil, streamErr
+	}
+
+	// 4. 定稿正文：整消息事件存在时以它为准，否则用增量累加结果。
+	final := textBuf.String()
+	if fullText != "" {
+		final = fullText
+	}
+	if strings.TrimSpace(final) == "" && strings.TrimSpace(reasoning.String()) == "" {
+		return nil, errors.New("上游没有返回内容")
+	}
+	return &completionResult{
+		Text:           final,
+		Reasoning:      reasoning.String(),
+		ConversationID: convID,
+	}, nil
+}
+
 // collectCompletionWithResume 执行一轮对话并聚合完整结果。
 //
 // 文本聚合口径（2026-10-17 实测确认）：回复正文分散在多种事件里，必须按到达顺序
@@ -1341,6 +1788,12 @@ func collectCompletion(ctx context.Context, sa *StoredAuth, text string, mode ge
 // [返回] 聚合结果与错误。
 // 最近修改时间：2026-11-17 01:32:00；改动原因：新增，会话续接点贯穿。
 func collectCompletionWithResume(ctx context.Context, sa *StoredAuth, text string, mode generationMode, resume resumePoint, needCreate bool, onDelta func(string), params ...videoParams) (*completionResult, error) {
+	// 0. 免签名通道分流。判据集中在 useSamanthaDialog：视频与续接请求一律不走
+	//    samantha，因为本通道没有 chat_ability，也接不住三段续接点。
+	if useSamanthaDialog(mode, resume) {
+		return collectSamanthaWithResume(ctx, sa, text, mode, onDelta)
+	}
+
 	// 1. 组装请求体：mode 决定激活视频 skill。
 	body := buildCompletionRequest(sa, text, mode, resume.ConversationID, resume.SectionID, resume.MessageIndex, needCreate, params...)
 

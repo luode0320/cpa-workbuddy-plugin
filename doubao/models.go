@@ -35,6 +35,12 @@ type modelAlias struct {
 	TotalWindow string
 	// ReasoningEffort 是推理档位（0-4）；空表示沿用上游默认档位。
 	ReasoningEffort string
+	// Version 是上游模型键里的日期后缀；同 ID 冲突时取新版。
+	Version string
+	// EffortLevels 是菜单声明的可用推理档位（升序）；空表示菜单未给档位表。
+	EffortLevels []int
+	// EffortNames 是档位到宿主档位名的映射。
+	EffortNames map[int]string
 }
 
 // capabilityAliases 是稳定的能力别名目录。
@@ -453,6 +459,8 @@ func modelInfoForAlias(alias modelAlias) pluginapi.ModelInfo {
 		DisplayName: alias.DisplayName,
 		Name:        alias.ID,
 		Description: alias.Description,
+		Version:     alias.Version,
+		Thinking:    catalogThinking(alias.EffortLevels, alias.EffortNames),
 	}
 	// 1. 技能别名改变类型，其余一律 chat。
 	switch alias.Skill {

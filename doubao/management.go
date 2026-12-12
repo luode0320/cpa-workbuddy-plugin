@@ -248,8 +248,18 @@ type accountSummary struct {
 	// msToken 只能从用户浏览器页面采集，导入前就存在的老账号会缺失，
 	// 缺失时 /chat/completion 会被上游按未签名拒绝（见 sign.go）。
 	SignState string `json:"sign_state"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	// LastRenewAt 是会话最近一次成功换发的时间；空表示还没续期过。
+	LastRenewAt string `json:"last_renew_at,omitempty"`
+	// RenewDueAt 是下一次续期应发生的时间（LastRenewAt + 续期间隔）。
+	//
+	// 只用于面板观测「续期是否真的在跑」：用户无法从上游看到会话到期时刻，
+	// 唯一可验证的信号就是 LastRenewAt 是否在动，因此必须把「下次该动的时间」
+	// 一起显示出来，否则看不出是没到期还是续期循环停了。
+	RenewDueAt string `json:"renew_due_at,omitempty"`
+	// RenewAgeSeconds 是距今距上次成功续期的秒数；-1 表示从未续期。
+	RenewAgeSeconds int64 `json:"renew_age_seconds"`
+	CreatedAt       string `json:"created_at"`
+	UpdatedAt       string `json:"updated_at"`
 }
 
 // handleListAccounts 返回全部豆包账号摘要。
@@ -274,11 +284,19 @@ func handleListAccounts() ([]byte, error) {
 			Disabled:   acc.Disabled,
 			AuthState:  authStateOf(acc),
 			SignState:  signStateOf(acc),
-			CreatedAt:  acc.CreatedAt,
-			UpdatedAt:  acc.UpdatedAt,
+			CreatedAt:       acc.CreatedAt,
+			UpdatedAt:       acc.UpdatedAt,
+			LastRenewAt:     acc.LastRenewAt,
+			RenewDueAt:      renewDueAtOf(acc.LastRenewAt),
+			RenewAgeSeconds: renewAgeSecondsOf(acc.LastRenewAt),
 		})
 	}
-	body, _ := json.Marshal(map[string]any{"accounts": list, "count": len(list)})
+	// renew_interval_seconds 一并下发：面板据此判断「上次续期」是否已超期。
+	body, _ := json.Marshal(map[string]any{
+		"accounts":               list,
+		"count":                  len(list),
+		"renew_interval_seconds": currentConfig().RenewIntervalSeconds,
+	})
 	return makeHTTPResponse(http.StatusOK, body)
 }
 
@@ -422,4 +440,35 @@ func setAccountDisabled(authID string, disabled bool) error {
 		return writeAuthFileDirect(path, acc)
 	}
 	return fmt.Errorf("账号不存在：%s", authID)
+}
+// renewDueAtOf 计算下一次续期应发生的时间。
+//
+// 续期循环的周期来自配置 renew_interval_seconds；把「上次续期 + 周期」算出来，
+// 面板才能区分「还没到点」与「循环已经停了」——这是用户唯一能观察续期是否
+// 真的在跑的信号。
+// [参数] lastRenewAt: 上次成功续期时间（RFC3339，可空）。
+// [返回] 下次续期时间（RFC3339）；无上次续期时间时返回空串。
+// 最近修改时间：2026-12-12 19:50:00；改动原因：新增，面板需观察续期是否发生。
+func renewDueAtOf(lastRenewAt string) string {
+	last, errParse := time.Parse(time.RFC3339, strings.TrimSpace(lastRenewAt))
+	if errParse != nil {
+		return ""
+	}
+	interval := time.Duration(currentConfig().RenewIntervalSeconds) * time.Second
+	if interval <= 0 {
+		interval = 4 * time.Hour
+	}
+	return last.Add(interval).Format(time.RFC3339)
+}
+
+// renewAgeSecondsOf 计算距上次成功续期的秒数。
+// [参数] lastRenewAt: 上次成功续期时间（RFC3339，可空）。
+// [返回] 秒数；从未续期或时间不可解析时返回 -1。
+// 最近修改时间：2026-12-12 19:50:00；改动原因：新增，面板按数值展示更直观。
+func renewAgeSecondsOf(lastRenewAt string) int64 {
+	last, errParse := time.Parse(time.RFC3339, strings.TrimSpace(lastRenewAt))
+	if errParse != nil {
+		return -1
+	}
+	return int64(time.Since(last).Seconds())
 }
