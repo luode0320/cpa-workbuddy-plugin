@@ -6,6 +6,11 @@
 - 范围：仓库内 18 插件体系（registry.json 现为 18 条目 / schema_version=2）的代码实现、单元测试、资产构建、发布流水线、registry 元数据同步等。
   - **对外介绍口径**：README.md 自 2026-12-12 起只展开六插件 —— `workbuddy-provider`（腾讯 CodeBuddy 国内版 + Global 版）、`traework-provider`（Trae SOLO）、`opencode-provider`（OpenCode Go / Go Plus）、`minimax-provider`（MiniMax 订阅 + API Key）、`lobster-provider`（有道龙虾 LobsterAI）、`workbuddy-token-usage`（统一 Token 用量统计看板）。**其余插件仍在仓库与生产维护中，仅不在 README 展开** —— `qoderwork-provider`、`qoder-ai-provider`、`workbuddy-ai-provider`、`cursor-provider`、`zcode-provider`、`copilot-provider`、`qwenwork-provider`、`coze-provider`、`safeguard-killer`、`doubao-provider`、`glm-provider`、`free-provider`。
 - 非范围：CLIProxyAPI 核心服务本体；跨项目文件修改。
+- **本会话（2026-12-13 03:20 - 03:40）：deveco-provider 0.1.0 首次发布 + 生产热重载生效**：
+  - **需求**：用户原话「请按仓库发布链路生成 deveco-provider 产物、补 registry 条目并通过宿主热重载生效」。
+  - **发布链**：dispatch CI `plugin=deveco-provider version=0.1.0 allow_partial=true`（run 49015737405，head 9704e724），Release 479768698 建 tag `deveco-provider-v0.1.0`，5 平台 zip + checksums（darwin/arm64 因 runner 取消按 allow_partial 丢弃）；`sha256sum -c` 5/5 OK；registry 条目由本地带真实 sha256 一次写入（`7a92bb3`），远端验证 FINAL ALL PASS。
+  - **生产生效**：`plugin-store install` HTTP 200 `restart_required=false`（source `source-636fa01121af` 动态取得）；新插件首次安装走 `plugin loaded` + `plugin registered`（非 hot reloaded 属正常），`configured/registered/enabled/effective_enabled` 全 True；落盘 `.so` sha256 `ba7e1d87…4a5ee` 与 release zip 内逐字节一致；accounts/panel 均 200；容器 RestartCount=0（未重启）。
+  - **插曲（已闭环）**：本轮曾误把空 artifacts 的 registry 占位条目推上远端（`7d827d7` 由并发会话修复移除）；生产源经探测（minimax/lobster 0.4.1 install 200）确认未整体失效，仅在 assets 就绪后才写入带真实 sha256 的完整条目，最终态正确。
 - **本会话（2026-12-13 03:30 - 03:55）：lobster-provider 模型别名路由修复（v0.4.2，已发布上线并热重载生效）**：
   - **需求**：用户原话「Lobster-provider的模型别名设置好像有问题, 我们这样设置后, free、deepseek-v4.1-flash好像无法使用。」
     附带检查：用户追问「opencode是不是也有这个别名不生效的问题, 也检查一下」。
