@@ -10,6 +10,15 @@
 
 ## 项目概况
 
+- **本会话（2026-12-12 22:10 - 22:50）：doubao-provider 阶段 2 收口 —— 文档归档补齐、gofmt 修正、面板到期时间补首屏**：
+  - **承接**：阶段 2（菜单驱动目录 + 续期观测）的代码、发布、生产验收在上一轮已全部完成；本轮负责补齐本仓库要求的收口门禁（6-review 归档、文档一致性、风格回归）并修复过程中发现的真实缺陷。
+  - **6-review 缺失（已补）**：阶段 2 此前没有 `doc/6-review/` 归档。按 `code-style-consistency-rules` 的静态 Owner 路由（`scripts/static_owner_router.py`，命中 6 步：STYLE-01/02/03/04/08/09）逐步检查后归档为 `doc/6-review/2026-12-12_223000_doubao阶段2_菜单驱动目录与续期观测_6-review.md`，结论 `STYLE: PASS`。
+  - **gofmt 对齐不合规（本轮修复）**：`catalog_flex_test.go` / `catalog_test.go` / `completion.go` / `management.go` / `work_model_discovery.go` 在 CRLF 归一后暴露纯空白对齐差异，`management.go` 另缺一个函数间空行。对照父提交 `d2921ed^` 同文件（经 LF 归一后 gofmt-clean）确认是阶段 2 引入而非历史遗留，已按 gofmt 修正并转回 CRLF 落盘；复验全仓 `doubao/*.go` gofmt 不合规文件数 = 0，`build / vet / test` 全绿（104.899s）。提交 `32e5d32`。
+  - **文档内部矛盾（本轮修正）**：阶段 2 实施/测试文档里写于发布前的「未验证项」小节与后文生产验收结论互相打架 → 改标题为「阶段 2 实施时点的未验证项（发布前）」并加时效说明，测试文档同步收敛；需求文档状态行与非范围表述、实施总览四个阶段标题（仍写「本轮/次轮/第三轮/第四轮」）与实施总览头部过期版本号（1.0.0 / 0.1.39）一并按实际进度修正。
+  - **面板到期时间补首屏（本轮新功能，v1.1.2）**：原实现把 `renew_due_at` 只放在「上次续期」行的悬浮提示（`title`）里，用户必须悬停才能看到什么时候该再续一次 —— 用户的原始诉求「面板要加上账号的过期时间」在首屏并不可见。现把「下次续期」拆成独立首屏行，与「上次续期 / 已过时长」并列；超期判定沿用既有 `stale` 口径（超过续期周期 1.5 倍标红）。后端契约未变：`renew_due_at` 仍是按 `renew_interval_seconds` 推算的**预计续期时间**（豆包上游不提供真实会话到期时刻，此点已在代码注释与文档中写明）。提交 `a2ad3e5`，版本 1.1.1 → 1.1.2。
+  - **生产复核（本轮实时）**：容器 `RestartCount=0`；插件路径 `plugins/linux/amd64/doubao-provider-v1.1.1.so`、`registered/enabled/effective_enabled` 全为 true；插件侧模型目录仍返回 **19 条**；面板账号卡片真实渲染「上次续期 2026-12-12 20:00:23（32 分前）」（浏览器首屏截图已留证）。
+  - **本轮提交**：`32e5d32`（gofmt 修正）、`e1cb92e`（阶段 1/2 需求+实施+测试+Bug+6-review 共 10 份文档 + PROJECT_CURRENT）、`a2ad3e5`（面板到期时间行 + VERSION bump）。均已推送 origin/main；工作树其余改动（`CLAUDE.md` / `free-provider/*` / `lobster/README.md` / `minimax/internal/plugin/plugin.go` / `.tmp_*` / `*.exe`）属其它会话，本轮**未纳入**。
+  - **未验证/遗留**：v1.1.2 的 CI 发布与生产 install/热重载进行中（run `48975558417`，head_sha `a2ad3e5`）；samantha 免签名通道真实出字仍未实测；阶段 3（SDK 升 v8 + 凭证级风控）、阶段 4（面板配额 + 三协议格式）未启动。
 - **本会话（2026-12-12 19:38 - 22:10）：doubao-provider 阶段 2 生产验收收口 —— 菜单驱动目录已生效，解析报错定位为旧实例残留**：
   - **承接**：阶段 2（服务端菜单驱动目录 + 续期观测）代码已完成（`catalog.go` 345 行 / `catalog_test.go` / `renew_view_test.go`），本轮负责发布到生产并完成验收。
   - **真实缺陷（本轮修复）**：上游 `/alice/slot/action_bar_v3/brief_list` 的 `item_id` 以**数字**返回（`9`/`10001`/`0`），结构体声明成 `string` ⇒ 整份菜单 `json.Unmarshal` 失败，阶段 2 核心功能在生产完全取不到数据。修复：新增 `catalogFlexString`（自定义 `UnmarshalJSON`，兼容 string/number/null，布尔与对象报错），`workMenuEntry.ItemID`/`ModelItemKey`、`workModeGroup.ModeID`、`workModelExtra` 两字段全部改用；新增 `catalog_flex_test.go`（117 行 2 用例）。提交 `da1d215`（版本 1.1.0→1.1.1）。测试二次发现 `mode_id` 兼容缺口（真实返回是字符串，上轮夹具误写数字），一并放宽。
