@@ -6,6 +6,14 @@
 - 范围：仓库内 18 插件体系（registry.json 现为 18 条目 / schema_version=2）的代码实现、单元测试、资产构建、发布流水线、registry 元数据同步等。
   - **对外介绍口径**：README.md 自 2026-12-12 起只展开六插件 —— `workbuddy-provider`（腾讯 CodeBuddy 国内版 + Global 版）、`traework-provider`（Trae SOLO）、`opencode-provider`（OpenCode Go / Go Plus）、`minimax-provider`（MiniMax 订阅 + API Key）、`lobster-provider`（有道龙虾 LobsterAI）、`workbuddy-token-usage`（统一 Token 用量统计看板）。**其余插件仍在仓库与生产维护中，仅不在 README 展开** —— `qoderwork-provider`、`qoder-ai-provider`、`workbuddy-ai-provider`、`cursor-provider`、`zcode-provider`、`copilot-provider`、`qwenwork-provider`、`coze-provider`、`safeguard-killer`、`doubao-provider`、`glm-provider`、`free-provider`。
 - 非范围：CLIProxyAPI 核心服务本体；跨项目文件修改。
+- **本会话（2026-12-13 05:00 - 05:10）：deveco-provider 0.1.1 授权修复 + 面板改进，已发布上线并热重载生效（未重启容器）**：
+  - **需求**：用户四项反馈 —— ①授权回调没成功/登录失败；②面板不再展示「当前配置」；③补插件图标；④面板加导入导出且账号数据持久化。用户明确授权修复方向选「手动复制回调」。
+  - **逆向结论**：官方浏览器授权最后一跳把 tempToken 回投到用户**本机** loopback（回调 host 硬编码 `http://localhost:`、port 仅纯数字），华为服务端不会把 tempToken 发到远程服务器；远程部署下插件监听的 loopback 端口用户浏览器不可达，这是原始登录失败根因。tempToken 换取链（temptoken/check → jwToken/check）完全在服务器侧完成，只需人工搬运 tempToken。
+  - **实现**：删缺陷桥接（曾把 code 当 tempToken）；新增 `manual_login.go`/`manual_parse.go`/`manual_submit.go` 手动回调链路，支持回调 URL/query/表单/裸 token/temptoken XHR JSON；`checkManualCallback` 校验 siteId 出现必须为 1、code 仅作归属校验绝不当票据；原生 `handleStartLogin`/`handlePollLogin` 改为引导面板（不再监听不可达 loopback），loopback 子系统保留给本地部署；面板加手动 tempToken 粘贴 UI（`login/submit`）、删「当前配置」（后端 `/config` 路由同删）、补导入导出且导出 JSON 用 `exportPayload` 包裹可回灌。
+  - **验证**：`gofmt` + `python scripts/cgo-shim-build.py deveco` build/vet/test 全绿；镜像测试覆盖 URL/裸 token/JSON 解析、code 不作票据、siteId==1、导入导出 round-trip；面板首屏截图确认手动授权框/导入导出/无配置卡。
+  - **发布链路**：代码 commit `955a873`（16 文件显式列出，避开并行会话改动）→ dispatch CI run `49024993852`（Test 全 success、5 平台构建 success、darwin/arm64 cancelled 属 allow_partial 常态、Release job success，Release id `479833039`）→ 下载 6 资产 `ALL CHECKSUMS OK` → registry commit `a8c6116`（5 平台 sha256/size 同步）→ 远端 raw registry version=0.1.1、logo 正确、5 URL 全 200。
+  - **生产生效（未重启）**：install HTTP 200 `restart_required:false`（source `source-636fa01121af`）；日志 `plugin hot reloaded plugin_id=deveco-provider active_version=0.1.1 retired_version=0.1.0`；落盘 `.so` sha256 `dc7d04bc…c5c80c5c` 与 release zip 内逐字节一致；accounts/panel 均 200；启用态 `configured/registered/enabled/effective_enabled` 全 true 保持不变；logo 更新为 `https://developer.huawei.com/favicon.ico`；生产面板与本地 `deveco/panel.html` 字节级一致（sha256 `b0dc4515…41bcb8`）；容器 `RestartCount=0`、started 仍 `2026-12-11T19:35:17Z`。
+  - **未验证/遗留**：手动 tempToken 流程尚无真实账号端到端换票成功证据（仅本地编译/单测 + 协议探针验证过换取链）；图标尚无宿主侧栏渲染截图（URL 200 + registry logo 已验证）。工作树含多会话改动，本轮提交只纳入 deveco 文件与 registry。
 - **本会话（2026-12-13 03:41 - 04:55）：doubao-provider 推理模型测试误用视频文案修复（v1.3.1，已完成发布、热重载与生产复验）**：
   - **需求**：用户报「我们用的是推理模型，不是视频生成，不应该出现这个」，截图为生产面板对 `doubao/deepseek-v4-flash` 测试返回「视频两段式…能否真出片」。
   - **根因**：面板测试内核原只为生视频设计，工作模式推理模型加入测试目录后未分流——提示词池只有 video、成功判据是视频专用 ACK、文案写死视频两段式、`testModeForModel` 走 `modeForAlias` 丢失 WorkMode 字段。
