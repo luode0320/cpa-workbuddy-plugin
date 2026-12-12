@@ -6,6 +6,45 @@
 - 范围：仓库内 18 插件体系（registry.json 现为 18 条目 / schema_version=2）的代码实现、单元测试、资产构建、发布流水线、registry 元数据同步等。
   - **对外介绍口径**：README.md 自 2026-12-12 起只展开六插件 —— `workbuddy-provider`（腾讯 CodeBuddy 国内版 + Global 版）、`traework-provider`（Trae SOLO）、`opencode-provider`（OpenCode Go / Go Plus）、`minimax-provider`（MiniMax 订阅 + API Key）、`lobster-provider`（有道龙虾 LobsterAI）、`workbuddy-token-usage`（统一 Token 用量统计看板）。**其余插件仍在仓库与生产维护中，仅不在 README 展开** —— `qoderwork-provider`、`qoder-ai-provider`、`workbuddy-ai-provider`、`cursor-provider`、`zcode-provider`、`copilot-provider`、`qwenwork-provider`、`coze-provider`、`safeguard-killer`、`doubao-provider`、`glm-provider`、`free-provider`。
 - 非范围：CLIProxyAPI 核心服务本体；跨项目文件修改。
+- **本会话（2026-12-13 03:30 - 03:55）：lobster-provider 模型别名路由修复（v0.4.2，已发布上线并热重载生效）**：
+  - **需求**：用户原话「Lobster-provider的模型别名设置好像有问题, 我们这样设置后, free、deepseek-v4.1-flash好像无法使用。」
+    附带检查：用户追问「opencode是不是也有这个别名不生效的问题, 也检查一下」。
+  - **根因**：宿主把同名客户端模型合并为跨 provider 候选池，再按凭据级 `auth.Attributes["priority"]` 最高档筛选；
+    lobster 凭据未设 priority（等价 0），在选路阶段即被剔除 —— 不是上游调用失败。
+    `plugins.configs.lobster-provider.priority: 100` 是插件实例注册配置，不写入凭据 priority，不参与凭据选路。
+  - **实现**：用宿主 ModelRouter 能力（capability key `model_router`，RPC `model.route`）把执行 provider 锁定为 lobster；
+    新增 `lobster/router.go`（355 行）+ `router_test.go`（11 用例），`plugin.go` 声明能力与分派，
+    `oauth.go` / `models.go` 在 `auth.parse`、`model.for_auth`、`model.static` 三处刷新别名快照（整体替换，空表不留旧快照）。
+    只认领 lobster 频道独占且上游可服务的别名；多频道同声明的 `free` 不争抢（用户裁决），宿主排除的 `MiniMax-M4` 不认领。
+    `TargetModel` 填客户端可见别名（thinking 后缀保留），宿主执行期自动反解回上游模型。宿主第三方模块保持只读。
+  - **发布链路**：代码 commit `455cb47` → CI run `49015171444`（`Test (lobster)` success、5 平台构建 success、
+    `darwin/arm64` cancelled 属 `allow_partial` 已知形态、**Release job success**）→ 资产 5 zip + checksums `ALL CHECKSUMS OK` →
+    registry commit `0ab7b19` → 远端验证 version=0.4.2、5 平台 size/sha256 **ALL PASS**、无旧版残留。
+  - **生产部署与验收（已完成，未重启容器）**：install 前启用态快照 `configured/registered/enabled/effective_enabled` 全 true；
+    `POST /v0/management/plugin-store/lobster-provider/install?version=0.4.2&source=source-636fa01121af` → 200 `restart_required:false`；
+    日志 `plugin hot reloaded plugin_id=lobster-provider active_version=0.4.2 retired_version=0.4.1`；
+    落盘 `lobster-provider-v0.4.2.so` sha256 `6f03312e…6685d`（8,462,720 B）与本地 Release zip 内 `.so` **逐字节一致**；
+    容器 `RestartCount=0`、`started` 仍是 `2026-12-11T19:35:17Z`，**未重启**。
+  - **生产行为验证**：请求 `deepseek-v4.1-flash` → tracker 记录 `provider=lobster-provider model=deepseek-flash alias=deepseek-v4.1-flash failed=false`，
+    **执行 provider 为 lobster、客户端别名已正确还原为上游模型 `deepseek-flash`**（单看 HTTP 200 不足以证明承接方，故以 tracker 归属为准）；
+    请求 `free` → 仍为 `provider=minimax-oauth model=minimax/MiniMax-M3.1-Flash alias=free`，符合「不抢 `free`」裁决。
+  - **附带修复：registry 坏数据阻断整店安装**：首次 install 报 502 `plugins[18]: direct install requires at least one artifact`。
+    根因：`deveco-provider`（并行会话占位条目，`install.artifacts` 为空数组）随本轮 registry 提交进入远端；
+    宿主对**每个**条目执行 `ValidateInstallPlan`（`internal/pluginstore/registry.go:220`，报错在 `:293`），
+    `type=direct` 且 artifacts 为空即判整份 registry 无效，阻断本商店**所有**插件安装。
+    处置：移除该未发布条目（无 release 资产、不可安装；并行会话 deveco 源码未动），commit `7d827d7`；
+    `scripts/validate-registry.py` → `OK registry.json: 18 plugin(s), schema_version=2`。
+    随后并行会话自行完成 deveco 正式发布（`7a92bb3`，release 5 平台资产齐全、条目 5 artifacts），整店校验条件已恢复。
+  - **opencode 附带检查（生产实测，结论与上轮一致）**：别名表有 `deepseek-v4.1-flash → deepseek-flash`（fork）与 `minimax-m4 → minimax`（非 fork）；
+    两个凭据 `luode0320@gmail.com` / `luode0321@gmail.com` 均 `disabled=true`，停用原因日志为
+    `OpenCode Go usage limit reached (weekly, resets in 2d 14h)` —— 官方周配额耗尽，**非别名机制问题**，恢复账号后即可生效，不需照搬 ModelRouter；
+    `minimax-m4 → minimax` 为**死配置**（opencode 模型目录 44 条中不含 `minimax-m4`，实测 `contains minimax-m4: False`），本轮只报告未改生产配置。
+  - **文档**：新增 `doc/2-需求/2026-12-13_040000_lobster模型别名路由失效修复需求.md`、
+    `doc/5-tests/2026-12-13_040000_lobster模型别名路由_测试记录.md`（含生产验收证据）、
+    `doc/6-review/2026-12-13_040000_lobster模型别名路由_6-review.md`（STYLE: PASS），后续以 commit `af1abcb` 补记发布与验收证据。
+  - **未验证/遗留**：thinking 后缀别名（`deepseek-v4.1-flash(high)`）的生产端行为未单独实测；
+    本轮与上一轮的 lobster / alias 一次性探针脚本已清理（本地 + `cpa-server:/tmp`），生产其余历史资产未动；
+    早期部分临时脚本曾打印 OAuth token / 客户端 API key 原值（`.tmp_lobster_prio2.py`、`.tmp_lobster_cfgsweep.py`、`.tmp_lobster_aliassweep.py`），**是否轮换凭据待用户决定**。
 - **本会话（2026-12-13 02:56 - 03:26）：minimax 调度器改为全池按积分降序加权轮询（v0.2.25，已发布上线并热重载）**：
   - **需求**：用户原话「积分高的优先使用，并不是其他账号就不使用了，而是积分高的优先使用，这样改积分前3高的优先使用，不要堆积一个账号使用。」「那我们改成按照积分高到底轮询使用呢?」「不能插件内部控制吗?」「插件内连从积分高的开始轮询都做不到吗?」
     经问答卡确认为**全池按积分加权轮询**（非仅限前 3 名）+ **按积分高低加权**；
