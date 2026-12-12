@@ -2,8 +2,7 @@ package main
 
 import (
 	"encoding/json"
-	"net/http"
-	"time"
+	"fmt"
 
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
@@ -28,45 +27,16 @@ func handleParseAuth(raw []byte) ([]byte, error) {
 	return okEnvelope(pluginapi.AuthParseResponse{Handled: true, Auth: toAuthData(sa)})
 }
 
-// handleStartLogin 发起一次浏览器授权登录。
+// handleStartLogin 拒绝宿主通用「添加账号」入口。
+//
+// 华为把 tempToken 回投到用户浏览器的 loopback 端口；远程部署下插件监听的
+// 端口与用户本机不通，这条路径必然超时失败（原始反馈的根因）。授权改由
+// 插件面板完成：用户发起授权后从浏览器复制 tempToken 粘贴回面板，服务器
+// 侧完成换票与落盘。loopback 子系统保留给本地部署场景，但不再由此入口触发。
 //
 // [参数] raw 宿主请求字节。
-// [返回] []byte 回包字节；error 发起失败原因。
-// 最近修改时间：2026-12-13 04:30:00；改动原因：新增 DevEco 授权登录入口。
+// [返回] []byte 回包字节；error 引导信息。
+// 最近修改时间：2026-12-13 08:50:00；改动原因：原生入口不再监听不可达的 loopback。
 func handleStartLogin(raw []byte) ([]byte, error) {
-	var req pluginapi.AuthLoginStartRequest
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &req)
-	}
-	cfg := currentConfig()
-	state := randomHex(16)
-	ls := &loginSession{
-		state:    state,
-		secret:   randomHex(16),
-		expires:  time.Now().Add(loginTTL),
-		bindHost: cfg.callbackBindHost(),
-	}
-	port, errListen := listenCallbackPort(ls, cfg.callbackPort())
-	if errListen != nil {
-		return nil, errListen
-	}
-	mux := http.NewServeMux()
-	mux.HandleFunc(callbackPath, func(w http.ResponseWriter, r *http.Request) {
-		handleCallback(ls, w, r)
-	})
-	ls.server = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = ls.server.Serve(ls.listener) }()
-	go expireLoginSession(ls)
-	loginState.Store(state, ls)
-	logInfo("deveco login started", map[string]any{
-		"state": shortState(state),
-		"port":  port,
-		"bind":  ls.bindHost,
-	})
-	return okEnvelope(pluginapi.AuthLoginStartResponse{
-		Provider:  providerName,
-		URL:       buildLoginURL(cfg, port, ls.secret),
-		State:     state,
-		ExpiresAt: ls.expires.UTC(),
-	})
+	return nil, fmt.Errorf("DevEco 授权请在管理中心 → DevEco 面板完成：发起授权后从浏览器复制 tempToken 并粘贴提交")
 }

@@ -62,7 +62,6 @@ func buildDashboard(force bool) map[string]any {
 		"provider":       providerName,
 		"accounts":       rows,
 		"summary":        summarizeAccounts(rows),
-		"config":         effectiveConfig(),
 		"upstream":       cfg.upstreamBase(),
 		"client_version": cfg.clientVersion(),
 		"server_time":    time.Now().Format("2006-01-02 15:04:05"),

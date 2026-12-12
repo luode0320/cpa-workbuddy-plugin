@@ -6,7 +6,7 @@ import (
 )
 
 // pluginLogoURL 是插件在管理中心展示的图标地址。
-const pluginLogoURL = "https://cn.devecostudio.huawei.com/favicon.ico"
+const pluginLogoURL = "https://developer.huawei.com/favicon.ico"
 
 // identifierResponse 是标识类接口的回包。
 type identifierResponse struct {

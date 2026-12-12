@@ -178,25 +178,26 @@ button:disabled{opacity:.5;cursor:default}
     <button id="loginBtn" onclick="startLogin()">授权登录账号</button>
     <button class="sec" onclick="refreshAll()">刷新配额</button>
     <button class="sec" onclick="load()">重新加载</button>
+    <button class="sec" onclick="openImportModal()">导入账号</button>
+    <button class="sec" onclick="exportJSON()">导出 JSON</button>
+    <button class="sec" onclick="exportZIP()">导出 ZIP</button>
     <span class="meta" id="svtime"></span>
   </div>
   <div id="loginBox" class="card login-box" style="display:none">
-    <h2 style="font-size:14px;margin:0 0 6px">等待浏览器完成授权 <span class="badge stat" id="loginPhase">进行中</span></h2>
-    <div class="hint">授权页没有自动打开时，点下面的地址手动打开：</div>
+    <h2 style="font-size:14px;margin:0 0 6px">手动回调授权 <span class="badge stat" id="loginPhase">进行中</span></h2>
+    <div class="hint">在新标签打开下面的华为授权链接并登录；浏览器最后会跳到一个打不开的本地地址，这是正常现象：</div>
     <div style="margin:6px 0"><a class="lnk" id="loginUrl" href="#" target="_blank" rel="noopener noreferrer"></a></div>
     <ol class="steps">
-      <li>在弹出的华为 DevEco 授权页登录并同意授权。</li>
-      <li>页面回调到本机 127.0.0.1 的临时监听端口后自动完成，无需复制任何内容。</li>
+      <li>在华为页面完成登录后，按 F12 打开开发者工具，切到 Network（网络）面板，并勾选 Preserve log。</li>
+      <li>找到名为 <code>temptoken</code> 的请求，在 Response（响应）里复制 <code>tempToken</code> 的值；或在失败的 <code>callback</code> 请求 Payload / Form Data 里复制。</li>
+      <li>把复制到的 <code>tempToken</code>（或整段回调参数）粘贴到下方，点「完成登录」。</li>
       <li>授权成功后账号会自动出现在下方列表中。</li>
     </ol>
+    <textarea id="loginCallback" placeholder="粘贴 tempToken 或完整回调参数" style="width:100%;box-sizing:border-box;min-height:64px;border:1px solid var(--border);border-radius:8px;padding:8px;font-family:monospace;font-size:12px;background:var(--input-bg);color:var(--fg)"></textarea>
+    <div style="margin-top:8px"><button id="loginSubmitBtn" onclick="submitCallback()">完成登录</button></div>
   </div>
   <div id="summary" class="summary" style="display:none"></div>
   <div class="grid" id="grid"><div class="loading">加载中…</div></div>
-  <div class="card" id="cfgCard" style="display:none;margin-top:16px">
-    <h2 style="font-size:14px">当前生效配置 <span class="badge stat">只读</span></h2>
-    <div class="hint" style="margin-top:4px">修改配置请到 CPA 主面板的插件设置中编辑，保存后自动重载。</div>
-    <div class="cfg-grid" id="cfgGrid"></div>
-  </div>
 </div>
 <div class="modal-mask" id="testModal">
   <div class="modal">
@@ -219,6 +220,20 @@ button:disabled{opacity:.5;cursor:default}
     <div class="modal-ft">
       <button class="sec" onclick="closeDeleteModal()">取消</button>
       <button class="danger" id="deleteConfirm">确认删除</button>
+    </div>
+  </div>
+</div>
+<div class="modal-mask" id="importModal">
+  <div class="modal">
+    <div class="modal-hd"><h2>导入账号</h2><button class="modal-x" onclick="closeImportModal()">×</button></div>
+    <div class="modal-bd">
+      <p class="hint">粘贴从「导出 JSON」得到的内容，或选择导出的 JSON 文件。导入会把账号写入宿主凭据目录，与已有账号同 UID 时会覆盖。</p>
+      <input type="file" id="importFile" accept=".json,application/json" style="margin:8px 0">
+      <textarea id="importText" placeholder='{"version":1,"plugin":"deveco-provider","accounts":[...]}' style="width:100%;box-sizing:border-box;min-height:180px;border:1px solid var(--border);border-radius:8px;padding:10px;font-family:monospace;font-size:12px;background:var(--input-bg);color:var(--fg)"></textarea>
+    </div>
+    <div class="modal-ft">
+      <button class="sec" onclick="closeImportModal()">取消</button>
+      <button id="importConfirm">确认导入</button>
     </div>
   </div>
 </div>
@@ -364,7 +379,6 @@ async function load(){
     lastAccounts=accounts;
     document.getElementById("svtime").textContent=d.server_time?"服务器时间 "+d.server_time:"";
     renderSummary(d.summary||{},accounts);
-    renderConfig(d.config||{});
     if(!accounts.length){g.innerHTML='<div class="loading">暂无 DevEco 账号，点上方「授权登录账号」开始授权</div>';return}
     g.innerHTML=accounts.map(card).join("");
     bindCards(g);
@@ -389,19 +403,6 @@ function renderSummary(sum,accounts){
     '<div class="summary-item"><div class="k">'+esc(i.k)+'</div><div class="v '+i.c+'">'+esc(i.v)+"</div></div>"
   ).join("")+"</div>";
   box.style.display="block";
-}
-
-function renderConfig(cfg){
-  const grid=document.getElementById("cfgGrid");
-  const card=document.getElementById("cfgCard");
-  const keys=Object.keys(cfg||{});
-  if(!keys.length){card.style.display="none";return}
-  grid.innerHTML=keys.map(k=>{
-    const v=cfg[k];
-    const text=Array.isArray(v)?(v.length?v.join(", "):"(空)"):(v===""||v==null?"(空)":String(v));
-    return '<div class="cfg-cell"><div class="k">'+esc(k)+'</div><div class="v">'+esc(text)+"</div></div>";
-  }).join("");
-  card.style.display="block";
 }
 
 function badgeOf(a){
@@ -475,6 +476,7 @@ async function startLogin(){
     const box=document.getElementById("loginBox");
     const link=document.getElementById("loginUrl");
     link.href=d.url;link.textContent=d.url;
+    document.getElementById("loginCallback").value="";
     document.getElementById("loginPhase").textContent="进行中";
     box.style.display="block";
     try{window.open(d.url,"_blank","noopener,noreferrer")}catch(e){}
@@ -512,6 +514,20 @@ function pollLogin(){
     }
   };
   tick();
+}
+
+async function submitCallback(){
+  const val=(document.getElementById("loginCallback").value||"").trim();
+  if(!val){toast("提交失败","err","请先粘贴 tempToken");return}
+  if(!loginState){toast("提交失败","err","授权会话已失效，请重新发起登录");return}
+  const btn=document.getElementById("loginSubmitBtn");
+  busy(btn,true,"提交中…");
+  try{
+    const d=await api("/login/submit",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({state:loginState,callback:val})});
+    if(d.error||d.ok===false)throw new Error(d.error||"提交失败");
+    toast("票据已提交","ok","正在换取凭据…");
+  }catch(e){toast("提交失败","err",e&&e.message?e.message:String(e))}
+  finally{busy(btn,false)}
 }
 
 function stopLoginPolling(){
@@ -591,14 +607,70 @@ async function confirmDelete(){
   finally{busy(btn,false)}
 }
 
+function openImportModal(){
+  document.getElementById("importModal").classList.add("show");
+  document.getElementById("importText").value="";
+  document.getElementById("importFile").value="";
+}
+function closeImportModal(){document.getElementById("importModal").classList.remove("show")}
+function downloadBlob(content,filename,mime){
+  const blob=new Blob([content],{type:mime});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");a.href=url;a.download=filename;
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+async function exportJSON(){
+  const k=getKey();if(!k){showAuth();return}
+  try{
+    const r=await fetch(API+"/export",{credentials:"omit",headers:authHeaders(k)});
+    if(!r.ok)throw new Error("HTTP "+r.status);
+    const blob=await r.blob();
+    const name=(r.headers.get("Content-Disposition")||"").match(/filename="?([^";]+)"?/);
+    downloadBlob(blob,name?name[1]:"deveco-credentials.json","application/json");
+    toast("导出成功","ok","JSON 备份已下载");
+  }catch(e){toast("导出失败","err",e&&e.message?e.message:String(e))}
+}
+async function exportZIP(){
+  const k=getKey();if(!k){showAuth();return}
+  try{
+    const r=await fetch(API+"/export/zip",{credentials:"omit",headers:authHeaders(k)});
+    if(!r.ok){let m="";try{m=(await r.json()).error||""}catch(e){}throw new Error(m||"HTTP "+r.status)}
+    const blob=await r.blob();
+    const name=(r.headers.get("Content-Disposition")||"").match(/filename="?([^";]+)"?/);
+    downloadBlob(blob,name?name[1]:"deveco-credentials.zip","application/zip");
+    toast("导出成功","ok","ZIP 备份已下载");
+  }catch(e){toast("导出失败","err",e&&e.message?e.message:String(e))}
+}
+async function confirmImport(){
+  const btn=document.getElementById("importConfirm");
+  let text=(document.getElementById("importText").value||"").trim();
+  const file=document.getElementById("importFile").files[0];
+  if(file){try{text=await file.text()}catch(e){toast("读取文件失败","err",e.message);return}}
+  if(!text){toast("导入失败","err","请先粘贴内容或选择文件");return}
+  busy(btn,true,"导入中…");
+  try{
+    const d=await api("/import",{method:"POST",headers:{"Content-Type":"application/json"},body:text});
+    if(d.error||d.ok===false)throw new Error(d.error||"导入失败");
+    toast("导入完成","ok","成功 "+fmtNum(d.imported||0)+" 个，跳过 "+fmtNum(d.skipped||0)+" 个");
+    closeImportModal();
+    await load();
+  }catch(e){toast("导入失败","err",e&&e.message?e.message:String(e))}
+  finally{busy(btn,false)}
+}
 function enterPanel(){load()}
 
 document.getElementById("deleteConfirm").addEventListener("click",confirmDelete);
+document.getElementById("importConfirm").addEventListener("click",confirmImport);
+document.getElementById("importFile").addEventListener("change",async e=>{
+  const f=e.target.files[0];if(f){try{document.getElementById("importText").value=await f.text()}catch(err){}}
+});
 document.getElementById("keyInput").addEventListener("keydown",e=>{if(e.key==="Enter")saveKey()});
 document.addEventListener("keydown",e=>{
   if(e.key!=="Escape")return;
   if(document.getElementById("testModal").classList.contains("show"))closeTestModal();
   if(document.getElementById("deleteModal").classList.contains("show"))closeDeleteModal();
+  if(document.getElementById("importModal").classList.contains("show"))closeImportModal();
 });
 if(window.__devecoThemeSync)window.__devecoThemeSync();
 if(getKey()){enterPanel()}else{showAuth()}

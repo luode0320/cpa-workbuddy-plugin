@@ -23,7 +23,7 @@ var panelHTML []byte
 //
 // [参数] 无。
 // [返回] pluginapi.ManagementRegistrationResponse：登记信息。
-// 最近修改时间：2026-12-13 05:50:00；改动原因：新增管理接口登记。
+// 最近修改时间：2026-12-13 07:40:00；改动原因：新增导入导出路由，移除配置展示路由。
 func managementRegistration() pluginapi.ManagementRegistrationResponse {
 	base := "/plugins/" + providerName
 	return pluginapi.ManagementRegistrationResponse{
@@ -34,11 +34,14 @@ func managementRegistration() pluginapi.ManagementRegistrationResponse {
 			{Method: http.MethodPost, Path: base + "/test-active", Description: "对某账号的指定模型发起一次最小推理探测（body: {auth_index, model}）。"},
 			{Method: http.MethodPost, Path: base + "/login/start", Description: "发起 DevEco 浏览器授权登录，返回授权页地址与轮询 state。"},
 			{Method: http.MethodGet, Path: base + "/login/poll", Description: "轮询 DevEco 授权登录结果，成功后落盘账号（query: state）。"},
+			{Method: http.MethodPost, Path: base + "/login/submit", Description: "提交从华为页面复制的 tempToken 回调（body: {state, callback}）。"},
 			{Method: http.MethodPost, Path: base + "/delete", Description: "删除一个账号及其认证文件（body: {auth_index}）。"},
-			{Method: http.MethodGet, Path: base + "/config", Description: "当前生效配置（脱敏）。"},
+			{Method: http.MethodGet, Path: base + "/export", Description: "导出全部账号为 JSON 备份文件。"},
+			{Method: http.MethodGet, Path: base + "/export/zip", Description: "导出全部账号为 ZIP（每账号一个 JSON）。"},
+			{Method: http.MethodPost, Path: base + "/import", Description: "从导出的 JSON 导入账号并写入宿主凭据目录。"},
 		},
 		Resources: []pluginapi.ResourceRoute{
-			{Path: resourcePath, Menu: menuLabel, Description: "DevEco Code 面板：账号授权登录、配额、模型与配置。"},
+			{Path: resourcePath, Menu: menuLabel, Description: "DevEco Code 面板：账号授权登录、配额、模型与数据导入导出。"},
 		},
 	}
 }
@@ -47,7 +50,7 @@ func managementRegistration() pluginapi.ManagementRegistrationResponse {
 //
 // [参数] raw 宿主请求字节。
 // [返回] []byte 回包字节；error 处理失败原因。
-// 最近修改时间：2026-12-13 05:50:00；改动原因：新增管理接口分派。
+// 最近修改时间：2026-12-13 08:25:00；改动原因：手动回调登录提交分派，移除桥接资源路由。
 func handleManagement(raw []byte) ([]byte, error) {
 	var req pluginapi.ManagementRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
@@ -59,7 +62,8 @@ func handleManagement(raw []byte) ([]byte, error) {
 	// 所有数据都走带鉴权的 management 前缀。
 	resPrefix := "/v0/resource/plugins/" + providerName
 	if req.Method == http.MethodGet && strings.HasPrefix(path, resPrefix) {
-		return okEnvelope(mgmtHTMLResponse(servePanel(strings.TrimPrefix(path, resPrefix))))
+		sub := strings.TrimPrefix(path, resPrefix)
+		return okEnvelope(mgmtHTMLResponse(servePanel(sub)))
 	}
 
 	base := "/v0/management/plugins/" + providerName
@@ -76,10 +80,16 @@ func handleManagement(raw []byte) ([]byte, error) {
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, handlePanelLoginStart()))
 	case req.Method == http.MethodGet && path == base+"/login/poll":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, handlePanelLoginPoll(req)))
+	case req.Method == http.MethodPost && path == base+"/login/submit":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleManualSubmit(req)))
 	case req.Method == http.MethodPost && path == base+"/delete":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleDeleteAuth(req)))
-	case req.Method == http.MethodGet && path == base+"/config":
-		return okEnvelope(mgmtJSONResponse(http.StatusOK, effectiveConfig()))
+	case req.Method == http.MethodGet && path == base+"/export":
+		return okEnvelope(handleExportJSON())
+	case req.Method == http.MethodGet && path == base+"/export/zip":
+		return okEnvelope(handleExportZIP())
+	case req.Method == http.MethodPost && path == base+"/import":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleImportAccounts(req)))
 	default:
 		return okEnvelope(mgmtJSONResponse(http.StatusNotFound, map[string]any{"error": "not found: " + path}))
 	}
@@ -124,24 +134,4 @@ func servePanel(sub string) []byte {
 		return []byte("<h1>404</h1>")
 	}
 	return panelHTML
-}
-
-// effectiveConfig 返回脱敏后的生效配置。
-//
-// [参数] 无。
-// [返回] map[string]any：配置快照。
-// 最近修改时间：2026-12-13 05:50:00；改动原因：新增配置展示。
-func effectiveConfig() map[string]any {
-	cfg := currentConfig()
-	return map[string]any{
-		"upstream_base":            cfg.upstreamBase(),
-		"app_id":                   cfg.appID(),
-		"client_version":           cfg.clientVersion(),
-		"exclude_models":           cfg.ExcludeModels,
-		"callback_bind_host":       cfg.callbackBindHost(),
-		"callback_port":            cfg.callbackPort(),
-		"refresh_interval_seconds": cfg.refreshIntervalSeconds(),
-		"model_cache_seconds":      cfg.modelCacheSeconds(),
-		"request_timeout_seconds":  int(cfg.requestTimeout().Seconds()),
-	}
 }

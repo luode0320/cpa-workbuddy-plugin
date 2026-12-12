@@ -52,60 +52,16 @@ func buildLoginURL(cfg featureConfig, port int, secret string) string {
 		cfg.upstreamBase(), port, cfg.appID(), urlQueryEscape(secret))
 }
 
-// handlePollLogin 轮询授权结果，并在成功后交付凭据。
+// handlePollLogin 拒绝宿主通用「添加账号」轮询入口。
+//
+// 授权改由插件面板发起与轮询（/v0/management/plugins/deveco-provider/login/*），
+// 这里没有可用的 loopback 会话，直接返回明确引导而不是误导性的 unknown state。
 //
 // [参数] raw 宿主请求字节。
-// [返回] []byte 回包字节；error 轮询失败原因。
-// 最近修改时间：2026-12-13 04:30:00；改动原因：新增 DevEco 授权轮询入口。
+// [返回] []byte 回包字节；error 引导信息。
+// 最近修改时间：2026-12-13 08:50:00；改动原因：原生轮询入口改为面板引导。
 func handlePollLogin(raw []byte) ([]byte, error) {
-	var req pluginapi.AuthLoginPollRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return nil, err
-	}
-	state := strings.TrimSpace(req.State)
-	if state == "" {
-		return nil, fmt.Errorf("poll: empty state")
-	}
-	value, ok := loginState.Load(state)
-	var ls *loginSession
-	if ok {
-		ls, _ = value.(*loginSession)
-	}
-	if ls == nil {
-		return nil, fmt.Errorf("poll: unknown or expired state (restart login)")
-	}
-	if time.Now().After(ls.expires.Add(sessionPollGrace)) {
-		ls.close()
-		loginState.Delete(state)
-		return nil, fmt.Errorf("poll: login expired")
-	}
-	sa, errResult, done := ls.result()
-	if !done {
-		return okEnvelope(pluginapi.AuthLoginPollResponse{
-			Status:  pluginapi.AuthLoginStatusPending,
-			Message: "waiting for the DevEco authorization callback",
-		})
-	}
-	if errResult != nil {
-		ls.close()
-		loginState.Delete(state)
-		return okEnvelope(pluginapi.AuthLoginPollResponse{
-			Status:  pluginapi.AuthLoginStatusError,
-			Message: errResult.Error(),
-		})
-	}
-	if !ls.markConsumed() {
-		return okEnvelope(pluginapi.AuthLoginPollResponse{
-			Status:  pluginapi.AuthLoginStatusPending,
-			Message: "credential already delivered",
-		})
-	}
-	ls.close()
-	loginState.Delete(state)
-	return okEnvelope(pluginapi.AuthLoginPollResponse{
-		Status: pluginapi.AuthLoginStatusSuccess,
-		Auth:   toAuthData(sa),
-	})
+	return nil, fmt.Errorf("DevEco 授权请在管理中心 → DevEco 面板完成并提交 tempToken")
 }
 
 // handleRefreshAuth 用已存的 jwtToken 续期 accessToken。
