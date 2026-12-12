@@ -454,6 +454,7 @@ jobs:
         startsWith(github.ref, 'refs/tags/safeguard-killer-v') ||
         startsWith(github.ref, 'refs/tags/doubao-provider-v') ||
         startsWith(github.ref, 'refs/tags/glm-provider-v') ||
+        startsWith(github.ref, 'refs/tags/opencode-provider-v') ||
         startsWith(github.ref, 'refs/tags/lobster-provider-v') ||
         startsWith(github.ref, 'refs/tags/minimax-provider-v')
       )
@@ -499,6 +500,8 @@ jobs:
             P="safeguard-killer"; V="${GITHUB_REF_NAME#safeguard-killer-v}"
           elif [[ "${GITHUB_REF_NAME}" == doubao-provider-v* ]]; then
             P="doubao-provider"; V="${GITHUB_REF_NAME#doubao-provider-v}"
+          elif [[ "${GITHUB_REF_NAME}" == opencode-provider-v* ]]; then
+            P="opencode-provider"; V="${GITHUB_REF_NAME#opencode-provider-v}"
           elif [[ "${GITHUB_REF_NAME}" == lobster-provider-v* ]]; then
             P="lobster-provider"; V="${GITHUB_REF_NAME#lobster-provider-v}"
           elif [[ "${GITHUB_REF_NAME}" == minimax-provider-v* ]]; then
@@ -605,6 +608,7 @@ jobs:
             safeguard-killer)      DISPLAY="Safeguard Killer" ;;
             doubao-provider)       DISPLAY="Doubao Provider" ;;
             glm-provider)          DISPLAY="GLM Provider" ;;
+            opencode-provider)     DISPLAY="OpenCode Provider" ;;
             lobster-provider)      DISPLAY="Lobster Provider" ;;
             minimax-provider)      DISPLAY="MiniMax Provider" ;;
           esac
