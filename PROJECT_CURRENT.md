@@ -6,6 +6,14 @@
 - 范围：仓库内 18 插件体系（registry.json 现为 18 条目 / schema_version=2）的代码实现、单元测试、资产构建、发布流水线、registry 元数据同步等。
   - **对外介绍口径**：README.md 自 2026-12-12 起只展开六插件 —— `workbuddy-provider`（腾讯 CodeBuddy 国内版 + Global 版）、`traework-provider`（Trae SOLO）、`opencode-provider`（OpenCode Go / Go Plus）、`minimax-provider`（MiniMax 订阅 + API Key）、`lobster-provider`（有道龙虾 LobsterAI）、`workbuddy-token-usage`（统一 Token 用量统计看板）。**其余插件仍在仓库与生产维护中，仅不在 README 展开** —— `qoderwork-provider`、`qoder-ai-provider`、`workbuddy-ai-provider`、`cursor-provider`、`zcode-provider`、`copilot-provider`、`qwenwork-provider`、`coze-provider`、`safeguard-killer`、`doubao-provider`、`glm-provider`、`free-provider`。
 - 非范围：CLIProxyAPI 核心服务本体；跨项目文件修改。
+- **本会话（2026-12-13 05:00 - 05:25）：doubao-provider 宿主模型目录排除不可路由上游代号（v1.3.2，已发布上线并热重载生效，未重启容器）**：
+  - **需求**：用户报「模型好像不对，再检查一下」并附两张截图，确认宿主模型下拉框出现 doubao/anceba、doubao/ances brs、doubao/4tbp 等乱码代号；用户确认「按方案修复并发布」。
+  - **根因**：`model.for_auth` 的 `catalogueWithUpstream` 把上游 `/alice/basic/launch` 的 `model_list` 代号经 `mergeModelInfo` 合并进宿主可见目录，这些代号不可路由、选中即失败；只应作为测试弹窗 `upstream_models` 诊断字段。
+  - **实现**：`catalogueWithUpstream` 删除 `cachedUpstreamModels` 合并与 `mergeModelInfo`，只返回 `catalogueModels()`；保留 `refreshWorkModels(sa)` 让工作模式新增模型仍进别名目录；`model_discovery_test.go` 旧合并测试改写为排除契约，`models_test.go` 新增 `TestModelForAuthExcludesUpstreamCodes`。
+  - **验证**：`cgo-shim-build.py doubao` 全绿（go test 106.738s），3 个改动 .go CRLF/UTF-8 无 BOM、bareLF=0、git diff --check exit 0；变异证明（混入 doubao/ogt 后定向测试失败、字节备份恢复后通过）；6-review STYLE: PASS（router 推导 STYLE-01/02/03/04/08/09）；版本 1.3.1→1.3.2。
+  - **发布链**：代码 commit `16bc827` + registry commit `1f935c2` 已推送，tag `doubao-provider-v1.3.2` 已推送；dispatch CI run `49027082677`（Test(doubao) success、5 平台构建 success、darwin/arm64 按 allow_partial cancelled 属常态、Release success），Release `479847176` 6 资产、下载 `ALL CHECKSUMS OK`；registry 按 commit SHA `1f935c2` 经 GitHub API 远端核对 version=1.3.2。
+  - **生产生效（未重启）**：install 200 `restart_required:false`，日志 `hot reloaded active_version=1.3.2 retired_version=1.3.1`，落盘 `.so` sha256 `84bb7a57…f05f` 与本地 Release zip 内 `.so` 逐字节一致；启用态全 true，容器 `RestartCount=0`。
+  - **生产复验**：宿主 `/v1/models` 修复前 doubao 前缀 28 个（含 17 个乱码代号），修复后仅 2 个干净条目、`garbled_codes=0`；插件 `/models` 返回 19 个干净别名、`garbled_in_clickable=0`、`upstream_models` 保留 26 条。用户报告现象已消除。
 - **本会话（2026-12-13 05:00 - 05:10）：deveco-provider 0.1.1 授权修复 + 面板改进，已发布上线并热重载生效（未重启容器）**：
   - **需求**：用户四项反馈 —— ①授权回调没成功/登录失败；②面板不再展示「当前配置」；③补插件图标；④面板加导入导出且账号数据持久化。用户明确授权修复方向选「手动复制回调」。
   - **逆向结论**：官方浏览器授权最后一跳把 tempToken 回投到用户**本机** loopback（回调 host 硬编码 `http://localhost:`、port 仅纯数字），华为服务端不会把 tempToken 发到远程服务器；远程部署下插件监听的 loopback 端口用户浏览器不可达，这是原始登录失败根因。tempToken 换取链（temptoken/check → jwToken/check）完全在服务器侧完成，只需人工搬运 tempToken。
