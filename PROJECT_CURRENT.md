@@ -6,6 +6,10 @@
 - 范围：仓库内 18 插件体系（registry.json 现为 18 条目 / schema_version=2）的代码实现、单元测试、资产构建、发布流水线、registry 元数据同步等。
   - **对外介绍口径**：README.md 自 2026-12-12 起只展开六插件 —— `workbuddy-provider`（腾讯 CodeBuddy 国内版 + Global 版）、`traework-provider`（Trae SOLO）、`opencode-provider`（OpenCode Go / Go Plus）、`minimax-provider`（MiniMax 订阅 + API Key）、`lobster-provider`（有道龙虾 LobsterAI）、`workbuddy-token-usage`（统一 Token 用量统计看板）。**其余插件仍在仓库与生产维护中，仅不在 README 展开** —— `qoderwork-provider`、`qoder-ai-provider`、`workbuddy-ai-provider`、`cursor-provider`、`zcode-provider`、`copilot-provider`、`qwenwork-provider`、`coze-provider`、`safeguard-killer`、`doubao-provider`、`glm-provider`、`free-provider`。
 - 非范围：CLIProxyAPI 核心服务本体；跨项目文件修改。
+- **本会话（2026-12-13 05:35 - 05:46）：deveco-provider 0.1.2 书签一键授权替代 F12 复制 tempToken（已上线、热重载生效、未重启容器）**：
+  - **根因/实现**：宿主 SDK 在 `MethodAuthLoginStart`/`Poll` 返回错误时统一报 `failed to generate authorization url`，入口必须返回桥接页 URL + 轮询状态；新增 `auth_bridge*.go` 等书签闭环（TTL 15 分钟），token 走 URL fragment + 同源头 `X-DevEco-TempToken` 不入 query，`bridgeURL` 优先宿主 BaseURL，删 `manual_*.go` 链路，面板改三步引导。
+  - **验证/发布**：`cgo-shim-build.py deveco` 全绿（含 `auth_bridge_test.go`）；代码 `18cb18f` + registry `a2086e7` 已推送，CI `49029183111`、Release `479860497` 6 资产 OK，5 平台（缺 darwin_arm64 用 `--allow-missing`）。
+  - **生产生效**：install 200 `restart_required:false`，`hot reloaded active_version=0.1.2 retired_version=0.1.1`，落盘 `.so` sha256 `1359a9c9…` 与 zip 一致，accounts/panel 200，`RestartCount=0`。**遗留**：无真实华为账号端到端换票证据；固定书签靠 `adoptPendingBridgeSession` 认领，多弹窗并发有理论串号风险。
 - **本会话（2026-12-13 05:00 - 05:25）：doubao-provider 宿主模型目录排除不可路由上游代号（v1.3.2，已发布上线并热重载生效，未重启容器）**：
   - **需求**：用户报「模型好像不对，再检查一下」并附两张截图，确认宿主模型下拉框出现 doubao/anceba、doubao/ances brs、doubao/4tbp 等乱码代号；用户确认「按方案修复并发布」。
   - **根因**：`model.for_auth` 的 `catalogueWithUpstream` 把上游 `/alice/basic/launch` 的 `model_list` 代号经 `mergeModelInfo` 合并进宿主可见目录，这些代号不可路由、选中即失败；只应作为测试弹窗 `upstream_models` 诊断字段。
