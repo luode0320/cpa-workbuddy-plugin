@@ -34,6 +34,11 @@ tmp_probe_*.py
 # qwenwork login probe scratch (credentials never committed)
 .qwenwork-probe/
 
+# deveco login probe scratch (credentials never committed)
+.deveco-probe/
+# deveco local build artifact (never committed)
+deveco/deveco.exe
+
 # local release asset cache (binaries are published to GitHub Releases)
 release-assets/
 

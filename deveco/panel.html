@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DevEco Code 面板</title>
+<style>
+/* 主题令牌对齐 CPA 主面板（themes.scss）：默认亮色，data-theme=white|dark，
+   嵌入 iframe 时跟随父窗口。 */
+:root{
+  --bg:#faf9f5;--card:#ffffff;--border:#e3e1db;--fg:#2d2a26;--mut:#6d6760;
+  --acc:#4c8dff;--on-acc:#ffffff;--ok:#10b981;--warn:#e0aa14;--err:#c65746;
+  --surface:#f0eee8;--surface-muted:#e9e6df;--btn-sec:#eef1f6;--btn-sec-hover:#e4e8ef;
+  --input-bg:#ffffff;--code-bg:#f3f4f6;--code-fg:#374151;--placeholder:rgba(109,103,96,.55);
+  --ok-soft:rgba(16,185,129,.10);--ok-border:rgba(16,185,129,.30);
+  --warn-soft:rgba(224,170,20,.12);--warn-border:rgba(224,170,20,.32);
+  --err-soft:rgba(198,87,70,.10);--err-border:rgba(198,87,70,.30);
+  --mut-soft:rgba(109,103,96,.12);--mut-border:rgba(109,103,96,.28);
+  --scrim:rgba(45,42,38,.35);--toast-shadow:0 10px 28px rgba(0,0,0,.12),0 0 0 1px rgba(0,0,0,.04);
+  --modal-shadow:0 24px 56px rgba(0,0,0,.18),0 0 0 1px rgba(0,0,0,.04);
+  --acc-ring:rgba(76,141,255,.18);--radius-md:12px;--radius-lg:16px;
+  color-scheme:light
+}
+:root[data-theme="white"]{
+  --bg:#f5f5f5;--card:#ffffff;--border:#e6e6e6;--fg:#1f1f1f;--mut:#707070;
+  --surface:#fafafa;--surface-muted:#efefef;--btn-sec:#f0f0f0;--btn-sec-hover:#e8e8e8;
+  --input-bg:#ffffff;--placeholder:rgba(112,112,112,.55);--scrim:rgba(0,0,0,.32);
+  color-scheme:light
+}
+:root[data-theme="dark"]{
+  --bg:#1e1d1b;--card:#26241f;--border:#3a3833;--fg:#ede9e3;--mut:#9a948c;
+  --acc:#4c8dff;--on-acc:#ffffff;--ok:#34d399;--warn:#f0c050;--err:#e07a6a;
+  --surface:#2f2d28;--surface-muted:#35332e;--btn-sec:#35332e;--btn-sec-hover:#3f3c36;
+  --input-bg:#1e1d1b;--code-bg:#35332e;--code-fg:#d6d1c9;--placeholder:rgba(154,148,140,.55);
+  --ok-soft:rgba(52,211,153,.12);--ok-border:rgba(52,211,153,.38);
+  --warn-soft:rgba(240,192,80,.14);--warn-border:rgba(240,192,80,.38);
+  --err-soft:rgba(224,122,106,.12);--err-border:rgba(224,122,106,.38);
+  --mut-soft:rgba(154,148,140,.16);--mut-border:rgba(154,148,140,.32);
+  --scrim:rgba(0,0,0,.55);--toast-shadow:0 10px 28px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.03);
+  --modal-shadow:0 24px 56px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.04);
+  --acc-ring:rgba(76,141,255,.28);
+  color-scheme:dark
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:1400px;margin:0 auto;padding:24px 20px}
+h1{font-size:20px;margin:0 0 4px}
+.sub{color:var(--mut);font-size:13px;margin-bottom:20px}
+.bar{display:flex;gap:8px;align-items:center;margin-bottom:16px;flex-wrap:wrap}
+button{background:var(--acc);color:var(--on-acc);border:0;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:13px}
+button.sec{background:var(--btn-sec);color:var(--fg)}
+button.sec:hover{background:var(--btn-sec-hover)}
+button.danger{background:var(--err-soft);color:var(--err);border:1px solid var(--err-border)}
+button.danger:hover{background:var(--err);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+.meta{color:var(--mut);font-size:12px;margin-left:auto}
+.card,.summary{background:var(--card);border:1px solid var(--border);border-radius:12px}
+.card{padding:16px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media (max-width:1100px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:720px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card h2{font-size:15px;margin:0 0 2px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.uid{color:var(--mut);font-size:11px;font-family:ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:12px}
+.badge{font-size:11px;font-weight:600;padding:3px 10px;border-radius:99px;white-space:nowrap}
+.badge.ok{background:var(--ok-soft);color:var(--ok);border:1px solid var(--ok-border)}
+.badge.warn{background:var(--warn-soft);color:var(--warn);border:1px solid var(--warn-border)}
+.badge.err{background:var(--err-soft);color:var(--err);border:1px solid var(--err-border)}
+.badge.stat{background:var(--mut-soft);color:var(--mut);border:1px solid var(--mut-border);font-weight:500}
+.row{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px dashed var(--border);font-size:13px}
+.row:first-of-type{border-top:0}
+.k{color:var(--mut);flex:none}
+.v{font-weight:600;text-align:right;word-break:break-word}
+.v.ok{color:var(--ok)}.v.warn{color:var(--warn)}.v.err{color:var(--err)}
+.pkgs{margin-top:10px;font-size:12px;color:var(--mut)}
+.pb{margin-top:8px}
+.pb-label{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mut);margin-bottom:5px}
+.pb-track{height:8px;background:var(--surface-muted);border-radius:99px;overflow:hidden}
+.pb-bar{height:100%;background:var(--ok);border-radius:99px;transition:width .5s ease}
+.pb-bar.warn{background:var(--warn)}.pb-bar.err{background:var(--err)}
+.pb-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,monospace;font-size:11px}
+.actions{margin-top:12px;display:flex;gap:8px;flex-wrap:wrap}
+.summary{padding:16px;margin-bottom:14px}
+.summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.summary-item{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px}
+.summary-item .k{font-size:11px;margin-bottom:4px}
+.summary-item .v{font-size:18px;font-weight:700;text-align:left}
+.loading{color:var(--mut);text-align:center;padding:40px}
+.hint{color:var(--mut);font-size:12px;line-height:1.5}
+.login-box{margin-bottom:14px;border-left:4px solid var(--acc)}
+.login-box .lnk{font-family:ui-monospace,monospace;font-size:12px;word-break:break-all;color:var(--acc)}
+.login-box .steps{margin:8px 0 0;padding-left:20px;color:var(--mut);font-size:12px;line-height:1.7}
+.cfg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:10px}
+.cfg-cell{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:8px 12px;font-size:12px}
+.cfg-cell .k{font-size:11px}
+.cfg-cell .v{font-family:ui-monospace,monospace;font-size:12px;text-align:left;word-break:break-all}
+.field-input{flex:1;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;padding:8px 12px;color:var(--fg);font-size:13px}
+.toasts{position:fixed;top:16px;right:16px;display:flex;flex-direction:column;gap:10px;z-index:9999;max-width:360px}
+.toast{background:var(--card);border:1px solid var(--border);border-left:4px solid var(--acc);border-radius:var(--radius-md);padding:12px 16px;font-size:13px;box-shadow:var(--toast-shadow);transform:translateX(120%);opacity:0;transition:transform .3s,opacity .25s;cursor:pointer;word-break:break-word}
+.toast.show{transform:translateX(0);opacity:1}
+.toast.ok{border-left-color:var(--ok);background:var(--ok-soft)}
+.toast.err{border-left-color:var(--err);background:var(--err-soft)}
+.toast .t{font-weight:600;margin-bottom:3px}
+.toast .d{color:var(--mut);font-size:12px;line-height:1.45}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.modal-mask{position:fixed;inset:0;background:var(--scrim);display:none;align-items:center;justify-content:center;z-index:9000;padding:16px}
+.modal-mask.show{display:flex}
+.modal{background:var(--card);color:var(--fg);border:1px solid var(--border);border-radius:var(--radius-lg);width:min(600px,100%);max-height:min(90vh,680px);display:flex;flex-direction:column;box-shadow:var(--modal-shadow)}
+.modal-hd{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--border)}
+.modal-hd h2{font-size:15px;margin:0;font-weight:600}
+.modal-x{background:transparent;color:var(--mut);padding:4px 10px;font-size:18px;line-height:1}
+.modal-x:hover{color:var(--fg);background:var(--surface-muted)}
+.modal-bd{padding:16px;overflow:auto}
+.modal-ft{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--border);background:var(--surface);border-radius:0 0 var(--radius-lg) var(--radius-lg)}
+.model-list{display:flex;flex-direction:column;gap:6px;max-height:320px;overflow:auto}
+.model-item{display:block;width:100%;text-align:left;background:var(--btn-sec);color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:9px 12px;font-size:12px;cursor:pointer;word-break:break-all}
+.model-item:hover{background:var(--btn-sec-hover);border-color:var(--acc)}
+.model-item .mid{font-family:ui-monospace,monospace;font-size:12px;font-weight:600}
+.model-item .mmeta{color:var(--mut);font-size:11px;margin-top:2px}
+.probe{margin-top:12px;border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.5;word-break:break-word}
+.probe.ok{border-color:var(--ok-border);background:var(--ok-soft)}
+.probe.err{border-color:var(--err-border);background:var(--err-soft)}
+</style>
+<script>
+/* 提前同步主题：嵌入 iframe 时跟随 CPA 父面板的 data-theme，独立打开时跟随系统。 */
+(function(){
+  var ATTR="data-theme";
+  function embedded(){try{return window.self!==window.top}catch(e){return false}}
+  function apply(t){
+    var el=document.documentElement;
+    if(t==="white"||t==="dark")el.setAttribute(ATTR,t);
+    else el.removeAttribute(ATTR);
+  }
+  function parentTheme(){
+    if(!embedded())return null;
+    try{
+      var raw=window.parent.document.documentElement.getAttribute(ATTR);
+      if(raw==="white"||raw==="dark")return raw;
+      return "light";
+    }catch(e){return null}
+  }
+  function systemTheme(){
+    try{return window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}catch(e){return "light"}
+  }
+  function sync(){apply(parentTheme()||systemTheme())}
+  sync();
+  window.__devecoThemeSync=function(){
+    sync();
+    if(!embedded()){
+      try{
+        var mq=window.matchMedia("(prefers-color-scheme: dark)");
+        var on=function(){sync()};
+        if(mq.addEventListener)mq.addEventListener("change",on);
+        else if(mq.addListener)mq.addListener(on);
+      }catch(e){}
+      return;
+    }
+    try{
+      new MutationObserver(sync).observe(window.parent.document.documentElement,{attributes:true,attributeFilter:[ATTR]});
+      window.addEventListener("storage",function(e){if(e.key==="cli-proxy-theme")sync()});
+    }catch(e){}
+  };
+})();
+</script>
+</head>
+<body>
+<div class="wrap">
+  <h1>DevEco Code 面板</h1>
+  <div class="sub">华为 DevEco Studio AI 助手 · 浏览器授权登录 · 模型代理与配额</div>
+  <div id="authBox" class="card" style="display:none;margin-bottom:16px">
+    <div class="hint" style="margin-bottom:8px">需要管理密钥（management key）才能访问账号数据。从 CPA 主面板嵌入时会自动获取；错误密钥请勿连点，避免触发 IP 封禁。</div>
+    <div style="display:flex;gap:8px">
+      <input id="keyInput" type="password" placeholder="management key" class="field-input">
+      <button onclick="saveKey()">连接</button>
+    </div>
+  </div>
+  <div class="bar">
+    <button id="loginBtn" onclick="startLogin()">授权登录账号</button>
+    <button class="sec" onclick="refreshAll()">刷新配额</button>
+    <button class="sec" onclick="load()">重新加载</button>
+    <span class="meta" id="svtime"></span>
+  </div>
+  <div id="loginBox" class="card login-box" style="display:none">
+    <h2 style="font-size:14px;margin:0 0 6px">等待浏览器完成授权 <span class="badge stat" id="loginPhase">进行中</span></h2>
+    <div class="hint">授权页没有自动打开时，点下面的地址手动打开：</div>
+    <div style="margin:6px 0"><a class="lnk" id="loginUrl" href="#" target="_blank" rel="noopener noreferrer"></a></div>
+    <ol class="steps">
+      <li>在弹出的华为 DevEco 授权页登录并同意授权。</li>
+      <li>页面回调到本机 127.0.0.1 的临时监听端口后自动完成，无需复制任何内容。</li>
+      <li>授权成功后账号会自动出现在下方列表中。</li>
+    </ol>
+  </div>
+  <div id="summary" class="summary" style="display:none"></div>
+  <div class="grid" id="grid"><div class="loading">加载中…</div></div>
+  <div class="card" id="cfgCard" style="display:none;margin-top:16px">
+    <h2 style="font-size:14px">当前生效配置 <span class="badge stat">只读</span></h2>
+    <div class="hint" style="margin-top:4px">修改配置请到 CPA 主面板的插件设置中编辑，保存后自动重载。</div>
+    <div class="cfg-grid" id="cfgGrid"></div>
+  </div>
+</div>
+<div class="modal-mask" id="testModal">
+  <div class="modal">
+    <div class="modal-hd"><h2>测试模型连通性</h2><button class="modal-x" onclick="closeTestModal()">×</button></div>
+    <div class="modal-bd">
+      <p class="hint" id="testModalHint">选择一个模型发起真实的上游最小推理探测。</p>
+      <div class="model-list" id="testModelList"><div class="loading">加载模型中…</div></div>
+      <div id="testResult"></div>
+    </div>
+    <div class="modal-ft"><button class="sec" onclick="closeTestModal()">关闭</button></div>
+  </div>
+</div>
+<div class="modal-mask" id="deleteModal">
+  <div class="modal">
+    <div class="modal-hd"><h2>删除账号</h2><button class="modal-x" onclick="closeDeleteModal()">×</button></div>
+    <div class="modal-bd">
+      <p class="hint" id="deleteHint"></p>
+      <p class="hint">删除会同时移除该账号在宿主凭据目录中的认证文件，操作不可撤销。</p>
+    </div>
+    <div class="modal-ft">
+      <button class="sec" onclick="closeDeleteModal()">取消</button>
+      <button class="danger" id="deleteConfirm">确认删除</button>
+    </div>
+  </div>
+</div>
+<div class="toasts" id="toasts"></div>
+
+<script>
+const API = "/v0/management/plugins/deveco-provider";
+
+/* 管理密钥获取顺序：1) 嵌入时读 CPA 主面板 localStorage（XOR+base64 混淆） 2) URL ?key= 3) 手动输入。 */
+const ENC_PREFIX = "enc::v1::";
+const ENC_PREFIX_V2 = "enc::v2::";
+const SECRET_SALT = "cli-proxy-api-webui::secure-storage";
+const PANEL_STORE = "cli-proxy-auth";
+const SS_KEY = "deveco-mgmt-key";
+
+let lastAccounts = [];
+let authFailCount = 0;
+let authFailUntil = 0;
+let loginTimer = null;
+let loginState = "";
+let deleteTarget = null;
+
+function _enc(t){return new TextEncoder().encode(t)}
+function _dec(b){return new TextDecoder().decode(b)}
+function _keyBytes(v2){try{return _enc(v2?SECRET_SALT+"|"+window.location.host:SECRET_SALT+"|"+window.location.host+"|"+navigator.userAgent)}catch(e){return _enc(SECRET_SALT)}}
+function _xor(d,k){const r=new Uint8Array(d.length);for(let i=0;i<d.length;i++)r[i]=d[i]^k[i%k.length];return r}
+function _b64d(s){const bin=atob(s);const b=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)b[i]=bin.charCodeAt(i);return b}
+function deobfuscate(p){
+  if(!p)return p;
+  if(p.startsWith(ENC_PREFIX_V2)){try{return _dec(_xor(_b64d(p.slice(ENC_PREFIX_V2.length)),_keyBytes(true)))}catch(e){return p}}
+  if(p.startsWith(ENC_PREFIX)){try{return _dec(_xor(_b64d(p.slice(ENC_PREFIX.length)),_keyBytes(false)))}catch(e){return p}}
+  return p;
+}
+function isEmbedded(){try{return window.self!==window.top}catch(e){return false}}
+function readPanelKey(){
+  if(!isEmbedded())return null;
+  let raw;try{raw=localStorage.getItem(PANEL_STORE)}catch(e){return null}
+  if(!raw)return null;
+  try{
+    const parsed=JSON.parse(deobfuscate(raw));
+    const st=(parsed&&parsed.state)||parsed||{};
+    return typeof st.managementKey==="string"&&st.managementKey?st.managementKey:null;
+  }catch(e){return null}
+}
+function readUrlKey(){
+  const m=new URLSearchParams(window.location.search).get("key");
+  if(m){
+    try{
+      const u=new URL(window.location.href);
+      u.searchParams.delete("key");
+      history.replaceState(null,"",u.pathname+u.search+u.hash);
+    }catch(e){}
+  }
+  return m;
+}
+function persistKey(k){if(!k)return k;try{sessionStorage.setItem(SS_KEY,k)}catch(e){}return k}
+function readSessionKey(){
+  let v=null;try{v=sessionStorage.getItem(SS_KEY)}catch(e){return null}
+  if(v&&(v.startsWith(ENC_PREFIX)||v.startsWith(ENC_PREFIX_V2))){try{sessionStorage.removeItem(SS_KEY)}catch(e){};return null}
+  return v;
+}
+function getKey(){return readSessionKey()||persistKey(readPanelKey())||persistKey(readUrlKey())}
+function saveKey(){
+  const el=document.getElementById("keyInput");
+  const v=(el&&el.value||"").trim();
+  if(!v)return;
+  sessionStorage.setItem(SS_KEY,v);
+  document.getElementById("authBox").style.display="none";
+  authFailCount=0;authFailUntil=0;
+  enterPanel();
+}
+function showAuth(){document.getElementById("authBox").style.display="block";const i=document.getElementById("keyInput");i&&i.focus()}
+function authHeaders(k){return k?{"Authorization":"Bearer "+k}:{}}
+
+function toast(title,kind,detail){
+  const box=document.getElementById("toasts");
+  const el=document.createElement("div");
+  el.className="toast "+(kind||"ok");
+  const t=document.createElement("div");t.className="t";t.textContent=title;el.appendChild(t);
+  if(detail){const d=document.createElement("div");d.className="d";d.textContent=detail;el.appendChild(d)}
+  box.appendChild(el);
+  requestAnimationFrame(()=>requestAnimationFrame(()=>el.classList.add("show")));
+  const kill=()=>{el.classList.remove("show");setTimeout(()=>el.remove(),300)};
+  el.onclick=kill;
+  setTimeout(kill,kind==="err"?6000:4000);
+  while(box.children.length>5)box.firstChild.remove();
+}
+function busy(btn,on,label){
+  if(!btn)return;
+  if(on){btn.dataset.orig=btn.innerHTML;btn.disabled=true;btn.innerHTML='<span class="spin"></span>'+(label||"处理中…")}
+  else{btn.disabled=false;if(btn.dataset.orig)btn.innerHTML=btn.dataset.orig}
+}
+function esc(s){
+  const map={"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"};
+  return String(s==null?"":s).replace(/[&<>"']/g,c=>map[c]);
+}
+
+/* 时间口径：本地时间 + UTC 对照，避免只给 UTC 时用户误判成「已过期」。 */
+function fmtTime(v){
+  if(!v)return "";
+  const d=new Date(v);
+  if(isNaN(d.getTime()))return String(v);
+  const p=n=>String(n).padStart(2,"0");
+  const local=d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+" "+p(d.getHours())+":"+p(d.getMinutes())+":"+p(d.getSeconds());
+  const utc=d.getUTCFullYear()+"-"+p(d.getUTCMonth()+1)+"-"+p(d.getUTCDate())+" "+p(d.getUTCHours())+":"+p(d.getUTCMinutes())+" UTC";
+  return local+"（"+utc+"）";
+}
+function fmtNum(n){
+  const v=Number(n);
+  if(!isFinite(v))return "-";
+  return v.toLocaleString("en-US");
+}
+
+async function api(path,opts){
+  opts=opts||{};
+  const silent=!!opts.__silent;
+  const fetchOpts={...opts};
+  delete fetchOpts.__silent;
+  const k=getKey();
+  if(!k){if(!silent)showAuth();throw new Error("需要管理密钥")}
+  if(Date.now()<authFailUntil)throw new Error("认证多次失败，请稍后重试");
+  const r=await fetch(API+path,{...fetchOpts,credentials:"omit",headers:{...(opts.headers||{}),...authHeaders(k)}});
+  if(r.status===401||r.status===403){
+    if(!silent){
+      authFailCount++;
+      if(authFailCount>=3){try{sessionStorage.removeItem(SS_KEY)}catch(e){}authFailUntil=Date.now()+60000;authFailCount=0;showAuth()}
+    }
+    throw new Error("management key 无效或缺失");
+  }
+  if(!silent)authFailCount=0;
+  const text=await r.text();
+  if(!text)return {error:"empty response (HTTP "+r.status+")"};
+  try{return JSON.parse(text)}catch(e){return {error:"bad JSON (HTTP "+r.status+")"}}
+}
+
+async function load(){
+  const g=document.getElementById("grid");
+  if(!getKey()){showAuth();return}
+  try{
+    const d=await api("/accounts");
+    if(d.error){if(!lastAccounts.length)g.innerHTML='<div class="loading">'+esc(d.error)+"</div>";else toast("加载账号失败，已保留上次数据","err",String(d.error||""));return}
+    const accounts=d.accounts||[];
+    lastAccounts=accounts;
+    document.getElementById("svtime").textContent=d.server_time?"服务器时间 "+d.server_time:"";
+    renderSummary(d.summary||{},accounts);
+    renderConfig(d.config||{});
+    if(!accounts.length){g.innerHTML='<div class="loading">暂无 DevEco 账号，点上方「授权登录账号」开始授权</div>';return}
+    g.innerHTML=accounts.map(card).join("");
+    bindCards(g);
+  }catch(e){
+    const msg=e&&e.message?e.message:String(e);
+    if(!lastAccounts.length)g.innerHTML='<div class="loading">'+esc(msg)+"</div>";else toast("加载账号失败，已保留上次数据","err",msg);
+  }
+}
+
+function renderSummary(sum,accounts){
+  const box=document.getElementById("summary");
+  const disabled=accounts.filter(a=>a.disabled).length;
+  const errs=accounts.filter(a=>a.error).length;
+  const ok=accounts.filter(a=>a.status==="ok"&&!a.disabled).length;
+  const items=[
+    {k:"账号总数",v:fmtNum(sum.account_count!=null?sum.account_count:accounts.length),c:""},
+    {k:"可用账号",v:fmtNum(ok),c:"ok"},
+    {k:"已禁用",v:fmtNum(disabled),c:disabled?"warn":""},
+    {k:"异常",v:fmtNum(errs),c:errs?"err":""}
+  ];
+  box.innerHTML='<div class="summary-grid">'+items.map(i=>
+    '<div class="summary-item"><div class="k">'+esc(i.k)+'</div><div class="v '+i.c+'">'+esc(i.v)+"</div></div>"
+  ).join("")+"</div>";
+  box.style.display="block";
+}
+
+function renderConfig(cfg){
+  const grid=document.getElementById("cfgGrid");
+  const card=document.getElementById("cfgCard");
+  const keys=Object.keys(cfg||{});
+  if(!keys.length){card.style.display="none";return}
+  grid.innerHTML=keys.map(k=>{
+    const v=cfg[k];
+    const text=Array.isArray(v)?(v.length?v.join(", "):"(空)"):(v===""||v==null?"(空)":String(v));
+    return '<div class="cfg-cell"><div class="k">'+esc(k)+'</div><div class="v">'+esc(text)+"</div></div>";
+  }).join("");
+  card.style.display="block";
+}
+
+function badgeOf(a){
+  if(a.disabled)return '<span class="badge warn">已禁用</span>';
+  if(a.error)return '<span class="badge err">异常</span>';
+  if(a.status&&a.status!=="ok")return '<span class="badge warn">'+esc(a.status)+"</span>";
+  return '<span class="badge ok">可用</span>';
+}
+
+function quotaHTML(a){
+  if(!a.models||!a.models.length){
+    if(!a.quota_enabled)return '<div class="pkgs">上游未启用周期配额</div>';
+    return '<div class="pkgs">暂无配额数据</div>';
+  }
+  const rows=a.models.map(m=>{
+    const total=Number(m.total)||0, used=Number(m.used)||0;
+    const pct=total>0?Math.min(100,Math.max(0,used/total*100)):0;
+    const cls=pct>=90?"err":(pct>=70?"warn":"");
+    return '<div class="pb"><div class="pb-label"><span class="pb-name">'+esc(m.name)+
+      '</span><span>已用 '+esc(fmtNum(used))+" / "+esc(fmtNum(total))+"</span></div>"+
+      '<div class="pb-track"><div class="pb-bar '+cls+'" style="width:'+pct.toFixed(1)+'%"></div></div></div>';
+  }).join("");
+  const head='<div class="pkgs">周期用量'+
+    (a.quota_period_hours?"（"+esc(String(a.quota_period_hours))+" 小时）":"")+
+    (a.stale?' <span class="badge stat">缓存</span>':"")+"</div>";
+  return head+rows;
+}
+
+function card(a){
+  const label=a.label||a.nickname||a.name||"DevEco";
+  const who=[a.nickname&&a.nickname!==label?a.nickname:"",a.uid?"UID "+a.uid:""].filter(Boolean).join(" · ");
+  const rows=[];
+  rows.push('<div class="row"><span class="k">凭据文件</span><span class="v">'+esc(a.name||"-")+"</span></div>");
+  if(a.token_expiry)rows.push('<div class="row"><span class="k">令牌到期</span><span class="v">'+esc(fmtTime(a.token_expiry))+"</span></div>");
+  if(a.quota_reset_time)rows.push('<div class="row"><span class="k">配额重置</span><span class="v">'+esc(fmtTime(a.quota_reset_time))+"</span></div>");
+  if(a.success||a.failed)rows.push('<div class="row"><span class="k">调用统计</span><span class="v">成功 '+esc(fmtNum(a.success||0))+" · 失败 "+esc(fmtNum(a.failed||0))+"</span></div>");
+  if(a.error)rows.push('<div class="row"><span class="k">错误</span><span class="v err">'+esc(a.error)+"</span></div>");
+  return '<div class="card" data-auth="'+esc(a.auth_index||"")+'"><h2><span>'+esc(label)+"</span>"+badgeOf(a)+"</h2>"+
+    '<div class="uid">'+esc(who||"（无身份信息）")+"</div>"+rows.join("")+quotaHTML(a)+
+    '<div class="actions"><button class="sec" data-act="test">测试模型</button>'+
+    '<button class="danger" data-act="delete">删除</button></div></div>';
+}
+
+function bindCards(root){
+  root.querySelectorAll(".card[data-auth]").forEach(el=>{
+    const authIndex=el.getAttribute("data-auth");
+    el.querySelectorAll("button[data-act]").forEach(btn=>{
+      btn.addEventListener("click",()=>{
+        if(btn.getAttribute("data-act")==="test")openTestModal(authIndex);
+        else openDeleteModal(authIndex);
+      });
+    });
+  });
+}
+
+async function refreshAll(){
+  try{
+    await api("/refresh",{method:"POST"});
+    toast("已刷新配额","ok","账号列表已回源更新");
+    await load();
+  }catch(e){toast("刷新失败","err",e&&e.message?e.message:String(e))}
+}
+
+async function startLogin(){
+  const btn=document.getElementById("loginBtn");
+  busy(btn,true,"发起授权…");
+  try{
+    const d=await api("/login/start",{method:"POST"});
+    if(d.error||!d.ok)throw new Error(d.error||"发起授权失败");
+    loginState=d.state||"";
+    const box=document.getElementById("loginBox");
+    const link=document.getElementById("loginUrl");
+    link.href=d.url;link.textContent=d.url;
+    document.getElementById("loginPhase").textContent="进行中";
+    box.style.display="block";
+    try{window.open(d.url,"_blank","noopener,noreferrer")}catch(e){}
+    pollLogin();
+  }catch(e){toast("发起授权失败","err",e&&e.message?e.message:String(e))}
+  finally{busy(btn,false)}
+}
+
+function pollLogin(){
+  if(loginTimer)clearTimeout(loginTimer);
+  const tick=async()=>{
+    if(!loginState)return;
+    try{
+      const d=await api("/login/poll?state="+encodeURIComponent(loginState),{__silent:true});
+      if(d.status==="pending"){loginTimer=setTimeout(tick,2000);return}
+      if(d.status==="success"){
+        document.getElementById("loginPhase").textContent="已成功";
+        toast("授权成功","ok",d.saved?"已保存 "+d.saved:"账号已保存");
+        stopLoginPolling();
+        await load();
+        return;
+      }
+      document.getElementById("loginPhase").textContent="失败";
+      toast("授权失败","err",d.error||d.message||"未知错误");
+      stopLoginPolling();
+    }catch(e){
+      const msg=e&&e.message?e.message:String(e);
+      if(/unknown or expired|expired|丢失/.test(msg)){
+        document.getElementById("loginPhase").textContent="已过期";
+        toast("授权会话已过期","err",msg);
+        stopLoginPolling();
+        return;
+      }
+      loginTimer=setTimeout(tick,3000);
+    }
+  };
+  tick();
+}
+
+function stopLoginPolling(){
+  if(loginTimer){clearTimeout(loginTimer);loginTimer=null}
+  loginState="";
+  setTimeout(()=>{const box=document.getElementById("loginBox");if(box)box.style.display="none"},4000);
+}
+
+async function openTestModal(authIndex){
+  const mask=document.getElementById("testModal");
+  const list=document.getElementById("testModelList");
+  const hint=document.getElementById("testModalHint");
+  const result=document.getElementById("testResult");
+  result.innerHTML="";
+  hint.textContent="加载该账号可用模型…";
+  list.innerHTML='<div class="loading">加载模型中…</div>';
+  mask.classList.add("show");
+  try{
+    const d=await api("/models?auth_index="+encodeURIComponent(authIndex));
+    if(d.error)throw new Error(d.error);
+    const models=d.models||[];
+    if(!models.length){list.innerHTML='<div class="loading">该账号暂无可用模型</div>';return}
+    hint.textContent="共 "+models.length+" 个模型，点击任意一项发起真实探测。";
+    list.innerHTML=models.map(m=>{
+      const meta=[m.display_name&&m.display_name!==m.id?m.display_name:"",
+        m.context_length?"上下文 "+fmtNum(m.context_length):"",
+        m.output_limit?"输出上限 "+fmtNum(m.output_limit):""].filter(Boolean).join(" · ");
+      return '<button class="model-item" data-model="'+esc(m.id)+'"><div class="mid">'+esc(m.id)+"</div>"+
+        (meta?'<div class="mmeta">'+esc(meta)+"</div>":"")+"</button>";
+    }).join("");
+    list.querySelectorAll("button[data-model]").forEach(btn=>{
+      btn.addEventListener("click",()=>runProbe(authIndex,btn.getAttribute("data-model")));
+    });
+  }catch(e){list.innerHTML='<div class="loading">'+esc(e&&e.message?e.message:String(e))+"</div>"}
+}
+
+async function runProbe(authIndex,model){
+  const result=document.getElementById("testResult");
+  const hint=document.getElementById("testModalHint");
+  hint.textContent="正在探测 "+model+" …";
+  result.innerHTML='<div class="probe">请求中…</div>';
+  try{
+    const d=await api("/test-active",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({auth_index:authIndex,model:model})});
+    if(d.error||d.ok===false){
+      result.innerHTML='<div class="probe err"><strong>'+esc(model)+" 探测失败</strong><br>"+esc(d.error||"未知错误")+"</div>";
+      hint.textContent="探测失败，可换一个模型重试。";
+      return;
+    }
+    result.innerHTML='<div class="probe ok"><strong>'+esc(model)+" 探测成功</strong><br>回复："+esc(d.reply||"(空)")+"</div>";
+    hint.textContent="探测成功。";
+  }catch(e){result.innerHTML='<div class="probe err">'+esc(e&&e.message?e.message:String(e))+"</div>"}
+}
+
+function closeTestModal(){document.getElementById("testModal").classList.remove("show")}
+
+function openDeleteModal(authIndex){
+  deleteTarget=authIndex;
+  const acc=lastAccounts.filter(a=>a.auth_index===authIndex)[0];
+  const label=acc?(acc.label||acc.nickname||acc.name||authIndex):authIndex;
+  document.getElementById("deleteHint").textContent="即将删除账号："+label;
+  document.getElementById("deleteModal").classList.add("show");
+}
+
+function closeDeleteModal(){deleteTarget=null;document.getElementById("deleteModal").classList.remove("show")}
+
+async function confirmDelete(){
+  if(!deleteTarget)return;
+  const btn=document.getElementById("deleteConfirm");
+  busy(btn,true,"删除中…");
+  try{
+    const d=await api("/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({auth_index:deleteTarget})});
+    if(d.error||d.ok===false)throw new Error(d.error||"删除失败");
+    toast("已删除账号","ok",d.deleted||"");
+    closeDeleteModal();
+    await load();
+  }catch(e){toast("删除失败","err",e&&e.message?e.message:String(e))}
+  finally{busy(btn,false)}
+}
+
+function enterPanel(){load()}
+
+document.getElementById("deleteConfirm").addEventListener("click",confirmDelete);
+document.getElementById("keyInput").addEventListener("keydown",e=>{if(e.key==="Enter")saveKey()});
+document.addEventListener("keydown",e=>{
+  if(e.key!=="Escape")return;
+  if(document.getElementById("testModal").classList.contains("show"))closeTestModal();
+  if(document.getElementById("deleteModal").classList.contains("show"))closeDeleteModal();
+});
+if(window.__devecoThemeSync)window.__devecoThemeSync();
+if(getKey()){enterPanel()}else{showAuth()}
+</script>
+</body>
+</html>

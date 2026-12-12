@@ -6,9 +6,36 @@
 - 范围：仓库内 18 插件体系（registry.json 现为 18 条目 / schema_version=2）的代码实现、单元测试、资产构建、发布流水线、registry 元数据同步等。
   - **对外介绍口径**：README.md 自 2026-12-12 起只展开六插件 —— `workbuddy-provider`（腾讯 CodeBuddy 国内版 + Global 版）、`traework-provider`（Trae SOLO）、`opencode-provider`（OpenCode Go / Go Plus）、`minimax-provider`（MiniMax 订阅 + API Key）、`lobster-provider`（有道龙虾 LobsterAI）、`workbuddy-token-usage`（统一 Token 用量统计看板）。**其余插件仍在仓库与生产维护中，仅不在 README 展开** —— `qoderwork-provider`、`qoder-ai-provider`、`workbuddy-ai-provider`、`cursor-provider`、`zcode-provider`、`copilot-provider`、`qwenwork-provider`、`coze-provider`、`safeguard-killer`、`doubao-provider`、`glm-provider`、`free-provider`。
 - 非范围：CLIProxyAPI 核心服务本体；跨项目文件修改。
+- **本会话（2026-12-13 02:10 - 03:15）：新增正式插件 `deveco-provider`（华为 DevEco Code 登录代理）完成实现 + 本地单测全绿**：
+  - **需求**：用户原话「请把已验证的 DevEco 登录流程实现为正式插件，并补齐模型代理接口与本地测试。插件名称 deveco-provider，有账号面板（参考 workbuddy），支持授权登录账号」。
+  - **交付**：`deveco/` 38 个 .go（≤200 行基线，总 4231 行）+ panel.html（608 行）+ 根 `test/deveco/` 7 个测试文件（56 用例）+ `.github/workflows/build.yml` 7 处 CI 接入 + `scripts/deveco_login_probe.py` 协议探针；需求主文档 `doc/2-需求/2026-12-13_021000_deveco-provider_需求主文档.md`、实施计划 `doc/3-实施/2026-12-13_021000_deveco-provider_实施总览.md`、测试记录 `doc/5-tests/2026-12-13_021000_deveco-provider_测试记录.md`、6-review `doc/6-review/2026-12-13_021000_deveco-provider_6-review.md` 全部落盘。
+  - **能力**：loopback 回调授权登录（GET+POST `/callback`、code/state 校验）+ token 换取/30 天续期 + 模型动态发现（`modelConfig`，静态表仅兜底三模型）+ 流式/非流式代理 + 账号面板（授权登录入口 / 账号卡 / 配额 / 只读配置 / 模型测试 / 删除确认 / 明暗主题）+ 管理路由 `login/start` 与 `login/poll`。
+  - **验证**：`python scripts/cgo-shim-build.py deveco` 三步全绿（build / vet / test ok 0.024s，SHIM_EXIT=0）；哨兵测试证明镜像测试真实进入编译后已删除；6 个本轮自写缺陷（SSE 终止契约 / host_nocgo 错误文案 / Client.Timeout 截断流式 / 槽位释放死代码 / 探活改首包即停 / 大小写断言写反）全部修复并回归。
+  - **交接点**：代码与本地测试完成；`registry.json` 条目延后到产物就绪；本轮未发布、未重启生产容器；待办为 Git 提交（显式列文件，避开其他会话改动）。生产真实流量项（Session-Id ≤32、并发 1 槽、多模态回退、固定回调端口白名单）待上线后观测。
 - 已下线插件：`gemini-provider`（2026-10-11）、`notion-provider`（2026-10-22）。**`doubao-provider` 2026-10-22 下线、2026-11-14 以工作模式 0.1.7 重新上线；0.1.8 面板重写与导入导出、0.1.9 书签一键授权、0.1.11 测试模型改别名目录 + conversation_mode 改整数、0.1.19 出站 session 组过滤（后被 0.1.21 撤销）、0.1.20 错误码文案改写、0.1.21 真实设备指纹 `s_v_web_id` 采集、0.1.22 新增网页链路别名 `doubao/web`、0.1.31~0.1.38 多账号会话粘性/拒答态/封面图/msToken 自动续期/空闲保活、0.1.39 吸收 ChinaCPA 视频生成逻辑 —— 均已上线并热重载，生产 `active_version=0.1.39`（2026-11-25）。**
 
 ## 项目概况
+
+- **本会话（2026-12-13 00:01 - 00:05）：生产宿主 /tmp 历史探针脚本清理（用户裁定授权）**：
+  - **用户指令**：承接上一轮 wrap_up 选择「清理宿主 /tmp 历史探针脚本」。
+  - **清理前边界核查（关键，避免误删生产资产）**：
+    - 容器 `cli-proxy-api` 的 bind mount 源是 `/usr/local/src/cli-proxy-api/{auths,config,log,static,plugins,gitstore,objectstore,pgstore,mysqlstore}`，**不是** `/tmp`；`/usr/local/src/cli-proxy-api/CLIProxyAPI` **不存在** —— 生产二进制只存在于容器镜像层 + `/tmp/cpa-host-bin/CLIProxyAPI`。
+    - `/tmp/cpa-host-bin/`（723MB）与 `/tmp/cpabin/`（77MB）内二进制 sha256 均为 `d4a08bb8…c265`，与容器内 `/CLIProxyAPI/CLIProxyAPI` 完全一致，属冗余拷贝；`cpa-host-bin` 另含源目录没有的 4 份 config 备份 + credits 快照。
+    - 无 cron / systemd unit / 容器 entrypoint 引用 `/tmp` 下任何脚本。
+  - **执行动作**：① 打包 830 个一次性文件（脚本 + 产物，排除 `apikeys.json`）到 `/root/tmp-probe-archive-20261213.tar.gz`（2.5MB，`tar -tzf` 校验通过）；② 删除 `/tmp` 下全部 `.py`/`.sh`/`.log`/`.txt`/`.sse`/`.json`；③ 删除 CI 工作目录（`qw-ci`/`qw-credit`/`qw-credit2`/`sk-ci`/`tut-ci`/`tw-ci`/`g30`/`lob_probe`/`wbx`/`cfg_bak_*`/`plugin_cfg_backup_*`/`deploy66_*`/`__pycache__`）；④ 删除冗余二进制副本 `/tmp/cpabin`、`/tmp/cpa-bin2` 与 `cpa-host-bin` 下的 `data`/`logs`/`plugins`/`static` 等数据副本；⑤ `cpa-host-bin` 的独有资产（4 份 config 备份 + 3 个 credits 快照）先备份到 `/root/keep/cpa-host-bin/`（8 个文件）再删副本。
+  - **保留项（有意不动）**：`/tmp/cpa-host-bin/CLIProxyAPI`（主机唯一二进制副本）、`/tmp/cpa-host-bin/config*.yaml`、`/tmp` 残留的 config 快照（`cfg-*.yaml`/`*.yaml`）与含凭据小文件（`mkey`/`client_key`/`mk3`/`k`/`apikeys.json`/`o`/`mm_entry.b64`）。
+  - **结果**：宿主 `/tmp` 从 **1000MB → 79MB**，根分区可用 6.4G（79% 使用率）。清理后 feed 中 `input_tokens:5` 记录数 = 0，**小输入请求归零**，归因闭环。
+  - **生产验证（全部通过）**：容器 `restarts=0`、`started` 仍是 `2026-12-11T19:35:17Z`（未重启）；11 个容器全部 Up；`config.yaml` 1141 行可读；tracker 面板 `/v0/resource/plugins/workbuddy-token-usage/stats` 返回 200 且 schema 正常；清理时段 CPA 日志无 error/panic/fatal。
+
+- **本会话（2026-12-12 22:38 - 23:56）：生产「零零碎碎小输入」请求的只读归因（未改任何生产配置）**：
+  - **用户问题**：面板上看到生产有零散小输入请求，问是什么请求。
+  - **结论（高置信度）**：这些是**生产服务器本机上的临时调试/路由探测脚本**发出的测试请求，不是业务流量，也不是面板统计误差。请求体固定为 `{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"hi"}],"max_tokens":8,"stream":false}`（以及 content 为 `ping` / `route-probe-*` 的变体），直连 `http://127.0.0.1:8317/v1/chat/completions`，**绕过 nginx vhost**（22:35 该分钟 nginx 原始 JSON 日志中 `chat/completions` 计数 = 0）。
+  - **直接证据**：宿主 `/tmp` 下 `lobster_route.py`（mtime 23:31:56）循环 `['deepseek-v4.1-flash','free','MiniMax-M4']` 各 `post(m, 4)`，请求体 `content:"hi"` + `max_tokens:16`；`lobster_route2.py`（23:32:05）同款并多一个模型。另有 `probe_usage_flow.sh`（content `ping`）、`probe_quotaflow.sh` / `probe_keymatch.sh`（content `hi`）、`probe_collision.sh`（content `route-probe-20261209`）、`cache_probe.py` / `conn_reuse.py` / `h2_probe.py`（`max_tokens:8` + `deepseek-v4.1-flash`）。
+  - **数值对应关系（22:33~22:35 窗口 feed 实测）**：workbuddy-provider 侧 19/8 × 8（content `hi`）+ 9/8 × 6（content `ping`）+ 5/8 × 8（content 极短，如 `route-probe`）；minimax-oauth 侧 203/8 × 8、210/8 × 8、207/8 × 6（alias `free` → `minimax/MiniMax-M3.1-Flash`，输入被 minimax 插件注入的系统提示膨胀）。**输出恒为 8 是 `max_tokens:8` 截断的强指纹**。
+  - **「6~8 次重复」的来源**：脚本本身就是循环 N 次（`post(m, 4)` × 3 模型 = 12 次/轮；单模型 8 次来自 `for i in range(4)` 叠加多脚本），**不是 provider 故障重试**，也不是面板重复渲染。
+  - **重要附带发现 —— tracker 双路记账**：同一物理请求在 tracker 明细中同时落两条：`auth:<authIndex>:<provider>:<alias>:w<bucket>`（宿主 UsagePlugin 广播）与 `derived:ctx:v1:<sha256>`（feed ingest 派生）。两者 token 数完全相同。因此**面板请求数会被放大约 2 倍**，统计口径必须区分「物理请求数」与「tracker 落库行数」。workbuddy 走 feed 路径、minimax-oauth 走宿主广播路径，故 feed 中 `minimax-oauth` 命中为 0 属正常（feed 文件内 `minimax-oauth` 计数 = 0，但 tracker 里有）。
+  - **未坐实项**：22:35 批次未捕获到当次运行的脚本文件（宿主 `/tmp` 在 22:00-22:40 窗口无新建文件），判定依据是请求形状与脚本源码一致 + 23:32 批次有 mtime 直接命中；23:32 批次归因**确定**，22:35 批次为**高度可能**。`max_tokens:8` 脚本实际写 `max_tokens:16`，上游/中间层截断到 8 的具体环节未逐一验证。
+  - **取证纪律**：全程只读；未造流量、未改配置、未重启容器。已删除生产 `/tmp/tt_probe.db`、`/tmp/probe_db.py` 与本地 `.probe_*` 探测文件。宿主 `/tmp` 下大量历史探针脚本（`lobster_*.py`、`probe*.sh`、`f*.py` 等）为用户调试资产，**未擅自删除**，建议用户自行清理。
 
 - **本会话（2026-12-12 21:26 - 21:50）：minimax 面板统计行新增「可用积分」汇总卡（v0.2.24，已发布上线并热重载）**：
   - **需求**：用户原话「可以这一行, 加一个卡片, 展示可用积分, 一行5个卡片。」附面板截图，红框落在顶部统计行（账号总数 / 启用 / 停用 / 授权账号）。经问答卡由用户裁定为「统计行补第 5 张汇总卡」——在原统计行新增第 5 张卡展示全部账号可用积分合计，不新增独立行、不拆成每账号一张卡。

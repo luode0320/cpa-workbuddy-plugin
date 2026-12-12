@@ -1,0 +1,147 @@
+package main
+
+import (
+	_ "embed"
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+)
+
+const (
+	// resourcePath 是面板在管理中心侧栏的挂载路径。
+	resourcePath = "/panel"
+	// menuLabel 是侧栏菜单展示名。
+	menuLabel = "DevEco"
+)
+
+//go:embed panel.html
+var panelHTML []byte
+
+// managementRegistration 声明本插件的管理接口与资源页路由。
+//
+// [参数] 无。
+// [返回] pluginapi.ManagementRegistrationResponse：登记信息。
+// 最近修改时间：2026-12-13 05:50:00；改动原因：新增管理接口登记。
+func managementRegistration() pluginapi.ManagementRegistrationResponse {
+	base := "/plugins/" + providerName
+	return pluginapi.ManagementRegistrationResponse{
+		Routes: []pluginapi.ManagementRoute{
+			{Method: http.MethodGet, Path: base + "/accounts", Description: "DevEco 账号列表：身份、令牌到期、配额与错误信息。"},
+			{Method: http.MethodPost, Path: base + "/refresh", Description: "强制刷新全部账号的配额与令牌状态。"},
+			{Method: http.MethodGet, Path: base + "/models", Description: "某账号可用模型列表（auth_index 查询参数）。"},
+			{Method: http.MethodPost, Path: base + "/test-active", Description: "对某账号的指定模型发起一次最小推理探测（body: {auth_index, model}）。"},
+			{Method: http.MethodPost, Path: base + "/login/start", Description: "发起 DevEco 浏览器授权登录，返回授权页地址与轮询 state。"},
+			{Method: http.MethodGet, Path: base + "/login/poll", Description: "轮询 DevEco 授权登录结果，成功后落盘账号（query: state）。"},
+			{Method: http.MethodPost, Path: base + "/delete", Description: "删除一个账号及其认证文件（body: {auth_index}）。"},
+			{Method: http.MethodGet, Path: base + "/config", Description: "当前生效配置（脱敏）。"},
+		},
+		Resources: []pluginapi.ResourceRoute{
+			{Path: resourcePath, Menu: menuLabel, Description: "DevEco Code 面板：账号授权登录、配额、模型与配置。"},
+		},
+	}
+}
+
+// handleManagement 分派管理接口请求。
+//
+// [参数] raw 宿主请求字节。
+// [返回] []byte 回包字节；error 处理失败原因。
+// 最近修改时间：2026-12-13 05:50:00；改动原因：新增管理接口分派。
+func handleManagement(raw []byte) ([]byte, error) {
+	var req pluginapi.ManagementRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return nil, err
+	}
+	path := strings.TrimRight(req.Path, "/")
+
+	// 浏览器资源页不鉴权：页面是静态 HTML，不含任何凭据；
+	// 所有数据都走带鉴权的 management 前缀。
+	resPrefix := "/v0/resource/plugins/" + providerName
+	if req.Method == http.MethodGet && strings.HasPrefix(path, resPrefix) {
+		return okEnvelope(mgmtHTMLResponse(servePanel(strings.TrimPrefix(path, resPrefix))))
+	}
+
+	base := "/v0/management/plugins/" + providerName
+	switch {
+	case req.Method == http.MethodGet && path == base+"/accounts":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, buildDashboard(req.Query.Get("refresh") == "1")))
+	case req.Method == http.MethodPost && path == base+"/refresh":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, buildDashboard(true)))
+	case req.Method == http.MethodGet && path == base+"/models":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, dashboardModels(req.Query.Get("auth_index"))))
+	case req.Method == http.MethodPost && path == base+"/test-active":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleTestActive(req)))
+	case req.Method == http.MethodPost && path == base+"/login/start":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, handlePanelLoginStart()))
+	case req.Method == http.MethodGet && path == base+"/login/poll":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, handlePanelLoginPoll(req)))
+	case req.Method == http.MethodPost && path == base+"/delete":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleDeleteAuth(req)))
+	case req.Method == http.MethodGet && path == base+"/config":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, effectiveConfig()))
+	default:
+		return okEnvelope(mgmtJSONResponse(http.StatusNotFound, map[string]any{"error": "not found: " + path}))
+	}
+}
+
+// mgmtHTMLResponse 构造 HTML 回包。
+//
+// [参数] body 页面字节。
+// [返回] pluginapi.ManagementResponse：回包。
+// 最近修改时间：2026-12-13 05:50:00；改动原因：新增管理回包构造。
+func mgmtHTMLResponse(body []byte) pluginapi.ManagementResponse {
+	header := http.Header{}
+	header.Set("Content-Type", "text/html; charset=utf-8")
+	header.Set("Cache-Control", "no-store")
+	return pluginapi.ManagementResponse{StatusCode: http.StatusOK, Headers: header, Body: body}
+}
+
+// mgmtJSONResponse 构造 JSON 回包。
+//
+// [参数] status HTTP 状态码；v 响应对象。
+// [返回] pluginapi.ManagementResponse：回包。
+// 最近修改时间：2026-12-13 05:50:00；改动原因：新增管理回包构造。
+func mgmtJSONResponse(status int, v any) pluginapi.ManagementResponse {
+	body, err := json.Marshal(v)
+	if err != nil {
+		body = []byte(`{"error":"encode failed"}`)
+		status = http.StatusInternalServerError
+	}
+	header := http.Header{}
+	header.Set("Content-Type", "application/json; charset=utf-8")
+	header.Set("Cache-Control", "no-store")
+	return pluginapi.ManagementResponse{StatusCode: status, Headers: header, Body: body}
+}
+
+// servePanel 返回面板 HTML。
+//
+// [参数] sub 资源路径剩余部分。
+// [返回] []byte：页面字节。
+// 最近修改时间：2026-12-13 05:50:00；改动原因：新增面板资源服务。
+func servePanel(sub string) []byte {
+	if sub != "" && sub != "/" && sub != resourcePath && sub != resourcePath+".html" {
+		return []byte("<h1>404</h1>")
+	}
+	return panelHTML
+}
+
+// effectiveConfig 返回脱敏后的生效配置。
+//
+// [参数] 无。
+// [返回] map[string]any：配置快照。
+// 最近修改时间：2026-12-13 05:50:00；改动原因：新增配置展示。
+func effectiveConfig() map[string]any {
+	cfg := currentConfig()
+	return map[string]any{
+		"upstream_base":            cfg.upstreamBase(),
+		"app_id":                   cfg.appID(),
+		"client_version":           cfg.clientVersion(),
+		"exclude_models":           cfg.ExcludeModels,
+		"callback_bind_host":       cfg.callbackBindHost(),
+		"callback_port":            cfg.callbackPort(),
+		"refresh_interval_seconds": cfg.refreshIntervalSeconds(),
+		"model_cache_seconds":      cfg.modelCacheSeconds(),
+		"request_timeout_seconds":  int(cfg.requestTimeout().Seconds()),
+	}
+}
