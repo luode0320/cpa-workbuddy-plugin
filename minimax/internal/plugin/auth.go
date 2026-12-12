@@ -57,6 +57,41 @@ var _ pluginapi.AuthProvider = authProvider{}
 
 func (authProvider) Identifier() string { return ProviderID }
 
+// ownsAuthRecord 判断一条凭据是否归本插件管。
+//
+// 新凭据的 type/provider 是当前的 ProviderID；0.2.19 及更早写入的是
+// LegacyProviderID（"minimax"），存量账号必须继续被接管，否则改 provider 名
+// 当刻这些账号会被判 Handled=false 而从宿主凭据池里消失。
+//
+// [参数] reqProvider：宿主传入的 provider；typeValue/recordProvider：凭据文件字段。
+// [返回] 归本插件管返回 true。
+func ownsAuthRecord(reqProvider, typeValue, recordProvider string) bool {
+	if reqProvider != "" && !isOwnProvider(reqProvider) {
+		return false
+	}
+	return isOwnProvider(typeValue) || isOwnProvider(recordProvider)
+}
+
+// isOwnProvider 判断 provider 名是否归本插件，包含改名前写入的 LegacyProviderID。
+func isOwnProvider(name string) bool {
+	return name == ProviderID || name == LegacyProviderID
+}
+
+// isAPIKeyAuthAttrs 判断这组属性是否来自 API Key 记录（区别于登录授权账号）。
+//
+// API Key 记录带 api_key 且 key_type 不是 oauth；它的 base_url 是用户配置的真实
+// 上游端点，刷新时必须原样保留。登录授权账号没有 api_key，其 base_url 只是历史
+// 遗留的派生值，需要清理。
+func isAPIKeyAuthAttrs(attrs map[string]string) bool {
+	if attrs == nil {
+		return false
+	}
+	if strings.TrimSpace(attrs["api_key"]) == "" {
+		return false
+	}
+	return !strings.EqualFold(strings.TrimSpace(attrs["key_type"]), config.KeyTypeOAuth)
+}
+
 func (p authProvider) ParseAuth(_ context.Context, req pluginapi.AuthParseRequest) (pluginapi.AuthParseResponse, error) {
 	debugTrace("auth parse request provider=%s file=%s raw_bytes=%d", req.Provider, req.FileName, len(req.RawJSON))
 	var raw authParsePayload
@@ -66,7 +101,7 @@ func (p authProvider) ParseAuth(_ context.Context, req pluginapi.AuthParseReques
 		}
 		return pluginapi.AuthParseResponse{}, nil
 	}
-	if (req.Provider != "" && req.Provider != ProviderID) || (raw.Type != ProviderID && raw.Provider != ProviderID) {
+	if !ownsAuthRecord(req.Provider, raw.Type, raw.Provider) {
 		return pluginapi.AuthParseResponse{Handled: false}, nil
 	}
 	key := strings.TrimSpace(raw.APIKey)
@@ -111,16 +146,16 @@ func (p authProvider) parseOAuthRecord(req pluginapi.AuthParseRequest, record au
 	debugTrace("auth parse handled oauth provider=%s file=%s id=%s region=%s token_length=%d", req.Provider, req.FileName, id, region, len(token))
 	return pluginapi.AuthParseResponse{Handled: true, Auth: pluginapi.AuthData{
 		Provider: ProviderID, ID: id, FileName: req.FileName, Label: label, StorageJSON: req.RawJSON,
+		// 属性层不写 base_url。宿主 sdk/cliproxy/service_executors.go 的
+		// hasNativeOpenAICompatExecutorConfig 第一步就是「凭据带 base_url 即返回
+		// true」，一旦为 true 就会为该 provider 保留原生 OpenAI-compat executor
+		// 并跳过本插件的 executor 注册，请求被发往 baseURL+"/chat/completions"。
+		// 0.2.18 起写入的 base_url 正是这条判定的第一个触发点；本插件拼装上游端点
+		// 本就不依赖它（见 executor.go 按 region 自行推导账号网关）。
 		Attributes: map[string]string{
 			"region":   region,
 			"key_type": config.KeyTypeOAuth,
 			"priority": strconv.Itoa(config.DefaultPriority[config.KeyTypeOAuth]),
-			// 宿主在为同名 provider 保留原生 OpenAI-compat executor 时，会按
-			// executor 键把不带 base_url 的凭据路由过去并恒报 401
-			// 「missing provider baseURL」，401 属终态未授权，整池各冷 30 分钟
-			// （2026-12-12 生产实证）。这里显式给出账号网关端点，让凭据恒带
-			// base_url；真正的推理请求仍由本插件拼装端点，与该值无关。
-			"base_url": oauthAgentOrigin(region),
 		},
 	}}, nil
 }
@@ -147,14 +182,9 @@ func resolveCredential(cfg config.Config, key, region, keyType, baseURL string) 
 	if !ok {
 		return entry, fmt.Errorf("minimax auth record has an unsupported key_type")
 	}
-	// 登录授权账号没有 base_url 属性；宿主在为同一 provider 名保留原生
-	// OpenAI-compat executor 时（config.yaml 的 openai-compatibility 存在一条
-	// name=minimax 的原生条目），会把不带 base_url 的凭据路由过去，直接 401
-	// 「missing provider baseURL」并逐号冻结整池（2026-12-12 生产实证）。
-	// 推理端点由本插件按区域自行拼装，这里补一个等价端点，保证凭据恒带 base_url。
-	if baseURL == "" && t == config.KeyTypeOAuth {
-		baseURL = oauthAgentOrigin(entry.Region)
-	}
+	// 登录授权账号不再回填 base_url：推理端点由本插件按区域自行拼装，而属性层
+	// 一旦带 base_url 就会让宿主为同名 provider 保留原生 OpenAI-compat executor
+	// 并跳过本插件 executor（见 auth.go parseOAuthRecord 注释）。
 	if baseURL != "" {
 		var err error
 		entry.BaseURL, err = config.NormalizeCredentialBaseURL(baseURL, cfg.AllowHTTP)
@@ -181,23 +211,24 @@ func (authProvider) PollLogin(context.Context, pluginapi.AuthLoginPollRequest) (
 
 func (authProvider) RefreshAuth(_ context.Context, req pluginapi.AuthRefreshRequest) (pluginapi.AuthRefreshResponse, error) {
 	debugTrace("auth refresh request provider=%s id=%s storage_json_bytes=%d attr_names=%v metadata_names=%v", req.AuthProvider, req.AuthID, len(req.StorageJSON), slices.Collect(maps.Keys(req.Attributes)), slices.Collect(maps.Keys(req.Metadata)))
-	// 续期会带着宿主内存里的旧属性原样返回，而 base_url 是 0.2.18 才补进属性层的；
-	// 存量凭据属性里没有它，若这里直接透传，旧凭据永远补不上，宿主会继续把它们
-	// 路由给 compat executor 并恒报 401「missing provider baseURL」（2026-12-12 生产实证：
-	// 热重载到 0.2.18 后属性仍为空，整池依旧不可用）。OAuth 账号的 base_url 由区域
-	// 唯一确定，缺失时补齐，让存量凭据在续期后被重新材料化。
+	// 续期必须把属性里遗留的 base_url 摘掉。0.2.18~0.2.19 为绕过 401 曾主动写入
+	// 它，而宿主 hasNativeOpenAICompatExecutorConfig 的第一步就是「凭据带
+	// base_url 即返回 true」，命中后为该 provider 保留原生 OpenAI-compat
+	// executor 并跳过本插件的 executor 注册。存量凭据经续期后属性会被重新材料化，
+	// 因此这里做一次清理，让老账号随续期自动回到插件执行路径。
+	// 注意：API Key 记录的 base_url 是用户配置的真实上游，必须原样保留。
 	attrs := req.Attributes
-	if req.AuthProvider == ProviderID && strings.TrimSpace(attrs["base_url"]) == "" {
-		region, ok := config.NormalizeRegion(orDefaultStr(attrs["region"], config.RegionCN))
-		if !ok {
-			region = config.RegionCN
+	if isOwnProvider(req.AuthProvider) && !isAPIKeyAuthAttrs(attrs) {
+		if _, has := attrs["base_url"]; has {
+			merged := make(map[string]string, len(attrs))
+			for k, v := range attrs {
+				if k == "base_url" {
+					continue
+				}
+				merged[k] = v
+			}
+			attrs = merged
 		}
-		merged := make(map[string]string, len(attrs)+1)
-		for k, v := range attrs {
-			merged[k] = v
-		}
-		merged["base_url"] = oauthAgentOrigin(region)
-		attrs = merged
 	}
 	return pluginapi.AuthRefreshResponse{Auth: pluginapi.AuthData{Provider: req.AuthProvider, ID: req.AuthID, StorageJSON: req.StorageJSON, Metadata: req.Metadata, Attributes: attrs}}, nil
 }

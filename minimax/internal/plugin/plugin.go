@@ -20,7 +20,22 @@ import (
 )
 
 // ProviderID is the single provider key served by this plugin.
-const ProviderID = "minimax"
+//
+// 历史上这里是 "minimax"，与 CPA 原生 openai-compatibility 里常见的同名条目
+// （name: "minimax"）撞车：宿主 sdk/cliproxy/service_executors.go 的
+// hasNativeOpenAICompatExecutorConfig 只看两条，命中任一就为这个 provider 保留
+// 原生 compat executor 并跳过插件 executor 的注册 ——
+//   1. 凭据属性 Attributes["base_url"] 非空；
+//   2. 属性/Provider 推导出的候选名与 config.yaml 里某条 openai-compatibility
+//      的 name 相等。
+// 因此本插件改用独立 provider 名，与原生条目彻底分开；对外模型前缀仍由
+// config.DefaultModelPrefix（"minimax"）决定，客户端看到的模型名不变。
+const ProviderID = "minimax-oauth"
+
+// LegacyProviderID 是本插件 <= 0.2.19 写进凭据文件的 type/provider 值。
+// 存量凭据（生产 4 个 OAuth 账号）里仍是它，ParseAuth 必须继续认，
+// 否则改 ID 当刻这些账号会因 Handled=false 直接失效。
+const LegacyProviderID = "minimax"
 
 // pluginName is the identifier used for configuration and management routes.
 // 本仓库迁移后插件 ID 统一为 minimax-provider（模型前缀仍为 minimax）。

@@ -160,6 +160,68 @@ func TestAuthParseAcceptsOAuthRecord(t *testing.T) {
 	}
 }
 
+// TestAuthParseAcceptsLegacyProviderRecord 校验 0.2.19 及更早写进凭据文件的
+// type:"minimax" 记录仍然被本插件接管。
+//
+// 插件把 ProviderID 改成独立名（见 ProviderID 注释）之后，沿用旧名的存量凭据
+// 若被判 Handled=false，宿主会把这些账号从凭据池里摘掉 —— 生产上就是 4 个在用的
+// OAuth 账号同时失效。因此新名与 LegacyProviderID 都必须被认出。
+func TestAuthParseAcceptsLegacyProviderRecord(t *testing.T) {
+	cases := []struct {
+		name     string
+		reqProv  string
+		record   string
+		wantHand bool
+	}{
+		{
+			name:     "legacy type oauth record",
+			reqProv:  LegacyProviderID,
+			record:   `{"type":"minimax","id":"minimax-oauth-legacy","region":"cn","key_type":"oauth","access_token":"aaa.bbb.ccc"}`,
+			wantHand: true,
+		},
+		{
+			name:     "legacy provider field",
+			reqProv:  LegacyProviderID,
+			record:   `{"provider":"minimax","id":"minimax-oauth-legacy2","region":"cn","key_type":"oauth","access_token":"ddd.eee.fff"}`,
+			wantHand: true,
+		},
+		{
+			name:     "current provider with legacy type",
+			reqProv:  ProviderID,
+			record:   `{"type":"minimax","id":"minimax-oauth-mixed","region":"cn","key_type":"oauth","access_token":"ggg.hhh.iii"}`,
+			wantHand: true,
+		},
+		{
+			name:     "unrelated provider is not handled",
+			reqProv:  "claude",
+			record:   `{"type":"claude","id":"x","access_token":"jjj"}`,
+			wantHand: false,
+		},
+		{
+			name:     "unrelated record under our provider is not handled",
+			reqProv:  ProviderID,
+			record:   `{"type":"openai","id":"y","api_key":"sk-z"}`,
+			wantHand: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, err := (authProvider{}).ParseAuth(context.Background(), pluginapi.AuthParseRequest{
+				Provider: tc.reqProv, FileName: "legacy.json", RawJSON: []byte(tc.record),
+			})
+			if err != nil {
+				t.Fatalf("parse auth: %v", err)
+			}
+			if parsed.Handled != tc.wantHand {
+				t.Fatalf("handled = %t, want %t", parsed.Handled, tc.wantHand)
+			}
+			if tc.wantHand && parsed.Auth.Provider != ProviderID {
+				t.Fatalf("materialised provider = %q, want %q", parsed.Auth.Provider, ProviderID)
+			}
+		})
+	}
+}
+
 func TestDiscoveryKeyPrefersAPIKey(t *testing.T) {
 	cfg := mustLoad(t, "api-keys:\n  - value: sk-cp-plan\n  - value: api-first\n    region: cn\n  - value: api-second\n")
 	if got := discoveryKey(cfg); got.Value != "api-first" || got.Region != "cn" {

@@ -131,16 +131,11 @@ func (m *Manager) resolveExecution(req executorRequest) (*resolvedExecution, []b
 	if err != nil {
 		return nil, classEnvelope(&errclass.Error{Class: errclass.ClassAuth, Message: err.Error()})
 	}
-	// 4. 授权账号的凭据文件不带 base_url 属性，而宿主在为同一 provider 名保留原生
-	//    OpenAI-compat executor 时（生产实证：config.yaml 的 openai-compatibility
-	//    存在一条 name=minimax 的原生条目，reload 时 disabled true -> false），会把
-	//    不带 base_url 的本插件凭据路由到宿主 compat executor，直接以 401
-	//    「missing provider baseURL」逐号失败，随后整池 4 个账号被按 unauthorized
-	//    各冷 30 分钟，对外表现为 503 auth_unavailable。上游端点由本插件自行拼装，
-	//    与凭据是否携带 base_url 无关，缺失时按区域补一个等价端点让它有值。
-	if oauth != nil && strings.TrimSpace(entry.BaseURL) == "" {
-		entry.BaseURL = oauthAgentOrigin(orDefaultRegion(entry.Region, cfg.Region))
-	}
+	// 4. 授权账号的上游端点由本插件按区域自行拼装（见下方 oauth 分支覆盖），
+	//    这里不再为「让凭据带上 base_url」而回填等价端点：宿主
+	//    hasNativeOpenAICompatExecutorConfig 只要看到属性里有 base_url 就会为
+	//    该 provider 保留原生 OpenAI-compat executor，回填反而把凭据钉在原生
+	//    executor 上（2026-12-12 生产 401/404 的直接成因）。
 	baseURL := cfg.UpstreamBaseURL(entry)
 	// 2. 授权账号的推理接口挂在账号网关（agent.<region>）的 mavis 路径下，
 	//    不是开放平台的 base URL；区域取自凭据，缺省沿用凭据解析结果。

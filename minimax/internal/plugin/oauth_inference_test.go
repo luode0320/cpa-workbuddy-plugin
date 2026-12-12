@@ -116,11 +116,14 @@ func TestExecuteOAuthRecordWithoutStorageFails(t *testing.T) {
 	}
 }
 
-// TestOAuthRecordCarriesDerivedBaseURL 校验登录授权账号的材料化属性一定带
-// base_url：宿主在执行时按 executor 键路由，不带 base_url 的凭据一旦遇上同名
-// 原生 OpenAI-compat executor 就会恒报 401「missing provider baseURL」并冻结整池
-// （2026-12-12 生产实证）。
-func TestOAuthRecordCarriesDerivedBaseURL(t *testing.T) {
+// TestOAuthRecordOmitsBaseURL 校验登录授权账号的材料化属性里没有 base_url。
+//
+// 宿主 sdk/cliproxy/service_executors.go 的 hasNativeOpenAICompatExecutorConfig
+// 第一步就是「凭据属性带 base_url 即返回 true」，一旦为 true 就为该 provider
+// 保留原生 OpenAI-compat executor 并跳过本插件 executor 的注册，请求被发往
+// baseURL+"/chat/completions"（2026-12-12 生产 404 的直接成因）。因此属性层
+// 必须干净，上游端点由插件按区域自行推导。
+func TestOAuthRecordOmitsBaseURL(t *testing.T) {
 	m, _ := newOAuthManager(t, func(hostHTTPReq) pluginapi.HTTPResponse {
 		return pluginapi.HTTPResponse{StatusCode: http.StatusOK, Headers: http.Header{"Content-Type": {"application/json"}}, Body: []byte(oauthClaudeBody)}
 	})
@@ -130,31 +133,36 @@ func TestOAuthRecordCarriesDerivedBaseURL(t *testing.T) {
 	if errParse != nil || !resp.Handled {
 		t.Fatalf("parse auth: handled=%t err=%v", resp.Handled, errParse)
 	}
-	if got := resp.Auth.Attributes["base_url"]; got != "https://agent.minimaxi.com" {
-		t.Fatalf("oauth credential base_url = %q, want the account gateway origin", got)
+	if got, has := resp.Auth.Attributes["base_url"]; has {
+		t.Fatalf("oauth credential carries base_url = %q, host would keep the native compat executor", got)
+	}
+	if resp.Auth.Attributes["region"] != "cn" || resp.Auth.Attributes["key_type"] != "oauth" {
+		t.Fatalf("oauth attributes = %#v", resp.Auth.Attributes)
 	}
 }
 
-// TestRefreshAuthBackfillsDerivedBaseURL 校验存量 OAuth 凭据在续期时补齐 base_url：
-// 属性里没有 base_url 的账号（0.2.17 及更早版本材料化的凭据）经续期后必须带上区域
-// 账号网关，否则热重载新版本也无法让存量凭据生效（2026-12-12 生产实证：0.2.18 上线后
-// 属性仍为空，宿主继续把凭据路由给 compat executor 并恒报 401）。
-func TestRefreshAuthBackfillsDerivedBaseURL(t *testing.T) {
+// TestRefreshAuthStripsLegacyOAuthBaseURL 校验续期会摘掉 OAuth 凭据上遗留的
+// base_url，且不影响 API Key 记录。
+//
+// 0.2.18~0.2.19 曾为绕过 401 主动把账号网关写进属性层，而该 base_url 恰好命中
+// 宿主 hasNativeOpenAICompatExecutorConfig 的第一条判定，使插件 executor 不被注册。
+// 续期会重新材料化属性，因此这里是老账号自动回到插件执行路径的出口。
+func TestRefreshAuthStripsLegacyOAuthBaseURL(t *testing.T) {
 	p := authProvider{}
 	refreshed, err := p.RefreshAuth(context.Background(), pluginapi.AuthRefreshRequest{
 		AuthID: "legacy-oauth", AuthProvider: ProviderID,
-		Attributes: map[string]string{"region": "cn", "key_type": "oauth"},
+		Attributes: map[string]string{"region": "cn", "key_type": "oauth", "base_url": "https://agent.minimaxi.com"},
 	})
 	if err != nil {
 		t.Fatalf("refresh auth: %v", err)
 	}
-	if got := refreshed.Auth.Attributes["base_url"]; got != "https://agent.minimaxi.com" {
-		t.Fatalf("legacy oauth credential base_url = %q, want the account gateway origin", got)
+	if got, has := refreshed.Auth.Attributes["base_url"]; has {
+		t.Fatalf("legacy oauth base_url = %q, want it stripped", got)
 	}
 	if refreshed.Auth.Attributes["region"] != "cn" || refreshed.Auth.Attributes["key_type"] != "oauth" {
 		t.Fatalf("refresh must keep existing attributes, got %#v", refreshed.Auth.Attributes)
 	}
-	// 已带 base_url 的凭据不得被改写。
+	// API Key 记录的 base_url 是用户配置的真实上游，必须原样保留。
 	kept, err := p.RefreshAuth(context.Background(), pluginapi.AuthRefreshRequest{
 		AuthID: "api-key", AuthProvider: ProviderID,
 		Attributes: map[string]string{"api_key": "sk-1", "base_url": "https://api.minimax.io/v1"},
@@ -164,5 +172,16 @@ func TestRefreshAuthBackfillsDerivedBaseURL(t *testing.T) {
 	}
 	if got := kept.Auth.Attributes["base_url"]; got != "https://api.minimax.io/v1" {
 		t.Fatalf("api key base_url = %q, want it untouched", got)
+	}
+	// 其他 provider 的属性一律不得改动。
+	foreign, err := p.RefreshAuth(context.Background(), pluginapi.AuthRefreshRequest{
+		AuthID: "other", AuthProvider: "claude",
+		Attributes: map[string]string{"base_url": "https://api.anthropic.com"},
+	})
+	if err != nil {
+		t.Fatalf("refresh foreign auth: %v", err)
+	}
+	if got := foreign.Auth.Attributes["base_url"]; got != "https://api.anthropic.com" {
+		t.Fatalf("foreign base_url = %q, want it untouched", got)
 	}
 }

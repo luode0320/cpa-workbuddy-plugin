@@ -1210,7 +1210,9 @@ func TestExecutorIdentifierAndCountTokens(t *testing.T) {
 		t.Fatalf("identifier: %v", err)
 	}
 	env := decodeEnv(t, resp)
-	if !env.OK || !strings.Contains(string(env.Result), `"identifier":"minimax"`) {
+	// identifier 必须与 ProviderID 一致：它决定宿主给插件 executor 注册的
+	// provider 键，写回 "minimax" 会重新和同名原生 openai-compatibility 条目撞车。
+	if !env.OK || !strings.Contains(string(env.Result), `"identifier":"`+ProviderID+`"`) {
 		t.Fatalf("identifier envelope = %s", resp)
 	}
 	resp, err = m.HandleCall("executor.count_tokens", nil)
