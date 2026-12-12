@@ -35,9 +35,11 @@ const (
 // workMenuEntry 是菜单里的一条模型记录。
 type workMenuEntry struct {
 	// ModelItemKey 是上游模型主键，工作模式请求三处都要用它。
-	ModelItemKey string `json:"model_item_key"`
+	// 上游该字段既有字符串也有数字形态，用 catalogFlexString 兼容。
+	ModelItemKey catalogFlexString `json:"model_item_key"`
 	// ItemID 是菜单条目 ID，模型键无法派生别名时作为兜底。
-	ItemID string `json:"item_id"`
+	// 2026-12-12 生产实测该字段是数字；声明成 string 会让整份菜单解析失败。
+	ItemID catalogFlexString `json:"item_id"`
 	// Name 是菜单展示名（如 GLM 5.4）。
 	Name string `json:"name"`
 	// SubTitleName 是菜单副标题，用作模型说明。
@@ -53,15 +55,17 @@ type workMenuEntry struct {
 }
 
 // workModelExtra 是 model_extra_params 的取值。
+// 两个字段上游都出现过字符串与数字两种形态，统一用 catalogFlexString 兼容。
 type workModelExtra struct {
-	MemoryProfile string `json:"memory_profile"`
-	TotalWindow   string `json:"total_window_size"`
+	MemoryProfile catalogFlexString `json:"memory_profile"`
+	TotalWindow   catalogFlexString `json:"total_window_size"`
 }
 
 // workModeGroup 是菜单里的一种模式及其模型列表。
 type workModeGroup struct {
-	AgentMode int    `json:"agent_mode"`
-	ModeID    string `json:"mode_id"`
+	AgentMode int `json:"agent_mode"`
+	// ModeID 是模式编号；上游同样出现过数字形态（2026-12-12 实测）。
+	ModeID catalogFlexString `json:"mode_id"`
 	ModelList struct {
 		ItemList []workMenuEntry `json:"item_list"`
 	} `json:"model_list"`
@@ -323,7 +327,7 @@ func appendWorkAlias(out *[]modelAlias, seen map[string]struct{}, item workMenuE
 	if agentMode != 1 {
 		return
 	}
-	key := strings.TrimSpace(item.ModelItemKey)
+	key := strings.TrimSpace(item.ModelItemKey.String())
 	if key == "" {
 		return
 	}
@@ -334,7 +338,7 @@ func appendWorkAlias(out *[]modelAlias, seen map[string]struct{}, item workMenuE
 	name := strings.TrimSpace(item.Name)
 
 	// 1. 派生稳定 ID：契约表优先，避免上游改版后客户端模型名漂移。
-	id := stableCatalogModelID(key, item.ItemID, name)
+	id := stableCatalogModelID(key, strings.TrimSpace(item.ItemID.String()), name)
 	if id == "" {
 		id = workAliasID(name, key)
 	}
@@ -355,8 +359,8 @@ func appendWorkAlias(out *[]modelAlias, seen map[string]struct{}, item workMenuE
 		DisplayName:   name,
 		Description:   workAliasDescription(name),
 		ModelItemKey:  key,
-		MemoryProfile: strings.TrimSpace(extra.MemoryProfile),
-		TotalWindow:   strings.TrimSpace(extra.TotalWindow),
+		MemoryProfile: strings.TrimSpace(extra.MemoryProfile.String()),
+		TotalWindow:   strings.TrimSpace(extra.TotalWindow.String()),
 		Version:       catalogKeyVersion(key),
 	}
 	if alias.DisplayName == "" {

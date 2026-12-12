@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -58,6 +60,50 @@ var catalogIDAliases = map[string]string{
 	"qwen4-max":               "qwen4-max",
 	"mimo-v2-6-pro":           "mimo-v2.6-pro",
 	"mimo-v2-6-flash":         "mimo-v2.6-flash",
+}
+
+// catalogFlexString 兼容上游同一字段的两种 JSON 形态：字符串与数字。
+//
+// 上游 item_id / model_item_key 在菜单里既出现过 "31"（字符串），也出现过 31
+// （数字）；声明成 string 时数字形态会让整个 json.Unmarshal 失败，进而把
+// 整份菜单判为解析失败（2026-12-12 生产实测：item_id 为数字，目录刷新全挂）。
+// [参数] 无（自定义 UnmarshalJSON 接收原始字节）。
+// [返回] 解码后的文本；null 视为空串。
+// 最近修改时间：2026-12-12 19:45:00；改动原因：新增，兼容 item_id 数字形态。
+type catalogFlexString string
+
+// UnmarshalJSON 把字符串或数字统一解码为文本。
+// [参数] raw: 原始 JSON 片段。
+// [返回] 解码错误；null 与空串都收敛为空文本。
+// 最近修改时间：2026-12-12 19:45:00；改动原因：新增，数字形态不再中断整份菜单解析。
+func (f *catalogFlexString) UnmarshalJSON(raw []byte) error {
+	trimmed := strings.TrimSpace(string(raw))
+	// 1. null 与空值统一按空串处理，避免下游到处判空指针。
+	if trimmed == "" || trimmed == "null" {
+		*f = ""
+		return nil
+	}
+	// 2. 先按字符串解，覆盖 "31" 这类正常形态。
+	var text string
+	if errText := json.Unmarshal(raw, &text); errText == nil {
+		*f = catalogFlexString(strings.TrimSpace(text))
+		return nil
+	}
+	// 3. 再按数字解，覆盖 31 这类数字形态；json.Number 保留原始字面量。
+	var number json.Number
+	if errNumber := json.Unmarshal(raw, &number); errNumber == nil {
+		*f = catalogFlexString(number.String())
+		return nil
+	}
+	return fmt.Errorf("无法解析为字符串或数字：%s", trimmed)
+}
+
+// String 返回底层文本。
+// [参数] 无。
+// [返回] 解码后的文本，未解码时为原样值。
+// 最近修改时间：2026-12-12 19:45:00；改动原因：新增，调用方无需显式转换。
+func (f catalogFlexString) String() string {
+	return string(f)
 }
 
 // catalogEffortLevel 是菜单里的一档推理强度。
