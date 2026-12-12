@@ -1,3 +1,10 @@
+## 1.3.2 (2026-12-13)
+
+### 修复
+
+- **宿主模型目录混入不可路由的上游代号**：model.for_auth 曾把上游 /alice/basic/launch 返回的 model_list 代号（如 doubao/anceba、doubao/ances brs、doubao/4tbp）合并进宿主可见模型目录，用户选中这些代号只会请求失败。改为宿主目录只返回可路由的插件别名，上游代号仅保留在插件测试弹窗的 upstream_models 诊断字段用于排障。
+- 涉及文件: models.go / models_test.go / model_discovery_test.go / VERSION / main.go / CHANGELOG.md
+
 ## 1.3.1 (2026-12-13)
 
 ### 修复

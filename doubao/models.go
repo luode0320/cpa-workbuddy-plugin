@@ -551,12 +551,10 @@ func modelStatic(request []byte) ([]byte, error) {
 
 // modelForAuth 响应 model.for_auth。
 //
-// 这是按账号的模型目录：能力别名（video）在前，该账号的上游真实模型
-// （model_list 透传）在后。上游不可达时只返回能力别名——宿主模型目录必须始终
-// 可用，不能因为一次网络失败让用户没模型可选。
+// 目录只含可路由的插件别名，不暴露上游代号。
 // [参数] request: 宿主请求体。
 // [返回] 信封 JSON 与错误。
-// 最近修改时间：2026-10-17；改动原因：接入上游动态模型清单。
+// 最近修改时间：2026-12-13 05:00:00；改动原因：目录剔除不可路由的上游代号。
 func modelForAuth(request []byte) ([]byte, error) {
 	var req pluginapi.AuthModelRequest
 	if len(request) > 0 {
@@ -568,51 +566,17 @@ func modelForAuth(request []byte) ([]byte, error) {
 	})
 }
 
-// catalogueWithUpstream 组合能力别名与上游真实模型。
-//
-// 顺序固定为能力别名在前：它们是稳定语义（生视频必须靠别名激活 skill），
-// 上游代号在后。同名时以能力别名为准，避免上游恰好返回同名模型时把语义别名
-// 挤掉。
+// catalogueWithUpstream 返回宿主可见的模型目录。
 // [参数] req: 宿主按账号请求（含该账号的凭据快照）。
-// [返回] 合并后的模型列表。
-// 最近修改时间：2026-10-17；改动原因：新增，动态与静态目录合并。
+// [返回] 插件别名目录。
+// 最近修改时间：2026-12-13 05:00:00；改动原因：目录只保留可路由的插件别名。
 func catalogueWithUpstream(req pluginapi.AuthModelRequest) []pluginapi.ModelInfo {
 	sa, errAuth := authForModelRequest(&req)
 	if errAuth == nil {
-		// 先刷新工作模式菜单：成功时 allAliases 会把上游新增模型一并带出。
+		// 刷新工作模式菜单，让新增模型进入别名目录。
 		refreshWorkModels(sa)
 	}
-
-	aliases := catalogueModels()
-	if errAuth != nil {
-		return aliases
-	}
-	upstream, errDiscover := cachedUpstreamModels(sa, false)
-	if errDiscover != nil || len(upstream) == 0 {
-		return aliases
-	}
-	return mergeModelInfo(aliases, upstream)
-}
-
-// mergeModelInfo 合并别名与上游代号，同名以先出现的为准。
-// [参数] aliases: 别名列表；upstream: 上游模型列表。
-// [返回] 合并结果。
-// 最近修改时间：2026-11-27 23:28:00；改动原因：新增，收敛目录合并逻辑供两条分支复用。
-func mergeModelInfo(aliases, upstream []pluginapi.ModelInfo) []pluginapi.ModelInfo {
-	seen := make(map[string]struct{}, len(aliases)+len(upstream))
-	out := make([]pluginapi.ModelInfo, 0, len(aliases)+len(upstream))
-	for _, m := range aliases {
-		seen[strings.ToLower(m.ID)] = struct{}{}
-		out = append(out, m)
-	}
-	for _, m := range upstream {
-		if _, exists := seen[strings.ToLower(m.ID)]; exists {
-			continue
-		}
-		seen[strings.ToLower(m.ID)] = struct{}{}
-		out = append(out, m)
-	}
-	return out
+	return catalogueModels()
 }
 
 // authForModelRequest 从宿主请求中解析出要查询模型的账号。

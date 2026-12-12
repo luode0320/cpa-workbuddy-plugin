@@ -197,17 +197,17 @@ func TestCachedUpstreamModelsReusesPerAccount(t *testing.T) {
 	}
 }
 
-// TestModelForAuthMergesUpstreamAndAliases 校验按账号目录合并两类模型。
+// TestModelForAuthDiscoveryExcludesUpstreamCodes 校验宿主模型目录只返回可路由别名。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，宿主模型目录合并回归。
-func TestModelForAuthMergesUpstreamAndAliases(t *testing.T) {
+// 最近修改时间：2026-12-13 05:10:00；改动原因：上游代号不可路由，宿主目录不再混入。
+func TestModelForAuthDiscoveryExcludesUpstreamCodes(t *testing.T) {
 	resetModelCache()
 	t.Cleanup(resetModelCache)
 
 	srv := launchStub(t, []map[string]any{
 		modelFixture("ogt", 1),
-		modelFixture("default", 2), // 与能力别名同名，必须被别名占位
+		modelFixture("default", 2),
 	})
 	defer srv.Close()
 	defer swapLaunchEndpoint(srv.URL)()
@@ -236,14 +236,13 @@ func TestModelForAuthMergesUpstreamAndAliases(t *testing.T) {
 	for _, m := range resp.Models {
 		ids[m.ID]++
 	}
-	for _, want := range []string{"doubao/video", "doubao/ogt"} {
-		if ids[want] != 1 {
-			t.Fatalf("模型 %s 应恰好出现一次，实际 %d（全部：%v）", want, ids[want], ids)
-		}
+	if ids["doubao/video"] != 1 {
+		t.Fatalf("干净别名 doubao/video 应恰好出现一次，实际 %d（全部：%v）", ids["doubao/video"], ids)
 	}
-	// 图片能力已按 CHG-001 删除：上游就算把它报上来也不能出现在目录里。
-	if n := ids["doubao/image"]; n != 0 {
-		t.Fatalf("doubao/image 应已从目录消失，实际出现 %d 次（全部：%v）", n, ids)
+	for _, code := range []string{"doubao/ogt", "doubao/image"} {
+		if n := ids[code]; n != 0 {
+			t.Fatalf("上游代号 %s 不应进入宿主目录，实际出现 %d 次（全部：%v）", code, n, ids)
+		}
 	}
 }
 

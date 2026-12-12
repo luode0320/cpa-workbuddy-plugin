@@ -2,8 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
@@ -252,5 +255,66 @@ func TestDefaultModelIDIsTestable(t *testing.T) {
 	}
 	if _, ok := aliasForTestModel(modelIDPrefix + defaultModelID); !ok {
 		t.Fatalf("默认别名 %s 必须可测试，实际不可测", modelIDPrefix+defaultModelID)
+	}
+}
+
+// TestModelForAuthExcludesUpstreamCodes 校验宿主模型目录不混入上游乱码代号。
+// [参数] t: 测试上下文。
+// [返回] 无。
+// 最近修改时间：2026-12-13 05:00:00；改动原因：新增，锁定宿主目录不含不可路由代号。
+func TestModelForAuthExcludesUpstreamCodes(t *testing.T) {
+	dir := isolateAccounts(t)
+	resetModelCache()
+	resetWorkModelCache()
+	t.Cleanup(resetModelCache)
+	t.Cleanup(resetWorkModelCache)
+
+	// 上游模型清单返回乱码代号，验证它们不会进入宿主目录。
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":0,"msg":"","data":{"model_list":[` +
+			`{"name":"anceba","model_name":"anceba"},{"name":"ances brs","model_name":"ances brs"}]}}`))
+	}))
+	defer srv.Close()
+	defer swapLaunchEndpoint(srv.URL + modelDiscoveryPath)()
+
+	// 工作模式菜单刷新指向已关闭端口，避免测试打真实上游。
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	deadURL := dead.URL
+	dead.Close()
+	defer swapWorkLaunchEndpoint(deadURL)()
+
+	writeLoginFixture(t, dir, "doubao-modeldir01", "模型目录测试号", time.Now().Format(time.RFC3339))
+
+	storage, _ := json.Marshal(StoredAuth{AuthID: "doubao-modeldir01", CookieHeader: validCookieHeader})
+	raw, errModel := modelForAuth(mustJSON(t, pluginapi.AuthModelRequest{
+		AuthID:       "doubao-modeldir01",
+		AuthProvider: providerName,
+		StorageJSON:  storage,
+	}))
+	if errModel != nil {
+		t.Fatalf("调用 modelForAuth 失败：%v", errModel)
+	}
+	var env struct {
+		Result pluginapi.ModelResponse `json:"result"`
+	}
+	_ = json.Unmarshal(raw, &env)
+	if len(env.Result.Models) == 0 {
+		t.Fatal("宿主模型目录不应为空")
+	}
+	for _, m := range env.Result.Models {
+		if strings.Contains(m.ID, "anceba") || strings.Contains(m.ID, "ances") {
+			t.Fatalf("上游乱码代号不得进入宿主模型目录，实际 %q", m.ID)
+		}
+	}
+	found := false
+	for _, m := range env.Result.Models {
+		if strings.EqualFold(m.ID, modelIDPrefix+defaultModelID) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("干净别名 %s 应保留在宿主目录", modelIDPrefix+defaultModelID)
 	}
 }

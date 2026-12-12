@@ -67,7 +67,7 @@ const (
 
 var (
 	// version 当前插件版本号。本地构建兜底值，发布流水线用 -ldflags "-X main.version=<v>" 覆盖。
-	version      = "1.3.1"
+	version      = "1.3.2"
 	hostAPI      *C.cliproxy_host_api
 	hostAPIMu    sync.RWMutex
 	activeConfig atomic.Value
