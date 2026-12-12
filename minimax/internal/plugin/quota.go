@@ -41,7 +41,8 @@ type quotaModelRemains struct {
 // only and run out reactively through error 1008 (HTTP 402 cooldown).
 func (m *Manager) FetchQuota(ctx context.Context, req pluginapi.QuotaFetchRequest) (pluginapi.QuotaFetchResponse, error) {
 	empty := pluginapi.QuotaFetchResponse{}
-	if req.Provider != ProviderID {
+	// 同 executor 路径：存量凭据的 provider 在续期前仍是旧名，需一并接受。
+	if !isOwnProvider(req.Provider) {
 		return empty, fmt.Errorf("unsupported quota provider")
 	}
 	key := strings.TrimSpace(req.Attributes["api_key"])

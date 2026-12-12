@@ -227,7 +227,7 @@ func disableCleanupFile(root *os.Root, name, id string) error {
 	// Prove ownership again on the descriptor that will be written.
 	previous, err := io.ReadAll(io.LimitReader(file, (1<<20)+1))
 	var record cleanupRecord
-	if err != nil || json.Unmarshal(previous, &record) != nil || record.Type != ProviderID || record.ID != id || credentialID(record.APIKey) != id {
+	if err != nil || json.Unmarshal(previous, &record) != nil || !isOwnProvider(record.Type) || record.ID != id || credentialID(record.APIKey) != id {
 		return fmt.Errorf("credential changed before disabling")
 	}
 	var fields map[string]json.RawMessage
@@ -307,7 +307,7 @@ func readCleanupRecord(root *os.Root, name string) ([]byte, *cleanupRecord, erro
 		return nil, nil, err
 	}
 	var record cleanupRecord
-	if len(raw) > maxCleanupRecordBytes || json.Unmarshal(raw, &record) != nil || record.Type != ProviderID || record.APIKey == "" || record.ID != credentialID(record.APIKey) {
+	if len(raw) > maxCleanupRecordBytes || json.Unmarshal(raw, &record) != nil || !isOwnProvider(record.Type) || record.APIKey == "" || record.ID != credentialID(record.APIKey) {
 		return raw, nil, nil
 	}
 	return raw, &record, nil

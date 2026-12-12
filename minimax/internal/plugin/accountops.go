@@ -83,7 +83,7 @@ func (m *Manager) handleImport(req pluginapi.ManagementRequest) map[string]any {
 		if record.Type == "" {
 			record.Type = ProviderID
 		}
-		if record.Type != ProviderID {
+		if !isOwnProvider(record.Type) {
 			failed = append(failed, map[string]string{"label": label, "error": "type 不是 " + ProviderID})
 			continue
 		}

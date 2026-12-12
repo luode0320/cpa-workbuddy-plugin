@@ -38,7 +38,8 @@
 - `TestExecutorIdentifierAndCountTokens` 硬编码 `"identifier":"minimax"` → 改为按 `ProviderID` 拼接，避免以后改名再次漏改。
 - **收口复核发现只改 `ParseAuth` 的兼容不够**：宿主 `adapters_executors.go` 的 `Refresh` 在插件返回 Provider 非空时**直接采用插件值**（空值才回填旧值），若 `RefreshAuth` 原样透传旧名，续期后凭据 `Provider` 仍是 `minimax`，`executorKeyFromAuth` 照旧路由到原生 executor → `RefreshAuth` 增加 Provider 回写为当前 ProviderID，并新增 `TestRefreshAuthRewritesLegacyProvider`。
 - **同批复核发现三处同类严格比较会给存量账号造成可见影响**：`panel.go` 账号列表过滤（旧名账号在面板凭空消失）、`auth_cleanup.go` 清理任务遍历（旧名凭据永不被清理）、`plugin.go` 注册去重（旧名记录不去重，可能重复写凭据）→ 三处统一改用 `isOwnProvider`。
-- `quota.go` 的 `req.Provider != ProviderID` 保持不变：额度查询由宿主按当前 provider 发起，不属于存量文件过滤路径。
+- **第三轮复核：五处运行期严格比较必须一并兼容**。`executor.go:66`（执行入口）、`quota.go:44`（额度）、`accountops.go:86`（导入）、`auth_cleanup.go:230/310`（禁用前所有权校验、清理记录识别）都以 `Provider/Type != ProviderID` 严格比较。宿主内存里的存量凭据在续期前仍带旧名，这些比较会让它们在运行期被判「provider 不匹配」而无法执行，并在导入与清理路径上被静默跳过（留下永不清理的孤儿凭据文件）。五处统一改用 `isOwnProvider`。复查后非测试代码中仅剩 `isOwnProvider` 自身定义与一处错误消息分支使用等值比较。
+- `quota.go` 我最初判断「由宿主按当前 provider 发起、不需要兼容」是错的：续期前宿主沿用的就是凭据上记录的旧 provider 名，已随本轮一并改为兼容。
 - 修正测试记录中「`compat_name` 分支属 v8.1.17 新增、v8.0.32 无此项」的错误表述：实测 v8.0.32 同函数已含该项，两版本一致。
 
 ## 边界

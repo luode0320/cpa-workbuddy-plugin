@@ -63,7 +63,9 @@ func (m *Manager) resolveExecution(req executorRequest) (*resolvedExecution, []b
 	m.mu.RLock()
 	cfg, mgr := m.cfg, m.mgr
 	m.mu.RUnlock()
-	if req.AuthProvider != ProviderID {
+	// 用 isOwnProvider 而非严格等值：宿主内存里的存量凭据在续期前仍是旧 provider
+	// 名，严格比较会把它们直接判成「provider 不匹配」而无法执行。
+	if !isOwnProvider(req.AuthProvider) {
 		return nil, classEnvelope(&errclass.Error{Class: errclass.ClassAuth, Message: "selected auth provider is not minimax"})
 	}
 	key := strings.TrimSpace(req.AuthAttributes["api_key"])
