@@ -1,0 +1,98 @@
+# MiniMax 渠道 503 auth_unavailable（missing provider baseURL）根因诊断
+
+- 日期：2026-12-12
+- 现象：`minimax-flash` 全部请求 503 `auth_unavailable: no auth available (providers=minimax, model=minimax-flash; last upstream error: missing provider baseURL)`；面板 4 个账号全部显示「1 个模型冷却 / 未获授权 / 上游 HTTP 401」。
+- 影响面：minimax 名下 4 个登录授权（oauth）账号 100% 不可用；同样波及 config.yaml 里 `openai-compatibility` 下 name=minimax 的 API Key 账号。
+
+## 一、证据链
+
+### 1. 面板与接口实况
+
+- `GET /v0/management/plugins/minimax-provider/accounts`：4 个 oauth 账号 `unavailable=true / status=error`。
+- `GET /v0/management/auth-files`：每个账号 `status_message="missing provider baseURL"`，冷却记录 `scope=model, model_key=minimax/MiniMax-M3.1-Flash, reason=unauthorized, http_status=401, retry_at=08:26:25Z`。
+
+### 2. 日志实况
+
+```
+[2026-12-12 15:56:23] [config_reload.go:144]     provider updated: minimax (disabled true -> false)
+[2026-12-12 15:56:25] [conductor_execution.go:3571] 401 | 3ms | upstream execution failed:
+  provider=minimax model=minimax/MiniMax-M3.1-Flash auth=provider=minimax
+  auth_file=minimax-oauth-ymV7UPT-wIz3QWC8.json err=missing provider baseURL
+```
+
+同一条请求（request_id `39b96e15`，`POST /v1/responses`）在 28ms 内把 4 个账号逐个打失败，随后整池进入冷却。
+
+### 3. 代码定位（宿主 v8.0.32 模块缓存）
+
+- `internal/runtime/executor/openai_compat_executor.go:99-102`：`resolveCredentials` 只从 auth 的 `Attributes["base_url"]` 取值，为空即返回 `statusErr{401, "missing provider baseURL"}`。
+- `openai_compat_executor.go:980-989`：`resolveCredentials` 实现，不回落任何默认地址。
+- `internal/pluginhost/rpc_client.go:46-58`：插件返回的错误信封被打包成 `rpcError{statusCode}`，401 原样透传给宿主。
+- `sdk/cliproxy/auth/conductor_cooldown.go:2118-2127`：`hasUnauthorizedAuthFailure` 只要 `Unavailable && Status==error && 401` 就判为终态未授权。
+- `sdk/cliproxy/auth/conductor_cooldown.go:984-1000`：401 的模型级冷却固定 `now.Add(30 * time.Minute)`，不是可重试的短冷却。
+- `sdk/cliproxy/auth/conductor_selection.go:606-612`：全部账号终态未授权时，对外只抛 `auth_unavailable` 503。
+
+### 4. 触发条件（三件事同时成立）
+
+1. `config.yaml` 的 `openai-compatibility` 里存在一条 `name: "minimax"` 的原生条目（`base-url: https://api.minimax.cn/v1`）。
+2. `sdk/cliproxy/service_executors.go:94-111` 的 `hasNativeOpenAICompatExecutorConfig` 命中该条目 → `service_executors.go:332-341` 判定「保留原生 compat executor」→ `registerOpenAICompatProviderExecutor` 用 `key = "minimax"` 注册原生 executor。
+3. 插件 4 个 oauth 凭据文件**都没有 `base_url` 字段**（实测 `base_url_count=0`），但宿主 `executorKeyFromAuth` 对 `a.Provider="minimax"` 一律返回键 `minimax`，于是插件凭据被路由到原生 compat executor，直接 401。
+
+### 5. 为什么此前可用
+
+- 15:39 / 15:47 / 15:49 的三次 config reload 里 minimax 条目都是 `disabled: true`，`hasNativeOpenAICompatExecutorConfig` 因 `compat.Disabled` 跳过它，插件 executor 始终持有 `minimax` 键。
+- 15:56:23 该条目被改成 `disabled: false`，注册顺序立即反转，故障开始。
+
+## 二、根因
+
+插件 `minimax-provider` 的 oauth 凭据（Attributes）不带 `base_url`；宿主一旦为同一 provider 名注册了原生 OpenAI-compat executor，`executorKeyFromAuth` 就会把这些凭据路由到该 executor，而它只从 `Attributes["base_url"]` 取地址，取不到即恒报 401 `missing provider baseURL`。401 在宿主语义里是终态未授权，于是「一个配置开关」被放大成「整池账号各冷 30 分钟、对外 503」。
+
+## 三、修复方案（插件侧，已实施）
+
+1. **主修（决定宿主路由）**：`minimax/internal/plugin/auth.go:parseOAuthRecord` 材料化属性时补 `"base_url": oauthAgentOrigin(region)`（cn → `https://agent.minimaxi.com`，intl → `https://agent.minimax.io`）。宿主执行时按 `executorKeyFromAuth` 选 executor，而 `hasNativeOpenAICompatExecutorConfig` 只要看到 `Attributes["base_url"]` 非空就返回 true；补上该属性后同名原生 compat executor 不再被注册，插件 executor 稳定持有 `minimax` 键。注意：该属性只用于路由判定，真实上游 URL 仍由插件按区域拼装为账号网关 mavis Messages 端点。
+2. `minimax/internal/plugin/auth.go:resolveCredential`：oauth 类型凭据在没有 `base_url` 时按区域补 `oauthAgentOrigin(entry.Region)`，保证 API Key 侧解析出口同样恒带端点，并为老版本宿主留兜底。
+3. `minimax/internal/plugin/executor.go:resolveExecution`：同步在解析出口补一次（防御老版本宿主或其它调用路径），并写明该约束的成因。
+4. 回归用例 `TestOAuthRecordCarriesDerivedBaseURL`：无 API Key、无 base_url 属性的 oauth 凭据经 `ParseAuth` 材料化后，属性里必须带账号网关 `base_url`。已实测该用例在撤销 `auth.go` 改动后失败（`base_url = ""`）、恢复后通过。
+
+## 四、未采取/不采取
+
+- **不改宿主**：`missing provider baseURL` 属上游实现，本仓库非范围。
+- **不删 config.yaml 的 minimax 原生条目**：用户本轮明确只要求排查根因，且删条目属于生产配置变更。长期修法是让插件凭据恒带 `base_url`（本次修复），而不是依赖该条目永远 `disabled`。
+- **不改宿主 401 语义**：插件侧无法把错误名压成非 401（宿主 `rpcError` 只透传 statusCode，401 必然进终态未授权），因此只能从「不让请求落到 compat executor」这一层解决。
+
+## 五、残留风险
+
+- 修复需要发布新版本并热重载插件才能在生产生效；在热重载前，只要 `openai-compatibility` 的 minimax 条目处于启用状态，故障就会复现。
+- 已人工清除冷却 2 次，期间真实请求再次触发同样的 401 并重新冷却（现状：4 个账号均为 `reason=unauthorized`，各约 30 分钟），说明冷却清除不解决问题。
+- **旧凭据需重新材料化**：`base_url` 写进的是宿主 auth 条目的 Attributes，已存在的 4 个凭据条目不会自动更新。热重载后需通过面板「刷新」或重新导入触发 `ParseAuth`，新属性才会生效。
+- **运行时版本未核实**：容器镜像构建于 2026-11-27，本地模块缓存为 v8.0.32，代码语义按 v8.0.32 判读，实际运行版本本次未取得直接证据。
+
+## 六、发布与生产验证（2026-12-12 16:18 - 16:50）
+
+### 6.1 发布链
+
+| 环节 | 结果 |
+| --- | --- |
+| 代码 commit | `1a19c6c`（0.2.18 首修：ParseAuth + resolveCredential + resolveExecution） |
+| 代码 commit | `3de9854`（0.2.19 补修：RefreshAuth 为存量凭据补 base_url） |
+| registry commit | `3a5eeb6`（0.2.18）、`3892a97`（0.2.19） |
+| CI run | `48951497903`（0.2.18）、`48952866728`（0.2.19），Release job 均 success，darwin/arm64 cancelled 属 allow_partial 常态 |
+| 平台产物 | 各 5 个（linux/amd64、linux/arm64、windows/amd64、windows/arm64、darwin/amd64） |
+| 生产 install | `POST /v0/management/plugin-store/minimax-provider/install` 均 200 `restart_required=false` |
+| 热重载 | 0.2.18：`active_version=0.2.18 retired_version=0.2.17`；0.2.19：`active_version=0.2.19 retired_version=0.2.18` |
+| 落盘校验 | `minimax-provider-v0.2.19.so` sha256 `d59da6d7…7091e06` 与本地 release zip 内 `.so` 逐字节一致 |
+| 容器 | `RestartCount=0`、`State=running`，未重启 |
+
+### 6.2 生产效果（真实请求证据）
+
+- **401 `missing provider baseURL` 已消除**：全量日志中该错误最后一次出现于 `2026-12-12 16:31:43`（0.2.19 热重载之前），此后任意真实请求、任意账号均未再出现该错误。
+- 4 个账号的冷却原因由 `reason=unauthorized / http_status=401` 全部变为 `reason=not_found / http_status=404`，`status_message` 变为上游 HTML 页面原文，证明请求已经由插件发往真实的账号网关，而不是被宿主 compat executor 以 401 拦下。
+- **通道仍未恢复**：`POST /v1/chat/completions`（model `minimax-flash`）现返回 404，上游返回 hailuoai Next.js 页面并带 `model_not_found`。
+
+### 6.3 0.2.19 才生效的原因（0.2.18 的缺口）
+
+0.2.18 只修了「新解析路径」：`base_url` 只写进 `parseOAuthRecord` 的返回值，而生产 4 个凭据是 0.2.17 及更早版本材料化、属性由宿主持久化的，热重载后属性仍为空。宿主 `internal/watcher/clients.go` 的 `addOrUpdateClientLocked` 按文件内容 sha256 做短路（`auth file unchanged (hash match), skipping reload`），文件不变就不会重新调用 `ParseAuth`；`RefreshAuth` 又把 `req.Attributes` 原样透传，于是存量凭据永远补不上。0.2.19 在 `RefreshAuth` 里对缺失的 `base_url` 按区域补齐，打通了存量凭据的重新材料化路径。
+
+### 6.4 剩余问题（下一轮继续）
+
+- 404 的归属尚未定论：需区分「插件出站 URL 拼接」与「模型 ID 映射到上游 `model_not_found`」两类可能。已取得的关键事实：`TestExecuteOAuthRecordUsesAccountGateway` 证明进入插件后出站 URL 恒为 `https://agent.minimaxi.com/mavis/api/v1/llm/v1/messages`；在生产主机直连该路径返回 401（说明路径存在、缺鉴权），而 `/anthropic/v1/messages`、`/v1/messages`、`/v1/chat/completions` 返回 404 HTML。因此 404 更可能来自模型名到上游 ID 的映射，而非路径拼接。
+- `GET /v1/models` 中 provider `minimax` 当前只暴露 `minimax/MiniMax-M3`，插件目录里的 `MiniMax-M3.1-Flash` 未出现在该 provider 下，需与 404 一并核查。
