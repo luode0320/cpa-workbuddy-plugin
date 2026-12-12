@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.2.16 (2026-12-12)
+
+### Fix - oauth 账号 openai 流式请求仍报 "Chat Completions stream ended before a terminal state"
+
+- 现象：0.2.15 上线后生产真机验收 `minimax/MiniMax-M3.1-Flash` 流式请求，客户端在正常输出
+  `message_delta(stop_reason=end_turn)` 与 `message_stop` 之后，尾部仍被追加
+  `Chat Completions stream ended before a terminal state`，插件不可用。
+- 根因：`resolveExecution` 的 oauth 分支只把 `baseURL` 换成账号网关、`EndpointPath` 换成 mavis
+  `/messages`，却没有把 `route.Protocol` 从 `RouteChatCompletions` 同步切成 `RouteMessages`。
+  openai 输入优先选中 chat-completions 路由，请求体按 OpenAI 协议构造、发给 Anthropic Messages
+  端点；上游返回 Messages SSE 却由 chat-completions 转换器解析，`terminalTap` 又按客户端输出
+  协议 openai 匹配 `[DONE]`/`finish_reason`、看不到 `message_stop`，最终把完整收尾误判成断流。
+- 修复：
+  1. `resolveExecution` 的 oauth 分支同步设置 `route.Protocol = catalog.RouteMessages`，让请求构造、
+     鉴权头、流式/非流式转换器统一按 Messages 上游处理，再由 apix 转回客户端协议。
+  2. `terminalTap` 改为按实际上游协议判定（`newTerminalTap(res.route.Protocol)`）：Messages 匹配
+     `message_stop`，Chat Completions 匹配 `[DONE]`/`finish_reason`，Responses 匹配
+     `response.completed`/`response.incomplete`；终结事件由上游发出，不再按客户端输出协议误判。
+- 边界：非 oauth 的 API Key 账号不受影响，仍按目录路由协议处理；真实断流（无终结事件）仍按上游
+  故障收口，不被洗成成功。
+- 新增用例：`TestOAuthOpenAIStreamUsesMessagesProtocol`，覆盖 oauth 账号 + openai 输入 + stream 的
+  生产故障组合，断言上游 URL、Bearer、`anthropic-version`、Messages 请求体与干净流尾。
+
 ## 0.2.15 (2026-12-12)
 
 ### Fix - 0.2.14 对流式收尾的误补偿（客户端完整答案后追加一条上游错误）

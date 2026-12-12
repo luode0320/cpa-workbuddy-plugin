@@ -134,9 +134,13 @@ func (m *Manager) resolveExecution(req executorRequest) (*resolvedExecution, []b
 	baseURL := cfg.UpstreamBaseURL(entry)
 	// 2. 授权账号的推理接口挂在账号网关（agent.<region>）的 mavis 路径下，
 	//    不是开放平台的 base URL；区域取自凭据，缺省沿用凭据解析结果。
+	//    该路径只讲 Anthropic Messages 协议，所以路由协议必须随端点一起切换；
+	//    否则上游返回 Messages SSE 却被按所选输入格式解析，流式收尾就会报
+	//    「stream ended before a terminal state」。
 	if oauth != nil {
 		baseURL = oauthAgentOrigin(orDefaultRegion(entry.Region, cfg.Region))
 		route.EndpointPath = oauthMessagesPath
+		route.Protocol = catalog.RouteMessages
 	}
 	return &resolvedExecution{cfg: cfg, rec: rec, route: route, key: key, baseURL: baseURL, suffix: suffix, state: &protocol.State{Output: req.outputFormat(), Stream: req.Stream}, oauth: oauth}, nil
 }
@@ -607,7 +611,7 @@ func streamStopMessage(ctx context.Context) string {
 func (m *Manager) pumpStreamContext(ctx context.Context, downID, upstreamID, outputFormat string, res *resolvedExecution, conv streamConverter, limits *streamLimits) {
 	// 原生终结观测器：直接看上游原始字节，判定客户端协议要求的终结事件到底有没有
 	// 到达，避免把「上游已完整收尾」误判成断流。
-	term := newTerminalTap(outputFormat)
+	term := newTerminalTap(res.route.Protocol)
 	var closeOnce sync.Once
 	closeStreams := func(downErrMsg string) {
 		closeOnce.Do(func() {
