@@ -10,6 +10,28 @@
 
 ## 项目概况
 
+- **本会话（2026-12-12 21:10 - ）：minimax 存量 OAuth 凭据 provider 名迁移（0.2.20 改名后「模型不见了」修复，已上线验证）**：
+  - **需求**：用户报「改了id之后, 好像很多对不上了, 模型也不见了」，附面板截图：认证文件页 Minimax 分组仍有 4 个 `minimax-oauth-*.json` 凭据，但「排除模型 / 模型别名」两项均显示「尚未配置」，模型列表无任何 MiniMax OAuth 模型。
+  - **根因（宿主 v8.1.17 源码实证）**：`internal/watcher/synthesizer/file.go` 的 `synthesizeFileAuths` 只按凭据文件 `metadata["type"]` 决定 provider 再调 `ParseAuths`；存量 4 个文件 `type` 仍是旧名 `minimax`，而插件标识符已改 `minimax-oauth`。热重载只对宿主内存已有 auth 对象重新注册 executor 与模型，**不重新解析磁盘文件**，于是 `internal/pluginhost/adapters.go` 的 `ModelsForAuth` 用 `normalizeProviderID(auth.Provider)` 匹配插件标识符不命中 → 不注册模型；`sdk/cliproxy/service_executors.go` 的候选 provider 判定同样不命中 → 推理返回 400 `unknown provider for model`。生产旁证：5 个账号中唯一 `type` 已是新名的 `minimax-oauth-kTnOvDgXmwm7ruf6.json` 能进插件，其余 4 个旧名账号全部缺席。
+  - **修复**：新增 `minimax/internal/plugin/auth_migrate.go`，在 `handleLifecycle` 末尾后台把旧 provider 名凭据迁移到当前 `ProviderID`。只替换 `type` 一个字段，令牌/id/label/region/disabled 原样保留；走宿主 `host.auth.save` 回调（`saveAuthFile` → `buildAuthsFromFileData` 重新 `ParseAuths` → `upsertAuthRecordsForPath` 先 Remove 再 Register → `postAuthPersistHook` → `handleAuthUpdate`）重新注册模型与 executor，这是唯一不需重启容器就能让改名生效的正规通道。后台 goroutine 执行，避免宿主等待 `plugin.register` 返回时反向回调宿主持锁路径。幂等；不碰其他插件凭据、`runtime_only` 与无绝对路径条目；单文件损坏只记调试日志。
+  - **验证（未重启容器）**：新增 4 用例（只改 type 其余不变 / 幂等 / 不越界 / 非法 JSON 跳过不中断）全 PASS，`go test ./...` 全绿。发布：提交 `052f6f8`（0.2.21），因 tag 重推期间被并发 run 取消导致 0.2.21 Release 资产为空，实际随 **0.2.22（`46dcbc3`，含本修复）** 上线；registry 已指向 0.2.22。
+  - **生产证据**：`plugin hot reloaded plugin_id=minimax-provider active_version=0.2.22 retired_version=0.2.20`，`restarts=0`；宿主记录 5 次 `auth file changed (WRITE)`；5 个凭据文件 `type` 全部变为 `minimax-oauth`；`/v1/models` 出现 `minimax/MiniMax-M3` 与 `minimax/MiniMax-M3.1-Flash`；真实推理两模型均 **HTTP 200**（修复前 400）；`/v8/management/routing/model-definitions/minimax-oauth` 由 `unknown channel` 变 200；5 个账号 `inference=true`。
+  - **边界**：原生 `openai-compatibility` 的 `name: "minimax"` 条目（`api.minimax.cn/v1`，付费 `sk-cp-…` Key，`alias: minimax` / `name: MiniMax-M4`）一字未改；本插件不实现付费 Key、不声明 `minimax` 标识符，不会抢占付费通道。
+  - **文档**：`doc/5-tests/2026-12-12_210000_minimax存量凭据provider名迁移_测试记录.md`。
+  - **遗留**：0.2.22 缺 `darwin_arm64` 资产（与 doubao 1.1.0 同属既有已知项，生产为 linux/amd64 不受影响）。
+- **本会话（2026-12-12 19:09 - ）：minimax 面板「调用优先级」重写即归零（两处缺陷叠加，已修复发布中）**：
+  - **需求**：用户报「调用优先级好像没有持久化成功, 我们经常开到默认恢复为0。」附 minimax 面板截图。
+  - **根因一（真丢）**：`minimax/internal/plugin/auth.go` 的 `authRecord` 是凭据文件持久化形状，却**没有建模 `priority`**。导入（`accountops.go:116`）、令牌续期（`oauth_refresh.go:277`）、登录首次落盘（`oauth.go:338`）、导出 zip（`accountops.go:185`）全部以它为序列化载体，「读文件 → Unmarshal → Marshal 写回」每走一次就擦一次。续期是 8 小时自动任务，用户什么都不做优先级也会在一天内归零。
+  - **根因二（假丢）**：`panel.go` 的 `resolvePanelPriority` 注释写「配置优先，其次记录内值」，实现里没有读记录值这一步，对没有 API Key 的 OAuth 账号恒定返回类型默认值 0。而宿主 `ApplyAuthPriorityMetadata`（`sdk/auth/filestore.go:307`、`internal/pluginhost/auth_callbacks.go:413`）实际以凭据文件的 priority 覆盖插件属性值 —— 真正生效的是文件值，面板必须显示它。
+  - **生产实证**：5 个 OAuth 凭据里只有 19:08:59 手工改过的 `minimax-oauth-kTnOvDgXmwm7ruf6.json` 还带 `priority:30`；其余 4 个 mtime 均为 18:00:19、priority 消失，且 `type` 从 `minimax-oauth` 退回旧名 `minimax`（旧结构体整体重写的指纹）。日志显示 17:59:51 `GET .../export` → 17:59:57 `POST .../import` + 四条 `auth file changed (WRITE)` → 18:00:19 再 import。
+  - **复现**：临时探针测试（已删除）证明含 `priority:30`/`disabled:false` 的 JSON 经 `authRecord` 往返后两者皆无；`resolvePanelPriority(cfg 空, record 含 priority=30)` 返回 0。
+  - **修复（3 处）**：① `authRecord` 补 `Priority *int`（nil 区分「未设定」与「设为 0」）与 `Disabled bool`（同源缺陷：不建模会让「导出再导入」复活停用账号）；② `resolvePanelPriority` 改为 文件值 → 配置值 → 类型默认；③ `handlePriority` 本身实现正确（`map[string]any` 承载原始字段、只替换 priority、走 `host.auth.save`），仅补注释、行为不变。
+  - **验证**：新增 `priority_persist_test.go` 四用例全 PASS（结构体往返保留 priority/disabled、文件值优先于配置值、未设定时回落、调优先级不擦其它字段）；`go build ./...` + `go vet ./...` 无输出；`go test ./... -count=1` 全绿（plugin 包 14.758s）；编码 UTF-8 无 BOM、CRLF 一致、无尾随空白/制表符。
+  - **提交**：commit `d185117`（6 文件 +309/-3：auth.go、panel.go、priority_persist_test.go、VERSION 0.2.21→0.2.22、CHANGELOG、Bug 文档），已推送 main。
+  - **发布链路**：dispatch run 48968939053 的 minimax 5 平台构建全 success 但 run 整体被判 cancelled、Release skipped（并行会话的 push run 干扰）；改用 tag `minimax-provider-v0.2.22` 触发 run 48969741404，minimax Test success。
+  - **遗留**：生产已被擦除的 4 个账号 priority 原值无法从日志/文件恢复，发布后需用户在面板重新设置一次，此后不再丢失；未擅自猜测写回原值。config 里同时登记同一 key 的场景（配置值盖文件值）生产当前不存在，**未实测**，本轮不引入配置回写以免扩大改动面。
+  - **文档**：`doc/4-bugs/2026-12-12_190900_MiniMax面板调用优先级重写归零根因与修复.md`。
+
 - **本会话续做（2026-12-12 22:35）：glm-provider 与 free-provider 的登记缺口补齐（用户当轮裁决「都修掉」）**：
   - **背景**：上一轮修复 `opencode-provider` 时已实证这两处同类缺口并如实上报，用户在收口卡片上选择「都修掉」，本轮据此补齐。
   - **修复（6 行新增 / 0 行删除）**：① `if` 白名单补 `startsWith(github.ref, 'refs/tags/free-provider-v')`（`glm-provider` 该处本已有，第 456 行）；② `elif` 链补 `glm-provider-v*` 分支（插在 `doubao-provider` 与 `opencode-provider` 之间，与 `if` 白名单中 `glm-provider-v` 位于 `opencode-provider-v` 之前的相对顺序一致）；③ `elif` 链补 `free-provider-v*` 分支（插在 `opencode-provider` 与 `lobster-provider` 之间）；④ `DISPLAY` 映射补 `free-provider) DISPLAY="Free Provider"`（`glm-provider` 该处本已有，第 610 行）。
