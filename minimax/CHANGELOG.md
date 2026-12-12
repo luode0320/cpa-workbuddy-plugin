@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.2.25 (2026-12-13)
+
+### Feature - 调度器改为全池按积分降序加权轮询
+
+- 需求：用户原话「积分高的优先使用，并不是其他账号就不使用了，而是积分高的优先使用，
+  这样改积分前 3 高的优先使用，不要堆积一个账号使用。」「那我们改成按照积分高到底轮询使用呢?」
+  「插件内连从积分高的开始轮询都做不到吗?」
+- 生产根因（2026-12-13 实测取证）：宿主内建 `round-robin` 只在**最高可用 priority 档内**轮询
+  （`sdk/cliproxy/auth/selector.go` 的 `highestPriorityAuths`）。生产 9 个 minimax 账号的 priority
+  被手工分成 50/30/20/0 四档，最高档欠费降级后流量压在 30 档两个号上（success 4671 / 2190），
+  priority=0 的 4 个健康号 success 仅 27~29 次，积分最高的账号（1951.583）几乎不承流。
+- 改动落点：`minimax/internal/plugin/scheduler.go`（新增，调度器实现）、
+  `minimax/internal/plugin/scheduler_test.go`（新增，13 个调度用例）、
+  `minimax/internal/plugin/plugin.go`（分发 `MethodSchedulerPick`、声明 `Scheduler` 与
+  `SchedulerAcrossPriorities` 能力）。
+- 调度口径（`handleSchedulerPick` 五步）：
+  1. 解析宿主请求体；解析失败交回宿主内建调度器，不中断请求链路。
+  2. 过滤出本 provider 且未停用的候选；无候选交回宿主。
+  3. 以宿主 auth 列表建立「候选 ID → 积分」映射（积分来自 `data/minimax-panel.json` 小时级快照）。
+  4. 按积分降序排名：有积分的在前，未知积分的在后。
+  5. 全池平滑加权轮询（Nginx 式「累积权重最大者胜出，胜出者减去池权重总和」），
+     积分越高权重越大、被选中次数越多，但**没有任何账号被排除**。
+- 权重口径（`schedulerCandidateWeight`）：权重 = 积分 + 池级基数（池内最大积分的一成，至少 1）。
+  基数与积分同阶但恒小于积分量级，保证「积分越高权重越高」的单调关系不被翻转，
+  同时给低积分账号留出稳定承流通道。积分 ≤ 0 的账号压到最小权重 1（不排除）；
+  积分未知的账号按「基数/10、至少 1」参与（缺数据不应导致账号被排除）。
+- 为什么声明 `SchedulerAcrossPriorities`：宿主默认只把最高 priority 档的候选交给调度器，
+  不开这个开关，生产 4 个 priority=0 的账号永远看不到积分，积分排序会被 priority 分层挡住。
+- 为什么不把积分写回凭据 `priority`：积分是一小时刷新一次的快照，写回会覆盖用户手工设置的值，
+  等于用陈旧数据固化路由决策；调度器只返回「这一票给谁」，不污染凭据文件。
+- 为什么全部候选积分未知时交回宿主（`Handled:false`）：此时本插件没有排序依据，
+  不应用自己的候选顺序覆盖宿主的跨 provider failover。
+- 宿主契约（SDK v8.0.32 源码核实）：调度槽**排他单槽** —— `internal/pluginhost/scheduler.go`
+  的 `schedulerRecord()` 遍历 `activeRecords()`，遇到第一个声明 `Capabilities.Scheduler` 的插件即返回；
+  `Handled:false` 只回退宿主内建 selector，**不转问第二个插件**。槽位归属按 `sortRecords()`
+  （priority 降序，相同则 id 字典序升序）。本插件声明后即成为宿主唯一调度器。
+- **副作用如实说明**：占用全局调度槽意味着 workbuddy / traework 的 `scheduler.pick` 不再被调用。
+  二者实现的是「面板选中的活动账号 + 会话粘性（session 模式，1 小时 TTL）+ 失效时切号」，
+  **不是等分轮询**——退回宿主内建 round-robin 后，这些能力一并失效。
+  另需注意：workbuddy / traework 对非本 provider 的候选本就返回 `Handled:false`，
+  即它们原本就不处理 minimax 流量，槽位易主不影响 minimax 之外的 provider 之间的相对分配。
+- 生产实测（2026-12-13）：生产声明 `Scheduler` 的插件为 workbuddy / traework / doubao / minimax，
+  其中 lobster 虽 `priority: 100` 但未声明 Scheduler，不参与槽位竞争。
+  按 `sortRecords()`（priority 降序 → id 字典序）判定，本插件 id `minimax-provider` 字典序最靠前，
+  预期可取得调度槽；该判定仍需以发布后的生产实测为准。
+- 测试（`minimax/internal/plugin/scheduler_test.go`）：13 个用例全 PASS，覆盖积分降序优先、
+  加权分布、跨 priority 档分流、积分耗尽账号保底承流、未知积分参与、忽略手工 priority、
+  等积分等价轮询、禁用与外部 provider 候选跳过、无积分时交回宿主、注册能力声明。
+- 生产真实积分仿真（9000 次调度，9 个账号，本轮实测复验）：`ed9b`(1951.583)=23.14%、
+  `27bd`(1546.277)=18.78%、`1af2`(1000)=12.89%、`f7d8`(940.568)=12.23%、
+  `19a4`(868.292)=11.47%、`9cc2`(800)=10.73%、`6771`(800)=10.73%、
+  `0d53`(0)=0.01%、`a0ca`(0)=0.01%；所有账号 > 0 且积分最高者拿最高份额；
+  积分为 0 的账号权重被压到 1，只拿到兜底级流量。
+- 版本说明：`main.go` 的 `version` 由 CI 以 `-ldflags -X main.version=<x.y.z>` 注入，
+  本轮只 bump `minimax/VERSION`，不改 `main.go` 的本地兜底值 `0.0.0-dev`。
 ## 0.2.24 (2026-12-12)
 
 ### Feature - 面板统计行新增「可用积分」汇总卡

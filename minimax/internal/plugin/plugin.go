@@ -237,6 +237,8 @@ func (m *Manager) HandleCall(method string, request []byte) (resp []byte, err er
 		return m.handleManagementRegister(request)
 	case pluginabi.MethodManagementHandle:
 		return m.handleManagement(request)
+	case pluginabi.MethodSchedulerPick:
+		return m.handleSchedulerPick(request)
 	case pluginabi.MethodExecutorHTTPRequest:
 		return classEnvelope(&errclass.Error{
 			Class:   errclass.ClassUnsupported,
@@ -263,6 +265,12 @@ type capabilities struct {
 	ExecutorOutputFormats []string                     `json:"executor_output_formats,omitempty"`
 	QuotaProvider         bool                         `json:"quota_provider"`
 	ManagementAPI         bool                         `json:"management_api"`
+	// Scheduler 声明本插件接管宿主调度：按积分余额决定账号优先级。
+	// 宿主全局只有一个调度槽，多插件同时声明时按 priority 排序取第一个。
+	Scheduler bool `json:"scheduler"`
+	// SchedulerAcrossPriorities 让宿主把全部 priority 档的候选交给调度器。
+	// 不开的话宿主只下发最高档候选，积分排序会被 priority 分层挡住。
+	SchedulerAcrossPriorities bool `json:"scheduler_across_priorities,omitempty"`
 }
 
 type registrationResult struct {
@@ -360,6 +368,10 @@ func registrationEnvelope() []byte {
 			ExecutorOutputFormats: formats,
 			QuotaProvider:         true,
 			ManagementAPI:         true,
+			Scheduler:             true,
+			// 积分排序必须跨 priority 档才有意义：宿主默认只把最高 priority
+			// 档的候选交给调度器，用户手工设的低 priority 账号永远看不到积分。
+			SchedulerAcrossPriorities: true,
 		},
 	})
 }
