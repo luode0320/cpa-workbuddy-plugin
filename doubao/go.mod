@@ -4,7 +4,7 @@ go 1.26.10
 
 require (
 	github.com/dop251/goja v0.0.0-20261110204830-f493a2b600d6
-	github.com/router-for-me/CLIProxyAPI/v8 v8.1.17
+	github.com/router-for-me/CLIProxyAPI/v8 v8.1.5
 	github.com/tidwall/gjson v1.18.0
 	gopkg.in/yaml.v3 v3.0.1
 )

@@ -1,9 +1,11 @@
-## 1.2.0 (2026-12-12)
+## 1.2.1 (2026-12-12)
 
 ### 变更
 
-- **SDK 升到 `CLIProxyAPI/v8 v8.1.17`**：从 v7.2.129 跨大版本升级，`go.mod` 的 go 指令同步到 1.26.10。
+- **SDK 升到 `CLIProxyAPI/v8 v8.1.5`**：从 v7.2.129 跨大版本升级，`go.mod` 的 go 指令同步到 1.26.10。
 - 升级动机是拿到宿主 v8 的**凭证级错误契约**（`CredentialScoped` / `RetryAfterSeconds`），用于下一条。
+- SDK 版本定在 **v8.1.5 而不是更新的 v8.1.17**：插件声明的 `schema_version` 必须落在宿主支持的区间内，生产宿主最高支持 schema 10（宿主二进制含 schema 10 的 `multi_auth_providers`，不含 schema 11 的 `scheduler.pick.cancel` 与 schema 12 的 `compaction.compact`），schema 12 的插件会在 `plugin.register` 阶段被宿主拒绝加载。
+- v8.0.32 虽然同属 v8 但 schema 只有 6，且**不含** `CredentialScoped` / `RetryAfterSeconds`，拿不到凭证级契约；v8.1.5 是 schema 10 且凭证级字段与 `ErrorCode*` 常量齐全的版本，与 v8.1.17 的 pluginabi 差异仅在 schema 11/12 的新能力（scheduler 取消、compaction），本插件均未使用。
 - 插件自定义的 `envelope` / `envelopeError` 结构已删除：它只带 `code` 与 `message`，跨进程序列化时凭证级字段会全部丢失，宿主收到的只是「普通失败」。响应统一改用 `pluginabi.Envelope` / `pluginabi.NewError`。
 - 流式路径另需把 `error_detail` 放进 `host.stream.emit` 载荷，宿主在字段存在时优先于 `Error` 读取。
 - 涉及文件: go.mod / go.sum / main.go / stream.go / executor_stream.go / risk_state.go
