@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 // isolateAccounts 把账号目录指向临时目录，并在测试结束后恢复。
@@ -41,7 +42,7 @@ func resetLoginSessions() {
 // 最近修改时间：2026-10-17；改动原因：新增，测试断言辅助。
 func decodeEnvelopeResult(t *testing.T, raw []byte, dst any) {
 	t.Helper()
-	var env envelope
+	var env pluginabi.Envelope
 	if errUnmarshal := json.Unmarshal(raw, &env); errUnmarshal != nil {
 		t.Fatalf("信封解析失败：%v（原文 %s）", errUnmarshal, truncateText(string(raw), 200))
 	}
@@ -374,7 +375,7 @@ func TestAuthMethodsAreDispatched(t *testing.T) {
 		raw, errCall := handleMethod(method, nil)
 		// poll / refresh 对空载荷会返回业务错误（缺 state / 空凭据），这正说明
 		// 方法已接入分发表；只有 unknown_method 才是未接入的信号。
-		var env envelope
+		var env pluginabi.Envelope
 		if errCall == nil {
 			if errUnmarshal := json.Unmarshal(raw, &env); errUnmarshal != nil {
 				t.Fatalf("%s 信封解析失败：%v", method, errUnmarshal)
@@ -530,7 +531,7 @@ func TestLoginBridgeImportRouteIsDispatched(t *testing.T) {
 	if errCall != nil {
 		t.Fatalf("分发表不应报错：%v", errCall)
 	}
-	var env envelope
+	var env pluginabi.Envelope
 	if errUnmarshal := json.Unmarshal(raw, &env); errUnmarshal != nil {
 		t.Fatalf("信封解析失败：%v", errUnmarshal)
 	}

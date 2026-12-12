@@ -72,9 +72,13 @@ func failoverCooldownFor(count int) time.Duration {
 // 工作模式（agent_mode=1），同一账号的技能模式（agent_mode=2）完全正常。
 // 若把它计入冷却，账号会被整体跳过 60 秒起，连能用的技能模式也一起打不通，
 // 属于用一个局部故障毒化整号。
+//
+// 2026-12-12 修正：710022002（访问频繁）是请求过频而非账号被封，换号并不能
+// 绕过——同一账号在同一设备上继续发请求只会继续被判过频。它改由凭证级风控
+// 单独冷却该账号处理，不再走阶梯冷却。
 // [参数] status: HTTP 状态码；code: 上游业务码（可为 0）。
 // [返回] 应计入时返回 true。
-// 最近修改时间：2026-11-16 21:32:00；改动原因：-1 不纳入账号冷却，避免连带封死同账号可用的技能模式。
+// 最近修改时间：2026-12-12 22:30:00；改动原因：710022002 移出阶梯冷却，改由凭证级风控单独处理。
 func isAccountFailure(status, code int) bool {
 	if status == 0 || status >= 500 {
 		return true
@@ -84,7 +88,7 @@ func isAccountFailure(status, code int) bool {
 		http.StatusPaymentRequired, http.StatusTooManyRequests:
 		return true
 	}
-	// HTTP 200 但流内报登录失效/限流：同样按账号级故障处理。
+	// HTTP 200 但流内报登录失效/验证拦截：同样按账号级故障处理。
 	return code == 710012001 || code == 710022004 || code == 710022005
 }
 
@@ -94,11 +98,12 @@ func isAccountFailure(status, code int) bool {
 // 不在同请求内烧预算——它们往往是上游整体抖动，换号也大概率失败。
 // -1（工作模式未投放）属于账号维度事实：换到已投放的账号立刻可用，值得当次换号，
 // 但只换号、不冷却（见 isAccountFailure 的说明）。
-// 710022002（访问频繁）同样只换号、不冷却：它的惩罚由 throttle.go 的软退避承担，
-// 再叠一层阶梯冷却会让同一次风控被罚两次，且阶梯会一路涨到 10 分钟。
+// 710022002（访问频繁）换号无效：它是「同一账号 + 同一设备」维度的判定，
+// 换到下一个账号同一台机器继续发请求，同样会被判过频。这类失败只换号不解决，
+// 由凭证级风控冷却该账号（risk_state.go），本函数不再处理。
 // [参数] status: HTTP 状态码；code: 上游业务码。
 // [返回] 应换号时返回 true。
-// 最近修改时间：2026-11-22 15:10:00；改动原因：访问频繁纳入同请求换号，惩罚统一交给闸门软退避。
+// 最近修改时间：2026-12-12 22:30:00；改动原因：访问频繁移出换号判据，改由凭证级风控冷却单账号。
 func shouldRotate(status, code int) bool {
 	if status == http.StatusTooManyRequests || status == http.StatusPaymentRequired {
 		return true
@@ -106,7 +111,7 @@ func shouldRotate(status, code int) bool {
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		return true
 	}
-	return code == 710012001 || code == 710022004 || code == 710022005 || code == -1 || code == rateLimitFrequentCode
+	return code == 710012001 || code == 710022004 || code == 710022005 || code == -1
 }
 
 // noteAccountFailure 递增连续失败计数并施加阶梯冷却。

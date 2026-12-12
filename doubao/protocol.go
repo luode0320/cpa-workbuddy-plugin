@@ -383,6 +383,11 @@ type upstreamError struct {
 	Code int
 	// Message 是面向用户的错误说明。
 	Message string
+	// Decision 是上游风控帧 extra.decision 的解析结果；非风控失败时为 nil。
+	//
+	// 同一个错误码既能是「人机验证」也能是「请求过频」，只有 decision 能区分；
+	// 缺了它就只能按码值猜成因，会把验证误判成限流。
+	Decision *riskDecision
 }
 
 // Error 实现 error 接口。

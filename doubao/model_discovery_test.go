@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 // launchStub 启动一个假的上游模型清单端点。
@@ -222,7 +223,7 @@ func TestModelForAuthMergesUpstreamAndAliases(t *testing.T) {
 	if errModel != nil {
 		t.Fatalf("按账号目录不应报错：%v", errModel)
 	}
-	var env envelope
+	var env pluginabi.Envelope
 	if errUnmarshal := json.Unmarshal(raw, &env); errUnmarshal != nil || !env.OK {
 		t.Fatalf("信封异常：%v", errUnmarshal)
 	}

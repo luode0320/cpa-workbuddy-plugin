@@ -1247,7 +1247,13 @@ func wrapStreamErrorProbe(onEvent func(completionEvent) bool, cause *error) func
 	return func(ev completionEvent) bool {
 		if ev.Name == "STREAM_ERROR" || ev.Name == "ERROR" {
 			if e, ok := parseStreamError(ev.Data); ok && *cause == nil {
-				*cause = &upstreamError{Code: e.ErrorCode, Message: streamErrorHint(e)}
+				// 风控决策随错误一起带走：判定凭证级冷却要用它，不能只看错误码。
+				decision := e.verifyOf()
+				var riskDec *riskDecision
+				if decision != nil {
+					riskDec = &riskDecision{Type: decision.Type, Subtype: decision.Subtype, VerifyScene: decision.VerifyScene, LogID: decision.LogID}
+				}
+				*cause = &upstreamError{Code: e.ErrorCode, Message: streamErrorHint(e), Decision: riskDec}
 			}
 		}
 		return onEvent(ev)

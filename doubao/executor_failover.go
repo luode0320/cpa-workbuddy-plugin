@@ -34,6 +34,9 @@ func runWithFailover(sa *StoredAuth, timeout time.Duration, mode generationMode,
 
 	current := sa
 	var lastErr error
+	// riskErr 单独保留风控错误：换号后新账号若因别的原因失败，lastErr 会被覆盖，
+	// 但宿主仍需要知道「确实有账号被风控」这件事才能冷却对账号。
+	var riskErr error
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if current == nil {
@@ -58,6 +61,13 @@ func runWithFailover(sa *StoredAuth, timeout time.Duration, mode generationMode,
 		status, code := classifyUpstreamError(errRun)
 		noteAccountFailure(current.AuthID, status, code)
 
+		// 1. 凭证级风控判定：只有账号被上游拦（人机验证 / 请求过频）时才记，
+		//    且只记在当前账号头上，池内其它账号不受影响。
+		if errRisk := applyRiskControl(current.AuthID, errRun); errRisk != nil {
+			riskErr = errRisk
+			lastErr = errRisk
+		}
+
 		// 2. 续接请求到此为止：会话已经绑死在当前账号上，换号只会污染下一个账号。
 		if !resume.isZero() {
 			break
@@ -75,6 +85,11 @@ func runWithFailover(sa *StoredAuth, timeout time.Duration, mode generationMode,
 		retrySleep(retryBackoff(attempt))
 	}
 
+	// 1. 全程都没换到可用账号时，优先报风控错误：它带宿主契约字段，
+	//    能让宿主冷却到真正被拦的那个账号。
+	if riskErr != nil {
+		lastErr = riskErr
+	}
 	if lastErr == nil {
 		lastErr = errNoAvailableAccount
 	}
@@ -122,4 +137,45 @@ var retrySleep = func(d time.Duration) {
 		return
 	}
 	time.Sleep(d)
+}
+
+// applyRiskControl 判定一次失败是否属于账号级风控，并记录该账号的凭证级冷却。
+//
+// 返回值语义：
+//   - nil：不是风控失败，调用方按原错误继续处理；
+//   - 凭证级错误：已记入该账号的冷却，并带上宿主契约字段（CredentialScoped、
+//     RetryAfterSeconds），宿主据此只冷却该账号、不牵连池内其它账号。
+//
+// 判定依据是上游业务码与 extra.decision：同一个 710022004 既能是「人机验证」
+// 也能是「请求过频」，只有 decision 能区分成因。
+// [参数] authID: 账号标识；err: 本次失败。
+// [返回] 凭证级错误；不是风控失败时返回 nil。
+// 最近修改时间：2026-12-12 22:35:00；改动原因：新增，凭证级风控记账与错误翻译。
+func applyRiskControl(authID string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var up *upstreamError
+	if !errors.As(err, &up) || up == nil {
+		return nil
+	}
+
+	// 1. 先按 decision 与业务码收敛风控类别。
+	kind := classifyRisk(up.Code, up.Decision)
+	if kind == riskKindNone {
+		return nil
+	}
+
+	// 2. 记账该账号的冷却：只影响这一个账号。
+	duration := riskCooldownDuration(kind)
+	scene := ""
+	subtype := ""
+	if up.Decision != nil {
+		scene = up.Decision.VerifyScene
+		subtype = up.Decision.Subtype
+	}
+	markRiskCooldown(authID, kind, duration, scene, subtype)
+
+	// 3. 翻译成宿主契约里的凭证级错误。
+	return riskPluginError(kind, int(duration.Seconds()), scene, subtype)
 }

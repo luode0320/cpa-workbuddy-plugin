@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 // resetPublicOrigin 清空已记录的公网来源，避免用例之间互相污染。
@@ -459,7 +460,7 @@ func TestLoginCallbackRouteIsDispatched(t *testing.T) {
 	if errCall != nil {
 		t.Fatalf("分发表不应报错：%v", errCall)
 	}
-	var env envelope
+	var env pluginabi.Envelope
 	if errUnmarshal := json.Unmarshal(raw, &env); errUnmarshal != nil {
 		t.Fatalf("信封解析失败：%v", errUnmarshal)
 	}

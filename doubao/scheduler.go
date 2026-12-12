@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 // 本文件负责账号选择与宿主 scheduler.pick 接线。
@@ -40,7 +40,14 @@ func pickAccount(exclude string) (*StoredAuth, error) {
 
 	exclude = strings.TrimSpace(exclude)
 	for _, account := range accounts {
-		if account.Disabled || account.AuthID == exclude || isAccountCoolingDown(account.AuthID) {
+		// 跳过已停用、刚失败的那个账号、阶梯冷却中的账号与凭证级风控冷却中的账号。
+		if account.Disabled || account.AuthID == exclude {
+			continue
+		}
+		if isAccountCoolingDown(account.AuthID) {
+			continue
+		}
+		if riskCooldownActive(account.AuthID) {
 			continue
 		}
 		return account, nil
@@ -94,7 +101,13 @@ func handleSchedulerPick(raw []byte) ([]byte, error) {
 		if candidateDisabled(c) {
 			continue
 		}
+		// 1. 阶梯冷却中的账号跳过。
 		if isAccountCoolingDown(strings.TrimSuffix(c.ID, ".json")) {
+			continue
+		}
+		// 2. 凭证级风控冷却中的账号也跳过：它被人机验证或被判过频，
+		//    请求打过去必然还是同样的失败。
+		if riskCooldownActive(strings.TrimSuffix(c.ID, ".json")) {
 			continue
 		}
 		candidates = append(candidates, c)

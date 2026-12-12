@@ -47,6 +47,7 @@ import "C"
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -54,8 +55,8 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginabi"
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	"gopkg.in/yaml.v3"
 )
 
@@ -232,7 +233,10 @@ func cliproxyPluginCall(method *C.char, request *C.uint8_t, requestLen C.size_t,
 
 	raw, err := handleMethod(C.GoString(method), requestBytes)
 	if err != nil {
-		writeResponse(response, errorEnvelope("plugin_error", err.Error()))
+		// 凭证级错误原样透传：重新包装成普通 plugin_error 会丢掉
+		// CredentialScoped 与 RetryAfterSeconds，宿主就看不出这次失败是
+		// 账号级还是请求级，冷却与换号全按普通失败处理。
+		writeResponse(response, errorEnvelopeOf(err))
 		return 1
 	}
 	writeResponse(response, raw)
@@ -296,17 +300,6 @@ func hostCall(method string, request []byte) ([]byte, error) {
 		return out, fmt.Errorf("宿主调用 %s 返回 %d", method, int(rc))
 	}
 	return out, nil
-}
-
-type envelope struct {
-	OK     bool            `json:"ok"`
-	Result json.RawMessage `json:"result,omitempty"`
-	Error  *envelopeError  `json:"error,omitempty"`
-}
-
-type envelopeError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
 }
 
 type identifierResponse struct {
@@ -572,24 +565,61 @@ func configurePlugin(raw []byte) error {
 }
 
 // okEnvelope 包装成功信封。
+//
+// 信封结构用 pluginabi.Envelope：宿主就是按这个结构解析插件响应的，自定义结构
+// 会在跨进程序列化时丢掉宿主要用的字段。
 // [参数] v: 任意可序列化结果。
 // [返回] 信封 JSON 与序列化错误。
-// 最近修改时间：2026-10-17；改动原因：新增，统一成功响应构造。
+// 最近修改时间：2026-12-12 22:20:00；改动原因：改用 pluginabi.Envelope，透传宿主契约字段。
 func okEnvelope(v any) ([]byte, error) {
 	result, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(envelope{OK: true, Result: result})
+	return json.Marshal(pluginabi.Envelope{OK: true, Result: result})
 }
 
 // errorEnvelope 构造错误信封（不返回 error，供分发表直接回写）。
+//
+// 错误对象用 pluginabi.Error：宿主从它读 HTTPStatus、RetryAfterSeconds 与
+// CredentialScoped 三个字段，决定这次失败该冷却整个凭据还是只冷一个模型。
 // [参数] code: 错误码；message: 错误说明。
 // [返回] 信封 JSON。
-// 最近修改时间：2026-10-17；改动原因：新增，统一错误响应构造。
+// 最近修改时间：2026-12-12 22:20:00；改动原因：改用 pluginabi.Error，透传凭证级字段。
 func errorEnvelope(code, message string) []byte {
-	raw, _ := json.Marshal(envelope{OK: false, Error: &envelopeError{Code: code, Message: message}})
+	raw, _ := json.Marshal(pluginabi.Envelope{OK: false, Error: pluginabi.NewError(code, message)})
 	return raw
+}
+
+// errorEnvelopeOf 把任意错误包装成错误信封，保留宿主契约字段。
+//
+// 错误本身是 pluginabi.Error 时原样保留它的 HTTPStatus、RetryAfterSeconds 与
+// CredentialScoped；其它错误按普通失败处理，状态码取 500。
+// [参数] err: 待包装的错误。
+// [返回] 信封 JSON。
+// 最近修改时间：2026-12-12 22:40:00；改动原因：新增，凭证级错误字段透传。
+func errorEnvelopeOf(err error) []byte {
+	var abiErr *pluginabi.Error
+	if errors.As(err, &abiErr) && abiErr != nil {
+		raw, _ := json.Marshal(pluginabi.Envelope{OK: false, Error: abiErr})
+		return raw
+	}
+	return errorEnvelope("plugin_error", err.Error())
+}
+
+// pluginabiErrorOf 从错误里取出宿主契约的错误对象。
+//
+// 流式路径用它把凭证级字段塞进 host.stream.emit 的 error_detail；
+// 非契约错误返回 nil，调用方退回纯文本上报。
+// [参数] err: 待提取的错误。
+// [返回] 宿主契约错误对象；不是契约错误时返回 nil。
+// 最近修改时间：2026-12-12 23:10:00；改动原因：新增，流式路径复用同一份错误对象。
+func pluginabiErrorOf(err error) *pluginabi.Error {
+	var abiErr *pluginabi.Error
+	if errors.As(err, &abiErr) {
+		return abiErr
+	}
+	return nil
 }
 
 // writeResponse 把响应字节写入宿主提供的缓冲区。

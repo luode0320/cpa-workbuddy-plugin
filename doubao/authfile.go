@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginabi"
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 var (
@@ -188,7 +188,7 @@ func hostAuthFilePathByName(fileName string) string {
 	if errCall != nil {
 		return ""
 	}
-	var env envelope
+	var env pluginabi.Envelope
 	if errUnmarshal := json.Unmarshal(raw, &env); errUnmarshal != nil || !env.OK {
 		return ""
 	}
@@ -208,7 +208,7 @@ func hostAuthFilePathByName(fileName string) string {
 		if errGet != nil {
 			continue
 		}
-		var getEnv envelope
+		var getEnv pluginabi.Envelope
 		if errUnmarshal := json.Unmarshal(rawGet, &getEnv); errUnmarshal != nil || !getEnv.OK {
 			continue
 		}
@@ -314,7 +314,7 @@ func hostAuthSaveJSON(name string, raw []byte) error {
 	if errCall != nil {
 		return errCall
 	}
-	var env envelope
+	var env pluginabi.Envelope
 	if errUnmarshal := json.Unmarshal(rawResp, &env); errUnmarshal != nil || !env.OK {
 		return fmt.Errorf("host.auth.save 调用失败")
 	}
@@ -353,7 +353,7 @@ func listHostAuthFiles() []*StoredAuth {
 	if errCall != nil {
 		return nil
 	}
-	var env envelope
+	var env pluginabi.Envelope
 	if errUnmarshal := json.Unmarshal(raw, &env); errUnmarshal != nil || !env.OK {
 		return nil
 	}
@@ -372,7 +372,7 @@ func listHostAuthFiles() []*StoredAuth {
 		if errGet != nil {
 			continue
 		}
-		var getEnv envelope
+		var getEnv pluginabi.Envelope
 		if errUnmarshal := json.Unmarshal(getRaw, &getEnv); errUnmarshal != nil || !getEnv.OK {
 			continue
 		}

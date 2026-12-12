@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -10,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 // writeFailoverAccount 在测试账号目录中直写一个账号文件。
@@ -108,7 +109,10 @@ func TestShouldRotateClassification(t *testing.T) {
 		{"403 换号", 403, 0, true},
 		{"流内限流换号", 200, 710022004, true},
 		{"工作模式未投放换号", 200, -1, true},
-		{"访问频繁换号", 200, rateLimitFrequentCode, true},
+		// 访问频繁（710022002）是「同一账号 + 同一设备」维度的判定，换号无效：
+		// 换到下一个账号、同一台机器继续发请求，同样会被判过频。它由凭证级风控
+		// 单独冷却该账号处理，不走同请求换号。
+		{"访问频繁不换号", 200, rateLimitFrequentCode, false},
 		{"500 不烧预算", 500, 0, false},
 		{"传输错误不烧预算", 0, 0, false},
 		{"业务 400 不换号", 400, 0, false},
@@ -530,7 +534,7 @@ func TestRunWithFailoverStopsOnBusiness400(t *testing.T) {
 // 最近修改时间：2026-10-17；改动原因：新增，调度响应断言辅助。
 func decodeSchedulerPick(t *testing.T, raw []byte) pluginapi.SchedulerPickResponse {
 	t.Helper()
-	var env envelope
+	var env pluginabi.Envelope
 	if errUnmarshal := json.Unmarshal(raw, &env); errUnmarshal != nil {
 		t.Fatalf("解析调度信封失败：%v", errUnmarshal)
 	}

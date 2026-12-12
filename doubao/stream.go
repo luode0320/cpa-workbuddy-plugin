@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginabi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 )
 
 // 本文件实现宿主流式通道的写入与 OpenAI 帧构造。
@@ -44,11 +44,38 @@ func streamEmit(streamID string, payload []byte) error {
 // [返回] 无。
 // 最近修改时间：2026-10-17；改动原因：新增，流式错误上报。
 func streamEmitError(streamID, message string) {
+	streamEmitErrorDetail(streamID, message, nil)
+}
+
+// streamEmitErrorDetail 推送流内错误，可选带上结构化错误明细。
+//
+// error_detail 是宿主 v8.1.x 的契约字段：宿主从它读 HTTPStatus、
+// RetryAfterSeconds 与 CredentialScoped，用来决定这次流式失败该不该冷却
+// 整个凭据。少了它，凭证级风控在流式路径上完全失效。
+// [参数] streamID: 宿主流标识；message: 错误文本；detail: 结构化错误明细，可为 nil。
+// [返回] 无。
+// 最近修改时间：2026-12-12 22:40:00；改动原因：新增，流式路径透传凭证级字段。
+func streamEmitErrorDetail(streamID, message string, detail *pluginabi.Error) {
 	if streamID == "" {
 		return
 	}
-	body, _ := json.Marshal(map[string]any{"stream_id": streamID, "error": message})
+	body, _ := json.Marshal(streamErrorPayload(streamID, message, detail))
 	_, _ = hostCall(pluginabi.MethodHostStreamEmit, body)
+}
+
+// streamErrorPayload 构造流式错误的载荷。
+//
+// 路载字段名与宿主 v8.1.x 的 rpcStreamEmitRequest / rpcStreamCloseRequest
+// 一致：error_detail 是结构化错误对象，存在时优先于纯文本 error。
+// [参数] streamID: 宿主流标识；message: 错误文本；detail: 结构化错误明细，可为 nil。
+// [返回] 跽荷对象。
+// 最近修改时间：2026-12-12 23:20:00；改动原困效件构造与推送解耧。
+func streamErrorPayload(streamID, message string, detail *pluginabi.Error) map[string]any {
+	payload := map[string]any{"stream_id": streamID, "error": message}
+	if detail != nil {
+		payload["error_detail"] = detail
+	}
+	return payload
 }
 
 // streamClose 关闭宿主流。

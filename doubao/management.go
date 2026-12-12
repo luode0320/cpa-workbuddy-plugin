@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	"github.com/tidwall/gjson"
 )
 
@@ -257,9 +257,16 @@ type accountSummary struct {
 	// 一起显示出来，否则看不出是没到期还是续期循环停了。
 	RenewDueAt string `json:"renew_due_at,omitempty"`
 	// RenewAgeSeconds 是距今距上次成功续期的秒数；-1 表示从未续期。
-	RenewAgeSeconds int64  `json:"renew_age_seconds"`
-	CreatedAt       string `json:"created_at"`
-	UpdatedAt       string `json:"updated_at"`
+	RenewAgeSeconds int64 `json:"renew_age_seconds"`
+	// RiskCooldownSeconds 是该账号的凭证级风控剩余冷却秒数；0 表示未被风控冷却。
+	//
+	// 上游风控是账号维度的：某个账号被人机验证拦下时，池内其它账号完全正常。
+	// 面板把这个剩余时长显示出来，用户才能分清「账号坏了」与「账号正被上游拦着」。
+	RiskCooldownSeconds int64 `json:"risk_cooldown_seconds"`
+	// RiskReason 是风控原因标签：verification（人机验证）/ rate_limit（请求过频）。
+	RiskReason string `json:"risk_reason,omitempty"`
+	CreatedAt  string `json:"created_at"`
+	UpdatedAt  string `json:"updated_at"`
 }
 
 // handleListAccounts 返回全部豆包账号摘要。
@@ -275,20 +282,22 @@ func handleListAccounts() ([]byte, error) {
 	list := make([]accountSummary, 0, len(accounts))
 	for _, acc := range accounts {
 		list = append(list, accountSummary{
-			AuthID:          acc.AuthID,
-			AuthIndex:       acc.AuthID,
-			Label:           acc.Label,
-			ScreenName:      acc.ScreenName,
-			Mobile:          acc.Mobile,
-			SecUserID:       maskIdentifier(acc.SecUserID),
-			Disabled:        acc.Disabled,
-			AuthState:       authStateOf(acc),
-			SignState:       signStateOf(acc),
-			CreatedAt:       acc.CreatedAt,
-			UpdatedAt:       acc.UpdatedAt,
-			LastRenewAt:     acc.LastRenewAt,
-			RenewDueAt:      renewDueAtOf(acc.LastRenewAt),
-			RenewAgeSeconds: renewAgeSecondsOf(acc.LastRenewAt),
+			AuthID:              acc.AuthID,
+			AuthIndex:           acc.AuthID,
+			Label:               acc.Label,
+			ScreenName:          acc.ScreenName,
+			Mobile:              acc.Mobile,
+			SecUserID:           maskIdentifier(acc.SecUserID),
+			Disabled:            acc.Disabled,
+			AuthState:           authStateOf(acc),
+			SignState:           signStateOf(acc),
+			CreatedAt:           acc.CreatedAt,
+			UpdatedAt:           acc.UpdatedAt,
+			LastRenewAt:         acc.LastRenewAt,
+			RenewDueAt:          renewDueAtOf(acc.LastRenewAt),
+			RenewAgeSeconds:     renewAgeSecondsOf(acc.LastRenewAt),
+			RiskCooldownSeconds: riskCooldownSecondsOf(acc.AuthID),
+			RiskReason:          riskReasonOf(acc.AuthID),
 		})
 	}
 	// renew_interval_seconds 一并下发：面板据此判断「上次续期」是否已超期。
@@ -472,4 +481,39 @@ func renewAgeSecondsOf(lastRenewAt string) int64 {
 		return -1
 	}
 	return int64(time.Since(last).Seconds())
+}
+
+// riskCooldownSecondsOf 返回账号的凭证级风控剩余冷却秒数。
+//
+// [参数] authID: 账号标识。
+// [返回] 剩余秒数；未冷却时返回 0。
+// 最近修改时间：2026-12-12 22:50:00；改动原因：新增，面板展示风控冷却剩余时长。
+func riskCooldownSecondsOf(authID string) int64 {
+	remaining := riskCooldownRemaining(authID)
+	if remaining <= 0 {
+		return 0
+	}
+	return int64(remaining.Seconds())
+}
+
+// riskReasonOf 返回账号的风控原因标签。
+//
+// [参数] authID: 账号标识。
+// [返回] 原因标签；未冷却时返回空串。
+// 最近修改时间：2026-12-12 22:50:00；改动原因：新增，面板展示风控原因。
+func riskReasonOf(authID string) string {
+	key := riskAccountKey(authID)
+	riskMu.Lock()
+	defer riskMu.Unlock()
+	state, ok := riskStates[key]
+	if !ok || !state.Until.After(time.Now()) {
+		return ""
+	}
+	switch state.Kind {
+	case riskKindVerification:
+		return "verification"
+	case riskKindRateLimit:
+		return "rate_limit"
+	}
+	return ""
 }

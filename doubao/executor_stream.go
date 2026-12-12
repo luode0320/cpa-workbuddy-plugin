@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 // 本文件实现 executor 的流式路径。
@@ -120,7 +120,8 @@ func collectStreamResponse(sa *StoredAuth, mode generationMode, resume resumePoi
 // [参数] streamID: 宿主流标识；sa: 账号；mode: 已解析的生成模式；resume: 会话续接点；
 // chat: 客户端请求；prompt: 提示词。
 // [返回] 无。
-// 最近修改时间：2026-11-17 01:40:00；改动原因：新增续接点入参，视频确认轮要靠它续接。
+// 最近修改时间：2026-12-12 23:10:00；改动原因：流式失败透传凭证级错误明细，
+// 让宿主能只冷却被风控的单个账号。
 func pumpCompletionStream(streamID string, sa *StoredAuth, mode generationMode, resume resumePoint, params videoParams, chat *chatRequest, prompt string) {
 	defer streamClose(streamID)
 
@@ -131,7 +132,9 @@ func pumpCompletionStream(streamID string, sa *StoredAuth, mode generationMode, 
 		_ = streamEmit(streamID, payload)
 	}, params)
 	if errRun != nil {
-		streamEmitError(streamID, errRun.Error())
+		// 把凭证级错误明细一起带给宿主：宿主从 error_detail 读
+		// CredentialScoped 与 RetryAfterSeconds，决定该不该只冷却这个账号。
+		streamEmitErrorDetail(streamID, errRun.Error(), pluginabiErrorOf(errRun))
 		return
 	}
 	// 视频成品只能异步回灌；拉不到就把失败推给客户端，而不是发一个空结局。
