@@ -405,9 +405,12 @@ function renewRow(a){
   // 超过一个周期 1.5 倍仍未续期，说明续期循环可能已停。
   const stale=typeof age==="number"&&age>0&&age>(state_renewIntervalSeconds()*1.5);
   const ageText=typeof age==="number"&&age>=0?("（"+fmtAge(age)+"前）"):"";
-  return '<div class="row"><span class="k">上次续期</span><span class="v '+(stale?"err":"ok")+'" title="'+
-    esc((stale?"已超过续期周期 1.5 倍，续期可能已停止":"会话最近一次成功换发的时间")+(due?("；下次预计续期："+due):""))+
+  const lastRow='<div class="row"><span class="k">上次续期</span><span class="v '+(stale?"err":"ok")+'" title="'+
+    esc(stale?"已超过续期周期 1.5 倍，续期可能已停止":"会话最近一次成功换发的时间")+
     '">'+esc(last)+esc(ageText)+'</span></div>';
+  // 下次预计续期时间独立成行，让用户不必悬停就能看到「什么时候该再续一次」。
+  const dueRow=due?'<div class="row"><span class="k">下次续期</span><span class="v '+(stale?"err":"ok")+'" title="按 renew_interval_seconds 周期推算的下次续期时间">'+esc(due)+'</span></div>':'';
+  return lastRow+dueRow;
 }
 // state_renewIntervalSeconds 返回续期周期秒数；后端未下发时按默认 4 小时。
 function state_renewIntervalSeconds(){
