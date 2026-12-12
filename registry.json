@@ -1188,7 +1188,7 @@
       "name": "Lobster Provider",
       "description": "NetEase Youdao LobsterAI (有道龙虾) provider for CLIProxyAPI: browser OAuth login, token refresh, dynamic models, OpenAI-compatible executor with SSE, credit quota, daily check-in, and a workbuddy-style management panel.",
       "author": "luode0320",
-      "version": "0.4.1",
+      "version": "0.4.2",
       "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
       "logo": "https://lobsterai.youdao.com/portal/lobsterai-logo.png",
       "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/lobster",
@@ -1206,41 +1206,84 @@
           {
             "goos": "darwin",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/lobster-provider-v0.4.1/lobster-provider_0.4.1_darwin_amd64.zip",
-            "sha256": "155cad1da92b9745cee5c5615e0325005294187a9e8863a36a29da7a2558a603",
-            "size": 3238954
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/lobster-provider-v0.4.2/lobster-provider_0.4.2_darwin_amd64.zip",
+            "sha256": "e3842361afe3b569d0097e64dfb690f07fbc7ab4cb8195a4291fdd87b9eddd53",
+            "size": 3243214
           },
           {
             "goos": "linux",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/lobster-provider-v0.4.1/lobster-provider_0.4.1_linux_amd64.zip",
-            "sha256": "de3ff048ae669f18da2fcfd9f058c5818896c1860c36b18590c0b847943f87f9",
-            "size": 3407950
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/lobster-provider-v0.4.2/lobster-provider_0.4.2_linux_amd64.zip",
+            "sha256": "3e53e4f704b3804d0c6d61cc8972e8b5284d802fa0acdcbdeeefe1de53ea0624",
+            "size": 3412636
           },
           {
             "goos": "linux",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/lobster-provider-v0.4.1/lobster-provider_0.4.1_linux_arm64.zip",
-            "sha256": "80d369e94c38b0f04f9c785b52f98e556c65a722c817322dce5fcb4142935c15",
-            "size": 3097649
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/lobster-provider-v0.4.2/lobster-provider_0.4.2_linux_arm64.zip",
+            "sha256": "1405d8e97c70216b162b649bbc348a20f69e83b3473056541a73651933c5a865",
+            "size": 3102586
           },
           {
             "goos": "windows",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/lobster-provider-v0.4.1/lobster-provider_0.4.1_windows_amd64.zip",
-            "sha256": "3be85a40e20781e78cfa9b8ab26b33bea0a30e4a39aa22dcaf51e6cfcb5a6be9",
-            "size": 3312630
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/lobster-provider-v0.4.2/lobster-provider_0.4.2_windows_amd64.zip",
+            "sha256": "c5c7ddaec18de8315b2e9160ed408f3b906ed12c01b0ef809fb5d7f3e350712a",
+            "size": 3318310
           },
           {
             "goos": "windows",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/lobster-provider-v0.4.1/lobster-provider_0.4.1_windows_arm64.zip",
-            "sha256": "62f12f86c609112a8f0778be9b653406aaf69fba5fef330f0f84d9950d0679ae",
-            "size": 3061858
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/lobster-provider-v0.4.2/lobster-provider_0.4.2_windows_arm64.zip",
+            "sha256": "47b96234b9723c07d30dbe7764cc2b4d9ddc73bf26b1a25506683b4e4f3c509f",
+            "size": 3065954
           }
         ]
       },
       "versions": [
+        {
+          "version": "0.4.2",
+          "install": {
+            "type": "direct",
+            "artifacts": [
+              {
+                "goos": "darwin",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/lobster-provider-v0.4.2/lobster-provider_0.4.2_darwin_amd64.zip",
+                "sha256": "e3842361afe3b569d0097e64dfb690f07fbc7ab4cb8195a4291fdd87b9eddd53",
+                "size": 3243214
+              },
+              {
+                "goos": "linux",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/lobster-provider-v0.4.2/lobster-provider_0.4.2_linux_amd64.zip",
+                "sha256": "3e53e4f704b3804d0c6d61cc8972e8b5284d802fa0acdcbdeeefe1de53ea0624",
+                "size": 3412636
+              },
+              {
+                "goos": "linux",
+                "goarch": "arm64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/lobster-provider-v0.4.2/lobster-provider_0.4.2_linux_arm64.zip",
+                "sha256": "1405d8e97c70216b162b649bbc348a20f69e83b3473056541a73651933c5a865",
+                "size": 3102586
+              },
+              {
+                "goos": "windows",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/lobster-provider-v0.4.2/lobster-provider_0.4.2_windows_amd64.zip",
+                "sha256": "c5c7ddaec18de8315b2e9160ed408f3b906ed12c01b0ef809fb5d7f3e350712a",
+                "size": 3318310
+              },
+              {
+                "goos": "windows",
+                "goarch": "arm64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/lobster-provider-v0.4.2/lobster-provider_0.4.2_windows_arm64.zip",
+                "sha256": "47b96234b9723c07d30dbe7764cc2b4d9ddc73bf26b1a25506683b4e4f3c509f",
+                "size": 3065954
+              }
+            ]
+          }
+        },
         {
           "version": "0.4.1",
           "install": {
@@ -1782,6 +1825,28 @@
             "size": 5564199
           }
         ]
+      }
+    },
+    {
+      "id": "deveco-provider",
+      "name": "DevEco Code Provider",
+      "description": "Huawei DevEco Code (the AI coding assistant built into DevEco Studio) provider for CLIProxyAPI: loopback callback authorization login, token exchange and renewal, dynamic model discovery, OpenAI-compatible executor with SSE streaming, usage quota, and a workbuddy-style management panel.",
+      "author": "luode0320",
+      "version": "0.1.0",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/deveco",
+      "license": "MIT",
+      "tags": [
+        "Provider",
+        "DevEco",
+        "Huawei",
+        "OAuth",
+        "Quota",
+        "Management"
+      ],
+      "install": {
+        "type": "direct",
+        "artifacts": []
       }
     }
   ]
