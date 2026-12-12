@@ -344,3 +344,4 @@ python scripts/validate-registry.py registry.json
 2026-12-12 15:48:23 docs: [说明文档] 介绍范围收敛为六个插件
 2026-12-12 21:45:00 ci: [构建流程] opencode-provider 标签可触发 Release
 2026-12-12 22:05:00 chore: [项目记忆] 记录 build.yml 标签触发链修复收口
+2026-12-12 22:20:00 docs: [项目记忆] 修正 glm-provider 登记缺口的错误表述
