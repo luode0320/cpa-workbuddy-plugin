@@ -6,6 +6,43 @@
 - 范围：仓库内 18 插件体系（registry.json 现为 18 条目 / schema_version=2）的代码实现、单元测试、资产构建、发布流水线、registry 元数据同步等。
   - **对外介绍口径**：README.md 自 2026-12-12 起只展开六插件 —— `workbuddy-provider`（腾讯 CodeBuddy 国内版 + Global 版）、`traework-provider`（Trae SOLO）、`opencode-provider`（OpenCode Go / Go Plus）、`minimax-provider`（MiniMax 订阅 + API Key）、`lobster-provider`（有道龙虾 LobsterAI）、`workbuddy-token-usage`（统一 Token 用量统计看板）。**其余插件仍在仓库与生产维护中，仅不在 README 展开** —— `qoderwork-provider`、`qoder-ai-provider`、`workbuddy-ai-provider`、`cursor-provider`、`zcode-provider`、`copilot-provider`、`qwenwork-provider`、`coze-provider`、`safeguard-killer`、`doubao-provider`、`glm-provider`、`free-provider`。
 - 非范围：CLIProxyAPI 核心服务本体；跨项目文件修改。
+- **本会话（2026-12-13 02:56 - 03:26）：minimax 调度器改为全池按积分降序加权轮询（v0.2.25，已发布上线并热重载）**：
+  - **需求**：用户原话「积分高的优先使用，并不是其他账号就不使用了，而是积分高的优先使用，这样改积分前3高的优先使用，不要堆积一个账号使用。」「那我们改成按照积分高到底轮询使用呢?」「不能插件内部控制吗?」「插件内连从积分高的开始轮询都做不到吗?」
+    经问答卡确认为**全池按积分加权轮询**（非仅限前 3 名）+ **按积分高低加权**；
+    用户后两轮追问针对的是「能否在插件内部完成选号」的**能力可得性**，不是「是否接受占用全局调度槽」的代价取舍。
+  - **生产根因（实测取证）**：宿主内建 `round-robin` 只在**最高可用 priority 档内**轮询（`highestPriorityAuths`）。
+    生产 9 个 minimax 账号 priority 被手工分成 50/30/20/0 四档，最高档欠费降级后流量压在 30 档两号上
+    （success 4671 / 2190），priority=0 的 4 个健康号 success 仅 27~29 次——含积分最高的 `ed9b`=1951.583。
+  - **实现**：`minimax/internal/plugin/scheduler.go`（新增，415 行）+ `scheduler_test.go`（新增，13 个用例）
+    + `plugin.go`（`MethodSchedulerPick` 分发、声明 `Scheduler` 与 `SchedulerAcrossPriorities`）。
+    五步调度口径：解析 → 过滤本 provider 且未停用 → 候选 ID↔积分映射 → 积分降序排名 → 全池平滑加权轮询。
+    权重 = 积分 + 池级基数（池内最大积分的一成，至少 1）；积分 ≤0 压到权重 1，积分未知按「基数/10」参与。
+  - **宿主契约（SDK v8.0.32 源码 + 生产二进制双向核实）**：调度槽**排他单槽**——`schedulerRecord()` 遍历到第一个
+    声明 `Capabilities.Scheduler` 的插件即返回，`Handled:false` 只回退内建 selector、不转问第二个插件；
+    槽位归属按 `sortRecords()`（priority 降序 → id 字典序）。生产声明 Scheduler 的插件为 workbuddy / traework /
+    doubao / minimax（lobster priority=100 但未声明 Scheduler，不参与竞争），`minimax-provider` 字典序最靠前。
+    生产宿主二进制实测含 `scheduler_across_priorities` 与 `availableAuthsForRouteModelAcrossPriorities`，跨档能力可用。
+  - **副作用（如实记录）**：占用全局调度槽后 workbuddy / traework 的「面板选中账号 + 会话粘性（1h TTL）+ 失效切号」
+    能力失效，退回宿主内建 round-robin。二者对非本 provider 候选本就返回 `Handled:false`，
+    故**不影响不同 provider 之间的流量分配**。
+  - **发布链路（全链路已收口）**：代码 commit `37dfa74`（8 文件 +1311/−1）→ tag `minimax-provider-v0.2.25` →
+    CI run `49014331924`（`Test (minimax)` success、5 平台构建 success、`darwin/arm64` cancelled 属既有常态、
+    **Release job success**）→ 资产下载 5 zip + checksums `ALL CHECKSUMS OK` → registry commit `9704e72` 推送 →
+    远端验证 version=0.2.25、5 平台 size/sha256 `ALL PASS`、无旧版残留。
+  - **生产部署与验收（已完成，未重启容器）**：install 前启用态快照 `configured/registered/enabled/effective_enabled` 全 true；
+    `POST /v0/management/plugin-store/minimax-provider/install?version=0.2.25&source=source-636fa01121af` → 200
+    `restart_required:false`；日志 `plugin hot reloaded plugin_id=minimax-provider active_version=0.2.25 retired_version=0.2.24`；
+    落盘 `minimax-provider-v0.2.25.so` sha256 `983a0e999825d377dc824ac4acf49c303ff6ffe3130e8508ef2cf9468b7bb057`
+    （7,821,984 B）与本地 Release zip 内 `.so` **逐字节一致**；启用态逐字段 diff 为空（`STATE_UNCHANGED`）；
+    面板资源 200 / 33,514 B；容器 `Up 24 hours`（**未重启**）。
+  - **生产行为验证（跨档调度已生效）**：部署前 priority=0 的 4 个健康号 success 仅 27~29；
+    部署后两次快照（间隔 90 秒）分别涨到 150~154 与 159~166（各 +9~14），
+    而 priority=50/30/20 的账号**全部 +0** —— 流量正从 priority 分层挡住的低档健康账号流向积分排序池。
+  - **文档**：新增 `doc/2-需求/2026-12-13_030000_minimax调度器积分加权轮询需求.md`、
+    `doc/5-tests/2026-12-13_030000_minimax调度器积分加权轮询_测试记录.md`（TEST-1 ~ TEST-20）、
+    `doc/6-review/2026-12-13_030000_minimax调度器积分加权轮询_6-review.md`（STYLE: PASS）。
+  - **遗留**：`creditByAuthID` 每次调度复制整份 auth 快照，生产 3343 次/2h 量级下建议加短 TTL 缓存；
+    workbuddy / traework 的账号切换行为回落宿主 round-robin 需一并观测；未主动造流量复测（按「等自然流量」约定）。
 - **本会话（2026-12-13 02:10 - 03:15）：新增正式插件 `deveco-provider`（华为 DevEco Code 登录代理）完成实现 + 本地单测全绿**：
   - **需求**：用户原话「请把已验证的 DevEco 登录流程实现为正式插件，并补齐模型代理接口与本地测试。插件名称 deveco-provider，有账号面板（参考 workbuddy），支持授权登录账号」。
   - **交付**：`deveco/` 38 个 .go（≤200 行基线，总 4231 行）+ panel.html（608 行）+ 根 `test/deveco/` 7 个测试文件（56 用例）+ `.github/workflows/build.yml` 7 处 CI 接入 + `scripts/deveco_login_probe.py` 协议探针；需求主文档 `doc/2-需求/2026-12-13_021000_deveco-provider_需求主文档.md`、实施计划 `doc/3-实施/2026-12-13_021000_deveco-provider_实施总览.md`、测试记录 `doc/5-tests/2026-12-13_021000_deveco-provider_测试记录.md`、6-review `doc/6-review/2026-12-13_021000_deveco-provider_6-review.md` 全部落盘。
