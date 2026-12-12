@@ -609,7 +609,7 @@ func streamStopMessage(ctx context.Context) string {
 }
 
 func (m *Manager) pumpStreamContext(ctx context.Context, downID, upstreamID, outputFormat string, res *resolvedExecution, conv streamConverter, limits *streamLimits) {
-	// 原生终结观测器：直接看上游原始字节，判定客户端协议要求的终结事件到底有没有
+	// 原生终结观测器：直接看上游原始字节，判定上游协议要求的终结事件到底有没有
 	// 到达，避免把「上游已完整收尾」误判成断流。
 	term := newTerminalTap(res.route.Protocol)
 	var closeOnce sync.Once

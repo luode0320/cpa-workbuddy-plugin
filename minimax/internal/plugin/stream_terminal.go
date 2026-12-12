@@ -68,7 +68,7 @@ func (t *terminalTap) observe(chunk []byte) {
 // matchLine 判定一行上游 SSE 是否携带终结事件。
 //
 // [参数] line：已去掉行尾换行的一行原始上游数据。
-// [返回] true 表示该行就是客户端协议要求的终结事件。
+// [返回] true 表示该行就是上游协议要求的终结事件。
 // 最近修改时间：2026-12-12；改动原因：同上。
 func (t *terminalTap) matchLine(line string) bool {
 	const dataPrefix = "data:"
@@ -97,7 +97,7 @@ func (t *terminalTap) matchLine(line string) bool {
 	return false
 }
 
-// reached 报告上游是否已经发出客户端协议的终结事件。
+// reached 报告上游是否已经发出其协议的终结事件。
 //
 // [返回] true 表示本次交换在上游侧已完整收尾。
 // 最近修改时间：2026-12-12；改动原因：同上。
