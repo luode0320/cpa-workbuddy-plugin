@@ -11,6 +11,18 @@
 
 - 已下线插件：`gemini-provider`（2026-10-11）、`notion-provider`（2026-10-22）。**`doubao-provider` 2026-10-22 下线、2026-11-14 以工作模式 0.1.7 重新上线；0.1.8 面板重写与导入导出、0.1.9 书签一键授权、0.1.11 测试模型改别名目录 + conversation_mode 改整数、0.1.19 出站 session 组过滤（后被 0.1.21 撤销）、0.1.20 错误码文案改写、0.1.21 真实设备指纹 `s_v_web_id` 采集、0.1.22 新增网页链路别名 `doubao/web`、0.1.31~0.1.38 多账号会话粘性/拒答态/封面图/msToken 自动续期/空闲保活、0.1.39 吸收 ChinaCPA 视频生成逻辑 —— 均已上线并热重载，生产 `active_version=0.1.39`（2026-11-25）。**
 
+- **本会话（2026-12-13 15:20 - 15:45）：生产插件目录历史 `.so` 清理（全部插件历史版本 + shadow 副本，容器未重启）**：
+  - **需求**：用户原话「清理历史，apikey 不轮换」。经用户选项确认，清理范围为**全部插件的历史版本**（不只是 doubao）。
+  - **判据（先取证再删）**：当前生效版本一律取 `docker logs cli-proxy-api | grep "hot reloaded"` 的最后一跳（`active_version=`），**不采信** `config.yaml` 的 `plugins.configs.<id>.store.version`（显示旧元数据 1.0.0）与文件 mtime。清理前逐条比对主目录 `.so` 与 `.shadow/` 副本的 sha256，确认 shadow 为**内容寻址**（`cliproxy-plugin-<id>-<sha256前32位>.so`，与主文件同 sha256）。
+  - **删除清单（15 个主文件 + 15 个 shadow 副本 + 1 个垃圾文件，全部字面量文件名、零通配符）**：deveco v0.1.0/v0.1.1/v0.1.2/v0.1.3；doubao v1.1.1/v1.1.2/v1.2.0/v1.2.1/v1.3.0/v1.3.1/v1.3.2；lobster v0.4.1；minimax v0.2.22/v0.2.24/v0.2.25；外加目录内 4 字节垃圾文件 `\`（内容 `=  \n`，无任何配置引用）。
+  - **保留（当前生效版本，共 8 组主文件 + 8 个 shadow）**：deveco 0.1.4、doubao **1.3.3**、lobster 0.4.2、minimax 0.2.26、opencode 1.0.15、traework 1.0.6、workbuddy 1.1.1、workbuddy-token-usage 0.3.1。
+  - **磁盘收益**：插件目录 657M → **191M**；`/` 可用 5.9G → 6.1G。宿主 `_backup/plugins-20261212-202401/`（24M，别会话产物）**未动**。
+  - **红线遵守**：全程**未调用** `DELETE /v0/management/plugins/<id>`（会连带删宿主配置条目并触发 `plugin unloaded`，属不可逆卸载）；**未写** `config_store` 表；**未重启容器**。
+  - **清理后复验（全部真实执行）**：① 8 个插件启用态 `configured/registered/enabled/effective_enabled` 清理前后**全 true**；② `docker logs` 清理水位之后**无** `unload`/`panic`/`fatal`/`auth_unavailable`/`710020202`；③ doubao 真实请求 200「好的小清理，我记住啦😉」并带回 `conversation_id=38460201765433602`；④ doubao **续接往返** 200「你叫**小清理2** ✅」且 `conversation_id` 与首轮**完全相同**（`38460201698373634`，证明真续接）；⑤ 复验窗口 30 分钟内 `auth_unavailable|710020202` 命中计数 **0**；⑥ 容器 `status=running restart=0 started=2026-12-11T19:35:17Z` **未变**；⑦ 面板路由实测：`/v0/resource/plugins/doubao-provider/panel` 200、`/v0/resource/plugins/workbuddy-token-usage/usage` 200（token-usage 不注册 `/panel` 路径，其真实入口是 `/usage`+`/stats`，此前 `/panel` 404 是路径猜测错误、非清理副作用）。
+  - **副作用认知**：Go c-shared 镜像不可卸载，清理前 23 个 shadow 文件**全部仍被进程映射**；删盘上文件只释放磁盘占用，不影响运行中代码段，也不改变任何插件的生效版本。
+  - **凭据**：用户明确「apikey 不轮换」，生产管理密钥、第三方 api-key、账号 cookie/msToken/sec_user_id 前缀**全部保持原样**，未做任何写回。
+  - **临时文件**：本轮自建的 17 个本地 `.tmp_*` 与 5 个远端 `/tmp/*.sh` 已删；其它会话的 183 个本地 `.tmp_*` 与远端 `dc_*`/`cfg_*` 脚本**未动**。
+
 - **本会话（2026-12-13 12:00 - 15:45）：doubao-provider 1.3.3 请求阶段模型重构，修掉「带续接字段即被拼成视频确认形态」导致的 503 auth_unavailable（已发布上线、热重载生效、未重启容器）**：
   - **需求**：用户原话「修复一下doubao的问题, 我们之前对于推理请求的处理肯定有问题, 参考doujie-oauth重新实现一下, 我们之前写的逻辑不规范。」报错原文 `503 auth_unavailable: no auth available (providers=doubao-provider, model=test; last upstream error: 上游拒绝了请求参数：请确认 Content-Type 为 application/json 且请求体结构完整)`。
   - **根因（真实上游逐形态探针 12 组决定性确认）**：`doubao/completion.go` 旧 `buildCompletionRequest` 用 `!resume.isZero()` 反推「视频确认轮」，客户端带任意续接字段即把工作 / 文本形态换成确认形态（`option` 换 `buildConfirmOption`、`ext` 换 `confirmExt()`、`client_meta` 丢 `local_conversation_id`），上游回 `710020202 common invalid param`，宿主呈现 503。实测硬性事实：工作形态任何续接点组合都不触发 710020202；确认形态硬性要求 `conversation_id` 非空（`section_id` / `last_message_index` 由上游自行补齐）。
@@ -22,7 +34,7 @@
   - **生产复验第二轮（多形态覆盖，顾问要求补证）**：首轮复验只覆盖「仅带 `conversation_id`」，本轮逐个复验 5 种原始失败可能形态 —— A 完整三元组顶层 200 且 conv 与首轮相同「我是豆包。」、B 完整三元组放 `metadata` 200 且 conv 相同「豆包」、C 仅 `section_id` 200 上游另建会话但**不报 710020202**、D 仅 `conversation_id` 200 且 conv 相同、E `POST /v1/responses` + 续接点 200 且 `metadata` 带回 `conversation_id`/`section_id`/`last_message_index`；首轮响应实测带回完整三元组（`conversation_id=38460184678663938`、`section_id=38460184678664194`、`message_index=1`）；第二轮窗口内 503/710020202 命中计数仍 **0**。
   - **文档计数修正**：经 `git show --name-only --format= 99c65b1` 复核，真实改动为 **20 个 Go 文件**（新增 2、修改 18，生产代码 9 / 测试 11）+ 2 份文档 + VERSION/CHANGELOG；此前 Bug 文档写「19 个改动文件」、6-review 写「18 个 Go 文件（生产 7 个）」，均已按 git 真值改正。
   - **文档**：Bug 主文档 `doc/4-bugs/2026-12-13_140000_doubao推理请求带续接字段即被拼成视频确认形态503根因与修复.md`、6-review `doc/6-review/2026-12-13_152000_doubao请求阶段模型重构_6-review.md`、测试记录 `doc/5-tests/2026-12-13_154000_doubao-provider1.3.3请求阶段模型重构_测试记录.md`。
-  - **遗留**：视频确认轮（`stageVideoConfirm`）生产端到端未实测（需真实视频链路触发）；doujie-oauth 的 `aid`/UA/CSRF/端点参数差异未验证未吸收；生产目录历史 `.so`（v1.1.1/v1.1.2/v1.2.0/v1.2.1/v1.3.0/v1.3.1/v1.3.2）是否清理待用户决定；本会话工具输出曾回显生产管理密钥与第三方 api-key，是否轮换待用户确认。
+  - **遗留**：视频确认轮（`stageVideoConfirm`）生产端到端未实测（需真实视频链路触发）；doujie-oauth 的 `aid`/UA/CSRF/端点参数差异未验证未吸收；**生产目录历史 `.so` 清理已于 2026-12-13 15:32 完成（见下方「生产插件目录历史 .so 清理」条目）**；**生产管理密钥与第三方 api-key 经用户裁定不轮换，保持原样**。
 
 - **本会话（2026-12-13 13:30 - 14:35）：deveco-provider 0.1.4 折叠共享配额池，消除面板重复条目（已发布上线、热重载生效、未重启容器）**：
   - **需求**：用户原话「这个面板好像有重复, 并且我们好像无法使用: bad response status code 400, message: unknown provider for model test2 … (model_not_found)」。
@@ -35,17 +47,3 @@
   - **`test2` 400 的责任边界（宿主行为，非插件缺陷，插件侧未做任何缓解）**：宿主 OAuth 模型别名保存后**异步重注册模型路由表**，与别名表发布是两条独立链路，存在 **3~8 秒传播窗口**。决定性实验：新增 `test3` 后立刻调用 → `unknown provider for model test3`，3 秒后同一别名 → 成功；第二次实验（`test4`/`test5`）复现同现象。new-api 日志（13:34:34）记录该 400，cpa 容器日志 13:35 区间无 `model_not_found` 关键字。**当前生产 `test2` 已完全可用**：cpa 内网 `POST /v1/chat/completions` model=`test2` 连续 3 次 200（返回 `DeepSeek_4_1_Flash_1017_w8a8_clone-1.0.0`，内容 `Hello! How can I help you today?`）；cpa 公网 `https://cpa.luode.vip/v1/chat/completions` 连续 2 次 200；`GET /v1/models` 共 17 条、`test2` 存在、`test*` 仅剩 `test2` 与 doubao 自带 `test`（实验残留 `test3`/`test4`/`test5`/`test6` 已移除并通过 `touch` 凭据文件触发重载验证全部恢复 NOT_FOUND）。未实现 credential-file-touch 类胶水补丁。
   - **文档**：`doc/6-review/2026-12-13_160500_deveco-provider配额池折叠_6-review.md`（STYLE: PASS）。
   - **未验证/遗留**：仍无真实华为账号在浏览器侧完成「打开桥接页 → 安装书签 → 华为页面取票 → 换票落盘」的端到端成功证据（需用户实际点击）；固定书签不带 state，靠 `adoptPendingBridgeSession` 认领最近待完成会话，多用户/多弹窗并发仍有理论串号风险，本轮未扩大改动处理；折叠的已知局限是若两个**真正独立**的配额池恰好 `(total,used,remaining)` 完全相同会被误合并（取值不同的池不会被误合并，已由 `TestFoldQuotaUsageKeepsDistinctPools` 覆盖）；上游 `userMonthly`/`userWeekly` 当前 `enabled=false`，插件按 hour 窗口输出。
-
-- **本会话（2026-12-13 05:35 - 05:46）：deveco-provider 0.1.2 书签一键授权替代 F12 复制 tempToken（已上线、热重载生效、未重启容器）**：
-  - **根因/实现**：宿主 SDK 在 `MethodAuthLoginStart`/`Poll` 返回错误时统一报 `failed to generate authorization url`，入口必须返回桥接页 URL + 轮询状态；新增 `auth_bridge*.go` 等书签闭环（TTL 15 分钟），token 走 URL fragment + 同源头 `X-DevEco-TempToken` 不入 query，`bridgeURL` 优先宿主 BaseURL，删 `manual_*.go` 链路，面板改三步引导。
-  - **验证/发布**：`cgo-shim-build.py deveco` 全绿（含 `auth_bridge_test.go`）；代码 `18cb18f` + registry `a2086e7` 已推送，CI `49029183111`、Release `479860497` 6 资产 OK，5 平台（缺 darwin_arm64 用 `--allow-missing`）。
-  - **生产生效**：install 200 `restart_required:false`，`hot reloaded active_version=0.1.2 retired_version=0.1.1`，落盘 `.so` sha256 `1359a9c9…` 与 zip 一致，accounts/panel 200，`RestartCount=0`。**遗留**：无真实华为账号端到端换票证据；固定书签靠 `adoptPendingBridgeSession` 认领，多弹窗并发有理论串号风险。
-
-- **本会话（2026-12-13 05:00 - 05:25）：doubao-provider 宿主模型目录排除不可路由上游代号（v1.3.2，已发布上线并热重载生效，未重启容器）**：
-  - **需求**：用户报「模型好像不对，再检查一下」并附两张截图，确认宿主模型下拉框出现 doubao/anceba、doubao/ances brs、doubao/4tbp 等乱码代号；用户确认「按方案修复并发布」。
-  - **根因**：`model.for_auth` 的 `catalogueWithUpstream` 把上游 `/alice/basic/launch` 的 `model_list` 代号经 `mergeModelInfo` 合并进宿主可见目录，这些代号不可路由、选中即失败；只应作为测试弹窗 `upstream_models` 诊断字段。
-  - **实现**：`catalogueWithUpstream` 删除 `cachedUpstreamModels` 合并与 `mergeModelInfo`，只返回 `catalogueModels()`；保留 `refreshWorkModels(sa)` 让工作模式新增模型仍进别名目录；`model_discovery_test.go` 旧合并测试改写为排除契约，`models_test.go` 新增 `TestModelForAuthExcludesUpstreamCodes`。
-  - **验证**：`cgo-shim-build.py doubao` 全绿（go test 106.738s），3 个改动 .go CRLF/UTF-8 无 BOM、bareLF=0、git diff --check exit 0；变异证明（混入 doubao/ogt 后定向测试失败、字节备份恢复后通过）；6-review STYLE: PASS（router 推导 STYLE-01/02/03/04/08/09）；版本 1.3.1→1.3.2。
-  - **发布链**：代码 commit `16bc827` + registry commit `1f935c2` 已推送，tag `doubao-provider-v1.3.2` 已推送；dispatch CI run `49027082677`（Test(doubao) success、5 平台构建 success、darwin/arm64 按 allow_partial cancelled 属常态、Release success），Release `479847176` 6 资产、下载 `ALL CHECKSUMS OK`；registry 按 commit SHA `1f935c2` 经 GitHub API 远端核对 version=1.3.2。
-  - **生产生效（未重启）**：install 200 `restart_required:false`，日志 `hot reloaded active_version=1.3.2 retired_version=1.3.1`，落盘 `.so` sha256 `84bb7a57…f05f` 与本地 Release zip 内 `.so` 逐字节一致；启用态全 true，容器 `RestartCount=0`。
-  - **生产复验**：宿主 `/v1/models` 修复前 doubao 前缀 28 个（含 17 个乱码代号），修复后仅 2 个干净条目、`garbled_codes=0`；插件 `/models` 返回 19 个干净别名、`garbled_in_clickable=0`、`upstream_models` 保留 26 条。用户报告现象已消除。

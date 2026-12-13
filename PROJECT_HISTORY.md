@@ -172,6 +172,20 @@
 
 ## 交接档案（自 PROJECT_CURRENT 迁入）
 
+### **本会话（2026-12-13 05:35 - 05:46）：deveco-provider 0.1.2 书签一键授权替代 F12 复制 tempToken（已上线、热重载生效、未重启容器）**：
+  - **根因/实现**：宿主 SDK 在 `MethodAuthLoginStart`/`Poll` 返回错误时统一报 `failed to generate authorization url`，入口必须返回桥接页 URL + 轮询状态；新增 `auth_bridge*.go` 等书签闭环（TTL 15 分钟），token 走 URL fragment + 同源头 `X-DevEco-TempToken` 不入 query，`bridgeURL` 优先宿主 BaseURL，删 `manual_*.go` 链路，面板改三步引导。
+  - **验证/发布**：`cgo-shim-build.py deveco` 全绿（含 `auth_bridge_test.go`）；代码 `18cb18f` + registry `a2086e7` 已推送，CI `49029183111`、Release `479860497` 6 资产 OK，5 平台（缺 darwin_arm64 用 `--allow-missing`）。
+  - **生产生效**：install 200 `restart_required:false`，`hot reloaded active_version=0.1.2 retired_version=0.1.1`，落盘 `.so` sha256 `1359a9c9…` 与 zip 一致，accounts/panel 200，`RestartCount=0`。**遗留**：无真实华为账号端到端换票证据；固定书签靠 `adoptPendingBridgeSession` 认领，多弹窗并发有理论串号风险。
+
+### **本会话（2026-12-13 05:00 - 05:25）：doubao-provider 宿主模型目录排除不可路由上游代号（v1.3.2，已发布上线并热重载生效，未重启容器）**：
+  - **需求**：用户报「模型好像不对，再检查一下」并附两张截图，确认宿主模型下拉框出现 doubao/anceba、doubao/ances brs、doubao/4tbp 等乱码代号；用户确认「按方案修复并发布」。
+  - **根因**：`model.for_auth` 的 `catalogueWithUpstream` 把上游 `/alice/basic/launch` 的 `model_list` 代号经 `mergeModelInfo` 合并进宿主可见目录，这些代号不可路由、选中即失败；只应作为测试弹窗 `upstream_models` 诊断字段。
+  - **实现**：`catalogueWithUpstream` 删除 `cachedUpstreamModels` 合并与 `mergeModelInfo`，只返回 `catalogueModels()`；保留 `refreshWorkModels(sa)` 让工作模式新增模型仍进别名目录；`model_discovery_test.go` 旧合并测试改写为排除契约，`models_test.go` 新增 `TestModelForAuthExcludesUpstreamCodes`。
+  - **验证**：`cgo-shim-build.py doubao` 全绿（go test 106.738s），3 个改动 .go CRLF/UTF-8 无 BOM、bareLF=0、git diff --check exit 0；变异证明（混入 doubao/ogt 后定向测试失败、字节备份恢复后通过）；6-review STYLE: PASS（router 推导 STYLE-01/02/03/04/08/09）；版本 1.3.1→1.3.2。
+  - **发布链**：代码 commit `16bc827` + registry commit `1f935c2` 已推送，tag `doubao-provider-v1.3.2` 已推送；dispatch CI run `49027082677`（Test(doubao) success、5 平台构建 success、darwin/arm64 按 allow_partial cancelled 属常态、Release success），Release `479847176` 6 资产、下载 `ALL CHECKSUMS OK`；registry 按 commit SHA `1f935c2` 经 GitHub API 远端核对 version=1.3.2。
+  - **生产生效（未重启）**：install 200 `restart_required:false`，日志 `hot reloaded active_version=1.3.2 retired_version=1.3.1`，落盘 `.so` sha256 `84bb7a57…f05f` 与本地 Release zip 内 `.so` 逐字节一致；启用态全 true，容器 `RestartCount=0`。
+  - **生产复验**：宿主 `/v1/models` 修复前 doubao 前缀 28 个（含 17 个乱码代号），修复后仅 2 个干净条目、`garbled_codes=0`；插件 `/models` 返回 19 个干净别名、`garbled_in_clickable=0`、`upstream_models` 保留 26 条。用户报告现象已消除。
+
 > 由 cpa-plugin 本地归档脚本自动迁入，新条目置顶、只保留最近 20 条。当前交接点仍以 `PROJECT_CURRENT.md` 为准。
 
 ### **本会话（2026-12-13 05:00 - 05:10）：deveco-provider 0.1.1 授权修复 + 面板改进，已发布上线并热重载生效（未重启容器）**：
