@@ -47,14 +47,15 @@ func adoptPendingBridgeSession(rec bridgeAuthRecord) bool {
 //
 // [参数] raw 宿主请求字节。
 // [返回] []byte 回包字节；error 失败原因。
-// 最近修改时间：2026-12-13 10:00:00；改动原因：修复宿主授权入口报错。
+// 最近修改时间：2026-12-13 14:20:00；改动原因：宿主下发的 BaseURL 是服务端回调地址，
+// 改由 public_base_url 与观测 origin 决定用户可访问的桥接页地址。
 func handleStartLogin(raw []byte) ([]byte, error) {
 	var req pluginapi.AuthLoginStartRequest
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &req)
 	}
 	state := newBridgeSession()
-	absURL := bridgeURL(state, req.BaseURL)
+	absURL := bridgeURL(state)
 	return okEnvelope(pluginapi.AuthLoginStartResponse{
 		Provider:  providerName,
 		URL:       absURL,

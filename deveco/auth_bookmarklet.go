@@ -24,34 +24,57 @@ const cpaOriginPlaceholder = "__CPA_ORIGIN__"
 // 官方 apply 链接用 10101，书签按同一固定值取票即可。
 const temptokenPort = "10101"
 
-// bridgeURL 构造桥接页地址；优先用宿主下发的绝对 BaseURL 提取 origin。
+// bridgeURL 构造桥接页地址；origin 取用户浏览器可访问的公网基址。
 //
-// [参数] state 会话标识；baseURL 宿主回调基址（可为空）。
+// [参数] state 会话标识。
 // [返回] string 桥接页地址。
-// 最近修改时间：2026-12-13 10:30:00；改动原因：宿主 OAuth 弹窗首请求可能尚无 origin 观测，
-// 改为优先使用 StartLogin 请求自带的 BaseURL，避免返回弹窗打不开的相对地址。
-func bridgeURL(state, baseURL string) string {
+// 最近修改时间：2026-12-13 14:20:00；改动原因：宿主下发的 BaseURL 是服务端回调地址，
+// 直接返回会让用户浏览器打不开，改由 public_base_url 与观测 origin 决定用户入口。
+func bridgeURL(state string) string {
 	rel := "/v0/resource/plugins/" + providerName + "/login?state=" + urlQueryEscape(state)
-	if origin := bridgeOrigin(baseURL); origin != "" {
+	if origin := bridgeOrigin(); origin != "" {
 		return origin + rel
 	}
 	return rel
 }
 
-// bridgeOrigin 从宿主 BaseURL 或观测记录中取可点击的 origin。
+// bridgeOrigin 选出用户浏览器可访问的 origin。
 //
-// [参数] baseURL 宿主回调基址（可为空）。
+// 宿主 StartLogin 下发的 BaseURL 是服务端回调基址，生产恒为 127.0.0.1:8317，
+// 把它当用户入口就是「授权入口打不开」的根因，因此不参与用户入口选择。
+//
+// [参数] 无。
 // [返回] string origin，无可用绝对地址时为空串。
-// 最近修改时间：2026-12-13 10:30:00；改动原因：抽取 origin 选择逻辑便于测试。
-func bridgeOrigin(baseURL string) string {
-	if parsed, err := url.Parse(strings.TrimSpace(baseURL)); err == nil {
-		if parsed.Scheme == "http" || parsed.Scheme == "https" {
-			if host := parsed.Host; host != "" {
-				return parsed.Scheme + "://" + host
-			}
-		}
+// 最近修改时间：2026-12-13 14:20:00；改动原因：改为显式公网配置优先，回环地址一律拒绝。
+func bridgeOrigin() string {
+	if origin := normalizeOrigin(currentConfig().publicBaseURL()); origin != "" {
+		return origin
 	}
-	return currentPublicOrigin()
+	return normalizeOrigin(currentPublicOrigin())
+}
+
+// normalizeOrigin 校验并归一化 origin；回环与通配地址不是用户可访问入口。
+//
+// [参数] raw 原始 origin 文本。
+// [返回] string 归一化后的 origin，无效时为空串。
+// 最近修改时间：2026-12-13 14:20:00；改动原因：新增，统一拒绝回环地址。
+func normalizeOrigin(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return ""
+	}
+	host := parsed.Host
+	if host == "" || isLoopbackHost(host) {
+		return ""
+	}
+	return parsed.Scheme + "://" + host
 }
 
 // buildBookmarkletScript 生成可长期复用的固定书签脚本。

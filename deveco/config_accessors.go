@@ -116,6 +116,15 @@ func (c featureConfig) modelCacheSeconds() int {
 	return *c.ModelCacheSecs
 }
 
+// publicBaseURL 返回用户浏览器可访问的插件公网基址。
+//
+// [参数] 无。
+// [返回] string：公网基址，留空时为空串。
+// 最近修改时间：2026-12-13 14:20:00；改动原因：新增，供桥接页地址选择用户可访问 origin。
+func (c featureConfig) publicBaseURL() string {
+	return strings.TrimSpace(c.PublicBaseURL)
+}
+
 // requestTimeout 返回上游调用超时时长。
 //
 // [参数] 无。

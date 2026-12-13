@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -14,9 +15,12 @@ var (
 
 // rememberPublicOrigin 从请求头记录用户实际访问的 origin。
 //
+// 只有公网地址才记录：回环地址是容器内自测与健康检查来源，
+// 记录下来会让宿主弹窗返回用户打不开的地址。
+//
 // [参数] h 请求头。
 // [返回] 无。
-// 最近修改时间：2026-12-13 10:00:00；改动原因：新增，为宿主弹窗拼可点击的绝对地址。
+// 最近修改时间：2026-12-13 14:20:00；改动原因：新增，为宿主弹窗拼可点击的绝对地址。
 func rememberPublicOrigin(h http.Header) {
 	if h == nil {
 		return
@@ -25,18 +29,15 @@ func rememberPublicOrigin(h http.Header) {
 	if host == "" {
 		host = firstHeaderValue(h.Get("Host"))
 	}
-	if host == "" {
+	if host == "" || isLoopbackHost(host) {
 		return
 	}
 	scheme := firstHeaderValue(h.Get("X-Forwarded-Proto"))
-	if scheme == "" {
+	if scheme != "http" && scheme != "https" {
 		scheme = "https"
 	}
 	publicOriginMu.Lock()
-	// 回环地址（容器内自测、健康检查）不覆盖用户真实域名，除非还没有任何观测值。
-	if publicOrigin == "" || !isLoopbackHost(host) {
-		publicOrigin = scheme + "://" + host
-	}
+	publicOrigin = scheme + "://" + host
 	publicOriginMu.Unlock()
 }
 
@@ -55,7 +56,8 @@ func currentPublicOrigin() string {
 //
 // [参数] host 可能带端口的主机名。
 // [返回] bool 是否回环地址。
-// 最近修改时间：2026-12-13 10:00:00；改动原因：新增，防止自测污染外部域名。
+// 最近修改时间：2026-12-13 14:20:00；改动原因：扩展到整个 127.0.0.0/8 网段，
+// 防止同网段的其它本机地址被当成用户可访问入口。
 func isLoopbackHost(host string) bool {
 	name := host
 	// IPv6 字面量（如 ::1 或 [::1]:8080）只在带方括号时才切端口，
@@ -67,9 +69,11 @@ func isLoopbackHost(host string) bool {
 	} else if idx := strings.LastIndex(name, ":"); idx > 0 && strings.Count(name, ":") == 1 {
 		name = name[:idx]
 	}
-	switch name {
-	case "127.0.0.1", "localhost", "::1", "0.0.0.0":
+	if name == "localhost" {
 		return true
+	}
+	if ip := net.ParseIP(name); ip != nil {
+		return ip.IsLoopback() || ip.IsUnspecified()
 	}
 	return false
 }

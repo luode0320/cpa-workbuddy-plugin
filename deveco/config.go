@@ -14,7 +14,7 @@ const (
 	// 宿主按前缀过滤。从 providerName 派生会在改名时静默搁浅全部凭据。
 	authFilePrefix = "deveco-"
 
-	pluginVersion = "0.1.2"
+	pluginVersion = "0.1.3"
 	pluginRepo    = "https://github.com/luode0320/cpa-workbuddy-plugin"
 
 	// defaultUpstreamBase 是华为 DevEco Code 的 MaaS 网关基址（官方二进制硬编码常量）。
@@ -63,6 +63,8 @@ type featureConfig struct {
 	RequestTimeoutSecs *int `yaml:"request_timeout_seconds"`
 	// ExcludeModels 是拒绝暴露与转发的模型 id（精确或尾部 * 前缀）。
 	ExcludeModels []string `yaml:"exclude_models"`
+	// PublicBaseURL 是用户浏览器可访问的插件公网基址，留空则回退观测到的外部 origin。
+	PublicBaseURL string `yaml:"public_base_url"`
 }
 
 var (

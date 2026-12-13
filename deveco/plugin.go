@@ -102,6 +102,11 @@ func pluginRegistration() registration {
 					Type:        pluginapi.ConfigFieldTypeArray,
 					Description: "隐藏并拒绝转发的模型 id（精确或尾部 * 前缀）。",
 				},
+				{
+					Name:        "public_base_url",
+					Type:        pluginapi.ConfigFieldTypeString,
+					Description: "用户浏览器可访问的插件公网基址（如 https://cpa.example.com）；授权入口按它拼地址。",
+				},
 			},
 		},
 		Capabilities: registrationCapability{

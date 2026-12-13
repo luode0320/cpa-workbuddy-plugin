@@ -18,7 +18,7 @@ func handlePanelLoginStart() map[string]any {
 	state := newBridgeSession()
 	return map[string]any{
 		"ok":         true,
-		"url":        bridgeURL(state, ""),
+		"url":        bridgeURL(state),
 		"state":      state,
 		"expires_at": time.Now().Add(bridgeTTL).UTC().Format("2006-01-02T15:04:05Z"),
 	}

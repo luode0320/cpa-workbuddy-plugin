@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -59,25 +60,57 @@ func TestBookmarkletTokenInFragment(t *testing.T) {
 	}
 }
 
-// TestBridgeURLPrefersHostBaseURL 验证宿主 BaseURL 优先于观测 origin 生成绝对地址。
-func TestBridgeURLPrefersHostBaseURL(t *testing.T) {
+// TestBridgeURLUsesConfiguredPublicBaseURL 验证显式公网配置优先于观测 origin。
+func TestBridgeURLUsesConfiguredPublicBaseURL(t *testing.T) {
 	publicOriginMu.Lock()
 	publicOrigin = "https://observed.example.com"
 	publicOriginMu.Unlock()
-	got := bridgeURL("st-1", "http://127.0.0.1:8317/v0/management/oauth-callback")
-	want := "http://127.0.0.1:8317/v0/resource/plugins/" + providerName + "/login?state=st-1"
+	setConfigForTest(featureConfig{PublicBaseURL: "https://cpa.example.com"})
+	defer resetConfigForTest()
+	got := bridgeURL("st-1")
+	want := "https://cpa.example.com/v0/resource/plugins/" + providerName + "/login?state=st-1"
 	if got != want {
 		t.Errorf("bridgeURL = %q, want %q", got, want)
 	}
 }
 
-// TestBridgeURLNoAbsoluteOrigin 验证无宿主基址且无观测时回退相对地址。
+// TestBridgeURLRejectsLoopbackPublicBaseURL 验证回环配置不作为用户入口。
+func TestBridgeURLRejectsLoopbackPublicBaseURL(t *testing.T) {
+	publicOriginMu.Lock()
+	publicOrigin = ""
+	publicOriginMu.Unlock()
+	setConfigForTest(featureConfig{PublicBaseURL: "http://127.0.0.1:8317"})
+	defer resetConfigForTest()
+	got := bridgeURL("st-2")
+	want := "/v0/resource/plugins/" + providerName + "/login?state=st-2"
+	if got != want {
+		t.Errorf("bridgeURL = %q, want %q", got, want)
+	}
+}
+
+// TestBridgeURLFallsBackToObservedOrigin 验证无配置时用观测到的公网 origin。
+func TestBridgeURLFallsBackToObservedOrigin(t *testing.T) {
+	publicOriginMu.Lock()
+	publicOrigin = "https://observed.example.com"
+	publicOriginMu.Unlock()
+	setConfigForTest(featureConfig{})
+	defer resetConfigForTest()
+	got := bridgeURL("st-3")
+	want := "https://observed.example.com/v0/resource/plugins/" + providerName + "/login?state=st-3"
+	if got != want {
+		t.Errorf("bridgeURL = %q, want %q", got, want)
+	}
+}
+
+// TestBridgeURLNoAbsoluteOrigin 验证既无配置也无观测时回退相对地址。
 func TestBridgeURLNoAbsoluteOrigin(t *testing.T) {
 	publicOriginMu.Lock()
 	publicOrigin = ""
 	publicOriginMu.Unlock()
-	got := bridgeURL("st-2", "")
-	want := "/v0/resource/plugins/" + providerName + "/login?state=st-2"
+	setConfigForTest(featureConfig{})
+	defer resetConfigForTest()
+	got := bridgeURL("st-4")
+	want := "/v0/resource/plugins/" + providerName + "/login?state=st-4"
 	if got != want {
 		t.Errorf("bridgeURL = %q, want %q", got, want)
 	}
@@ -149,12 +182,15 @@ func TestAdoptPendingBridgeSession(t *testing.T) {
 
 // TestIsLoopbackHost 验证回环地址判定，避免自测污染公网 origin。
 func TestIsLoopbackHost(t *testing.T) {
-	for _, h := range []string{"127.0.0.1", "localhost:8317", "::1", "0.0.0.0"} {
+	for _, h := range []string{
+		"127.0.0.1", "localhost:8317", "::1", "0.0.0.0",
+		"127.0.0.2:8317", "[::1]:8317", "0.0.0.0:8317",
+	} {
 		if !isLoopbackHost(h) {
 			t.Errorf("%q must be loopback", h)
 		}
 	}
-	for _, h := range []string{"cpa.example.com", "cpa.example.com:443"} {
+	for _, h := range []string{"cpa.example.com", "cpa.example.com:443", "10.0.0.5"} {
 		if isLoopbackHost(h) {
 			t.Errorf("%q must not be loopback", h)
 		}
@@ -178,6 +214,73 @@ func TestRememberPublicOrigin(t *testing.T) {
 	rememberPublicOrigin(loopback)
 	if got := currentPublicOrigin(); got != "https://cpa.example.com" {
 		t.Errorf("loopback must not override origin, got %q", got)
+	}
+}
+
+// TestRememberPublicOriginSkipsLoopbackOnly 验证只有回环来源时不产生公网 origin。
+func TestRememberPublicOriginSkipsLoopbackOnly(t *testing.T) {
+	publicOriginMu.Lock()
+	publicOrigin = ""
+	publicOriginMu.Unlock()
+	loopback := http.Header{}
+	loopback.Set("Host", "127.0.0.1:8317")
+	rememberPublicOrigin(loopback)
+	if got := currentPublicOrigin(); got != "" {
+		t.Errorf("loopback-only request must not record origin, got %q", got)
+	}
+}
+
+// TestNormalizeOriginRejectsInvalid 验证非 http(s) 与无主机名都被拒绝。
+func TestNormalizeOriginRejectsInvalid(t *testing.T) {
+	for _, raw := range []string{"", "ftp://cpa.example.com", "cpa.example.com", "http://", "http://127.0.0.1:8317"} {
+		if got := normalizeOrigin(raw); got != "" {
+			t.Errorf("normalizeOrigin(%q) = %q, want empty", raw, got)
+		}
+	}
+	if got := normalizeOrigin("https://cpa.example.com/"); got != "https://cpa.example.com" {
+		t.Errorf("normalizeOrigin = %q, want https://cpa.example.com", got)
+	}
+}
+
+// TestHandleStartLoginReturnsPublicBridgeURL 验证宿主授权入口返回用户可访问的公网地址。
+//
+// 宿主下发的 BaseURL 是服务端回调地址（生产恒为 127.0.0.1），
+// 插件若把它当用户入口，弹窗里的链接用户就打不开。
+func TestHandleStartLoginReturnsPublicBridgeURL(t *testing.T) {
+	publicOriginMu.Lock()
+	publicOrigin = ""
+	publicOriginMu.Unlock()
+	setConfigForTest(featureConfig{PublicBaseURL: "https://cpa.example.com"})
+	defer resetConfigForTest()
+
+	raw, err := json.Marshal(pluginapi.AuthLoginStartRequest{
+		Provider: providerName,
+		BaseURL: "http://127.0.0.1:8317/v8/management/oauth/callback",
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	out, err := handleStartLogin(raw)
+	if err != nil {
+		t.Fatalf("handleStartLogin: %v", err)
+	}
+	var resp struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			URL string
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if !resp.OK {
+		t.Fatal("handleStartLogin must return ok envelope")
+	}
+	if !strings.HasPrefix(resp.Result.URL, "https://cpa.example.com/v0/resource/plugins/") {
+		t.Errorf("url = %q, want public bridge url", resp.Result.URL)
+	}
+	if strings.Contains(resp.Result.URL, "127.0.0.1") {
+		t.Errorf("url must not point at the loopback callback base, got %q", resp.Result.URL)
 	}
 }
 
