@@ -141,7 +141,16 @@ type quotaInfo struct {
 	ResetTimeText      string `json:"reset_time_text,omitempty"`
 	ResetCardCount     int    `json:"reset_card_count,omitempty"`
 	AuthInvalid        bool   `json:"auth_invalid,omitempty"`
-	Error              string `json:"error,omitempty"`
+	// FetchedAt 是本次额度成功抓取的时刻（RFC3339），供面板显示数据新鲜度。
+	//
+	// 快照回显时保留上一次成功抓取的时刻：回显的是旧数据，标新时刻会骗用户。
+	FetchedAt string `json:"fetched_at,omitempty"`
+	// Stale 表示当前内容是上次成功抓取的快照，本次刷新失败。
+	//
+	// 面板据此把该行标成「陈旧」而不是空白：空白会被读成「额度为零」。
+	Stale bool `json:"stale,omitempty"`
+	// Error 记录本次刷新失败原因；快照回显时非空，说明数据有多旧。
+	Error string `json:"error,omitempty"`
 }
 
 // fetchQuota 查询单个账号的订阅额度与重置卡张数。
@@ -178,6 +187,8 @@ func fetchQuota(sa *StoredAuth, timeout time.Duration) (*quotaInfo, error) {
 		RemainingAmount:  strings.TrimSpace(summary.Data.QuotaRemainingAmount),
 		UsageExhausted:   summary.Data.WindowLimitSection.UsageExhausted,
 		HasSubscription:  summary.Data.MemberInfo.HasActiveSubscription,
+		// 抓取时刻在这里落一次：下游的快照记录、面板新鲜度展示都以它为准。
+		FetchedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 
 	// 1. 套餐级用量：取第一条，缺失时留空而不是补 0。

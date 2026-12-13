@@ -14,7 +14,7 @@ import (
 
 const (
 	// defaultRenewInterval 是会话续期的默认间隔。
-	defaultRenewInterval = 4 * time.Hour
+	defaultRenewInterval = 8 * time.Hour
 
 	// renewStartupWait 是等待宿主桥就绪的上限。
 	renewStartupWait = 15 * time.Second
@@ -97,13 +97,13 @@ func stopRenewLoop() {
 	}
 }
 
-// renewLoop 定时驱动会话续期，启动即跑一轮。
+// renewLoop 定时驱动会话续期，启动只续到期的账号。
 // [参数] ctx: 取消上下文。
 // [参数] interval: 续期间隔。
 // [参数] done: 退出确认通道。
 // [参数] deps: 续期依赖。
 // [返回] 无。
-// 最近修改时间：2026-11-27；改动原因：新增，续期循环主体。
+// 最近修改时间：2026-12-13 18:10:00；改动原因：首轮改为只续到期账号，修掉续期过频。
 func renewLoop(ctx context.Context, interval time.Duration, done chan struct{}, deps renewDeps) {
 	defer close(done)
 	waitHostReady(ctx)
@@ -114,7 +114,10 @@ func renewLoop(ctx context.Context, interval time.Duration, done chan struct{}, 
 		return
 	}
 
-	// 1. 启动即跑一轮，让容器重启或热重载后立刻刷新会话。
+	// 1. 启动只续到期的账号：从未续期或已过到期点的账号要续，其余跳过。
+	//
+	// 旧实现无条件跑一轮，配置热更新会重建本循环，于是每次热更新都触发一轮
+	// 续期——生产 72 小时内 82 次续期里有 56 次发生在配置重载后 15 秒内。
 	runRenewOnce(ctx, deps)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -241,6 +244,20 @@ func renewBackoffHit(authID, reason string) {
 	cur.NextAt = time.Now().Add(renewBackoffDelay(cur.Failures))
 }
 
+// renewBackoffNextAt 读取账号当前失败退避的下次可续期时刻。
+// [参数] authID: 账号标识。
+// [返回] 退避到期时刻；无退避记录时返回零值。
+// 最近修改时间：2026-12-13 18:10:00；改动原因：新增，拆出退避读取以便到期判定取较晚者。
+func renewBackoffNextAt(authID string) time.Time {
+	renewBackoffMu.RLock()
+	defer renewBackoffMu.RUnlock()
+	state := renewBackoff[authID]
+	if state == nil {
+		return time.Time{}
+	}
+	return state.NextAt
+}
+
 // renewBackoffClear 清除账号的续期失败退避。
 // [参数] authID: 账号标识。
 // [返回] 无。
@@ -252,17 +269,28 @@ func renewBackoffClear(authID string) {
 }
 
 // renewNextAt 返回账号允许下次续期的最早时间。
+//
+// 两个判据取较晚者：失败退避到点前不许续期；成功续期到期前也不许续期。
+// 成功到期点由已落盘的 last_renew_at 派生，因此插件重启或热重载后判定仍成立。
 // [参数] sa: 账号。
-// [返回] 最早续期时间；无退避时返回零值。
-// 最近修改时间：2026-11-27；改动原因：新增，退避账号跳过本轮。
+// [返回] 最早续期时间；两个判据都不存在时返回零值（可立即续期）。
+// 最近修改时间：2026-12-13 18:10:00；改动原因：新增成功到期点判据，修掉配置热更新触发续期风暴。
 func renewNextAt(sa *StoredAuth) time.Time {
-	renewBackoffMu.RLock()
-	defer renewBackoffMu.RUnlock()
-	state := renewBackoff[sa.AuthID]
-	if state == nil {
+	if sa == nil {
 		return time.Time{}
 	}
-	return state.NextAt
+	backoffAt := renewBackoffNextAt(sa.AuthID)
+	dueAt := renewDueAt(sa.LastRenewAt, renewInterval())
+	if backoffAt.IsZero() {
+		return dueAt
+	}
+	if dueAt.IsZero() {
+		return backoffAt
+	}
+	if backoffAt.After(dueAt) {
+		return backoffAt
+	}
+	return dueAt
 }
 
 // renewBackoffDelay 按连续失败次数计算退避时长。

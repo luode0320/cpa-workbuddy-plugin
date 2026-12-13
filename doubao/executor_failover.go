@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math/rand"
+	"strings"
 	"time"
 )
 
@@ -36,6 +37,10 @@ type failoverParams struct {
 	Timeout time.Duration
 	// Mode 是生成模式。
 	Mode generationMode
+	// Model 是客户端请求的模型名，用于模型级冷却的维度判定。
+	//
+	// 空串表示没有模型上下文：此时失败只按账号级记账。
+	Model string
 	// Prompt 是本轮提示词。
 	Prompt string
 	// Resume 是会话续接点（零值表示新会话）。
@@ -57,6 +62,7 @@ func runWithFailover(params failoverParams) (*completionResult, *StoredAuth, err
 	resume := params.Resume
 	prompt := params.Prompt
 	onDelta := params.OnDelta
+	model := strings.TrimSpace(params.Model)
 
 	// 1. 请求语义只由生成模式与续接点决定，重试时两者都不变：
 	//    换号不能把一次请求换成另一种形态的问题。
@@ -83,7 +89,15 @@ func runWithFailover(params failoverParams) (*completionResult, *StoredAuth, err
 		cancel()
 
 		if errRun == nil {
-			resetAccountFailover(current.AuthID)
+			// 1. 成功按本次请求的模型维度清账：模型级失败只涉及这一个模型，
+			//    清掉整份账本会把同账号其它模型的冷却连坐清零。
+			clearCooldownScope(cooldownClearScope{
+				AuthID: current.AuthID,
+				Scope:  cooldownScopeForModel(model),
+				Model:  model,
+			})
+			// 1. 记账本次承载：均匀路由按承载次数分摊，成功才计入。
+			noteRotationUsage(current.AuthID)
 			// 1. 首轮把会话钉在真正跑通的账号上，确认轮才能回到同一个账号。
 			if resume.isZero() && res != nil {
 				rememberSessionAuth(res.ConversationID, current.AuthID)
@@ -93,7 +107,8 @@ func runWithFailover(params failoverParams) (*completionResult, *StoredAuth, err
 		lastErr = errRun
 
 		status, code := classifyUpstreamError(errRun)
-		noteAccountFailure(current.AuthID, status, code)
+		// 1. 失败按维度记账：账号级故障冷却整个账号，模型级故障只冷却该模型。
+		noteCooldownFailure(current.AuthID, model, status, code)
 
 		// 1. 凭证级风控判定：只有账号被上游拦（人机验证 / 请求过频）时才记，
 		//    且只记在当前账号头上，池内其它账号不受影响。
@@ -110,7 +125,7 @@ func runWithFailover(params failoverParams) (*completionResult, *StoredAuth, err
 			break
 		}
 
-		next, errPick := pickAccount(current.AuthID)
+		next, errPick := pickAccount(pickAccountParams{Exclude: current.AuthID, Model: model})
 		if errPick != nil {
 			break
 		}

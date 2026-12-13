@@ -101,7 +101,7 @@ func TestPickAccountSkipsRiskCoolingAccount(t *testing.T) {
 	writeFailoverAccount(t, dir, "doubao-healthy", false)
 	markRiskCooldown("doubao-risk", riskKindVerification, riskVerificationCooldown, "doubao_message_web", "semantic_reasoning")
 
-	picked, errPick := pickAccount("")
+	picked, errPick := pickAccount(pickAccountParams{})
 	if errPick != nil {
 		t.Fatalf("应能选出健康账号：%v", errPick)
 	}

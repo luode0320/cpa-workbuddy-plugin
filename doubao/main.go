@@ -67,7 +67,7 @@ const (
 
 var (
 	// version 当前插件版本号。本地构建兜底值，发布流水线用 -ldflags "-X main.version=<v>" 覆盖。
-	version      = "1.3.3"
+	version      = "1.4.0"
 	hostAPI      *C.cliproxy_host_api
 	hostAPIMu    sync.RWMutex
 	activeConfig atomic.Value
@@ -108,7 +108,7 @@ type Config struct {
 	// 只在 KeepaliveEnabled 为真时生效；<=0 时回落到默认 30 分钟。
 	KeepaliveIntervalSeconds int `yaml:"keepalive_interval_seconds" json:"keepalive_interval_seconds"`
 	// RenewIntervalSeconds 会话续期间隔（秒）。
-	// 默认 4 小时；<=0 时回落到默认值。
+	// 默认 8 小时；<=0 时回落到默认值。
 	RenewIntervalSeconds int `yaml:"renew_interval_seconds" json:"renew_interval_seconds"`
 	// AccountMaxInflight 同一账号的最大在途上游请求数。
 	//
@@ -164,7 +164,7 @@ type Config struct {
 // defaultConfig 返回插件默认配置。
 // [参数] 无。
 // [返回] 带默认值的配置结构。
-// 最近修改时间：2026-11-27；改动原因：新增会话续期间隔默认 4 小时。
+// 最近修改时间：2026-12-13 18:10:00；改动原因：会话续期间隔默认改为 8 小时。
 func defaultConfig() Config {
 	return Config{
 		TimeoutSeconds:           120,
@@ -174,7 +174,7 @@ func defaultConfig() Config {
 		VideoCreationWaitSeconds: 120,
 		KeepaliveEnabled:         true,
 		KeepaliveIntervalSeconds: defaultKeepaliveIntervalSeconds,
-		RenewIntervalSeconds:     14400,
+		RenewIntervalSeconds:     28800,
 		AccountMaxInflight:       defaultAccountMaxInflight,
 		AccountMinIntervalMs:     defaultAccountMinIntervalMs,
 		RateLimitBackoffSeconds:  defaultRateLimitBackoffSeconds,
@@ -257,6 +257,7 @@ func cliproxyPluginShutdown() {
 	//    让它在释放后继续跑只会拿到「宿主 API 不可用」并刷日志。
 	stopKeepalive()
 	stopRenewLoop()
+	stopCooldownProbeLoop()
 
 	hostAPIMu.Lock()
 	hostAPI = nil
@@ -322,6 +323,7 @@ type registrationCapability struct {
 	Scheduler             bool                         `json:"scheduler"`
 	ManagementAPI         bool                         `json:"management_api"`
 	UsagePlugin           bool                         `json:"usage_plugin"`
+	ThinkingApplier       bool                         `json:"thinking_applier"`
 }
 
 // doubaoRegistration 返回插件注册元数据与能力声明。
@@ -345,7 +347,7 @@ func doubaoRegistration() registration {
 				{Name: "video_creation_wait_seconds", Type: pluginapi.ConfigFieldTypeInteger, Description: "等待上游落下第一个创作块的上限（秒），超时即判定未开始渲染。"},
 				{Name: "keepalive_enabled", Type: pluginapi.ConfigFieldTypeBoolean, Description: "是否在空闲期定时刷新 msToken。"},
 				{Name: "keepalive_interval_seconds", Type: pluginapi.ConfigFieldTypeInteger, Description: "空闲保活间隔（秒），默认 1800。"},
-				{Name: "renew_interval_seconds", Type: pluginapi.ConfigFieldTypeInteger, Description: "会话续期间隔（秒），默认 14400。"},
+				{Name: "renew_interval_seconds", Type: pluginapi.ConfigFieldTypeInteger, Description: "会话续期间隔（秒），默认 28800。"},
 				{Name: "account_max_inflight", Type: pluginapi.ConfigFieldTypeInteger, Description: "同一账号的最大在途上游请求数，默认 1。"},
 				{Name: "account_min_interval_ms", Type: pluginapi.ConfigFieldTypeInteger, Description: "同一账号两次上游发起的最小间隔（毫秒），默认 2000。"},
 				{Name: "rate_limit_backoff_seconds", Type: pluginapi.ConfigFieldTypeInteger, Description: "被判访问频繁后该账号的软退避时长（秒），默认 60。"},
@@ -370,6 +372,7 @@ func doubaoRegistration() registration {
 			Scheduler:             true,
 			ManagementAPI:         true,
 			UsagePlugin:           false,
+			ThinkingApplier:       true,
 		},
 	}
 }
@@ -428,6 +431,12 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 
 	case pluginabi.MethodSchedulerPick:
 		return handleSchedulerPick(request)
+
+	case pluginabi.MethodThinkingIdentifier:
+		return okEnvelope(identifierResponse{Identifier: providerName})
+
+	case pluginabi.MethodThinkingApply:
+		return handleThinkingApply(request)
 
 	default:
 		return errorEnvelope("unknown_method", "unknown_method: "+method), nil
@@ -561,6 +570,12 @@ func configurePlugin(raw []byte) error {
 	// 3. 配置落地之后再重建定时器：先启后配会让新协程读到旧间隔。
 	restartKeepalive(cfg)
 	startRenewLoop(time.Duration(cfg.RenewIntervalSeconds) * time.Second)
+	// 4. 恢复探测循环：冷却到期后主动探一次，探通即放回路由。
+	//    周期固定，不随配置变化，因此重建而非重启。
+	startCooldownProbeLoop()
+	// 5. 额度刷新循环：周期固定，同样重建。快照让面板打开即见数据，
+	//    后台负责把快照刷新鲜。
+	startQuotaRefreshLoop()
 	return nil
 }
 

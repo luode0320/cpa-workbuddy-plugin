@@ -16,6 +16,9 @@ import (
 // TestManagementRoutesExposeQuotaEndpoint 校验配额路由已注册到宿主。
 //
 // 路由没登记时面板会拿到 404，而面板是无从分辨「后端没这个能力」与「请求失败」的。
+//
+// 路由名必须是 /credits 而不是 /quota：宿主已注册 mgmt.GET("/plugins/:id/quota")，
+// 插件同名路由会被宿主判定为冲突并跳过（生产实测返回 400 auth_index is required）。
 // [参数] t: 测试上下文。
 // [返回] 无。
 // 最近修改时间：2026-12-13 02:30:00；改动原因：新增，防止路由漂移导致面板 404。
@@ -23,15 +26,18 @@ func TestManagementRoutesExposeQuotaEndpoint(t *testing.T) {
 	reg := managementRegistration()
 	found := false
 	for _, route := range reg.Routes {
-		if route.Path == "/plugins/"+providerName+"/quota" {
+		if route.Path == "/plugins/"+providerName+"/credits" {
 			found = true
 			if route.Method != http.MethodGet {
 				t.Errorf("配额路由方法应为 GET，实际 %s", route.Method)
 			}
 		}
+		if route.Path == "/plugins/"+providerName+"/quota" {
+			t.Error("不应再注册 /quota 路由：宿主同名路由会抢占插件路由")
+		}
 	}
 	if !found {
-		t.Fatal("宿主注册表里应包含 /quota 配额路由")
+		t.Fatal("宿主注册表里应包含 /credits 配额路由")
 	}
 }
 

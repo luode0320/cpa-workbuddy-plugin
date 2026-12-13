@@ -34,6 +34,9 @@ func executorExecuteStream(raw []byte) ([]byte, error) {
 		return nil, errMode
 	}
 
+	// 宿主思考档位接进生成模式：与非流式路径同一口径。
+	mode = applyHostEffort(mode, chat.openaiBody)
+
 	params := normalizeVideoParams(chat.VideoDuration, chat.VideoResolution, chat.VideoRatio)
 	prompt = appendVideoParamHint(prompt, mode, params)
 
@@ -108,14 +111,18 @@ func collectStreamResponse(run streamRunParams) ([]byte, error) {
 	params := run.video
 	var chunks []pluginapi.ExecutorStreamChunk
 	first := true
+	// 回复正文累计：终止帧要据此估算本轮用量，缺了它 usage 会是零。
+	var completion strings.Builder
 	res, used, errRun := runWithFailover(failoverParams{
 		Account: sa,
 		Timeout: time.Duration(currentConfig().StreamTimeoutSeconds) * time.Second,
 		Mode:    mode,
+		Model:   chat.Model,
 		Prompt:  prompt,
 		Resume:  resume,
 		Video:   params,
 		OnDelta: func(delta string) {
+			completion.WriteString(delta)
 			payload := streamDelta(chat.Model, delta, first)
 			first = false
 			chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: payload})
@@ -133,8 +140,8 @@ func collectStreamResponse(run streamRunParams) ([]byte, error) {
 	for _, payload := range streamAssetFrames(chat.Model, res.Assets) {
 		chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: payload})
 	}
-	// 终止帧：finish_reason=stop，宿主据此收尾。
-	chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: streamStopFrame(chat.Model, res.resumePointOf())})
+	// 终止帧：finish_reason=stop，宿主据此收尾；同时带上本轮用量。
+	chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: streamStopFrameWithUsage(chat.Model, res.resumePointOf(), prompt, completion.String())})
 
 	// 1. 先把整条流翻译成客户端格式。
 	chunks = translator.translateChunks(chunks)
@@ -161,14 +168,18 @@ func pumpCompletionStream(run streamRunParams) {
 	defer streamClose(streamID)
 
 	first := true
+	// 回复正文累计：终止帧要据此估算本轮用量，缺了它 usage 会是零。
+	var completion strings.Builder
 	res, used, errRun := runWithFailover(failoverParams{
 		Account: sa,
 		Timeout: time.Duration(currentConfig().StreamTimeoutSeconds) * time.Second,
 		Mode:    mode,
+		Model:   chat.Model,
 		Prompt:  prompt,
 		Resume:  resume,
 		Video:   params,
 		OnDelta: func(delta string) {
+			completion.WriteString(delta)
 			payload := streamDelta(chat.Model, delta, first)
 			first = false
 			translator.emit(streamID, payload)
@@ -194,7 +205,7 @@ func pumpCompletionStream(run streamRunParams) {
 	for _, payload := range streamAssetFrames(chat.Model, res.Assets) {
 		translator.emit(streamID, payload)
 	}
-	if payload := streamStopFrame(chat.Model, res.resumePointOf()); payload != nil {
+	if payload := streamStopFrameWithUsage(chat.Model, res.resumePointOf(), prompt, completion.String()); payload != nil {
 		translator.emit(streamID, payload)
 	}
 	// 终止帧：跨格式下由翻译器生成。

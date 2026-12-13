@@ -1,3 +1,29 @@
+## 1.4.0 (2026-12-13)
+
+### 新增
+
+- **失败处置改为纯内存冷却模型（账号级 + 账号×模型级双层）**：原先只有账号级阶梯冷却，工作模式未投放（上游业务码 `-1`）这类只否掉一个模型的故障会连带冷却同账号的技能模式，局部故障被放大成账号级故障。新增 `cooldown_model.go` 承载唯一冷却账本，`classifyCooldownScope` 按失败成因判定维度：传输错误 / 5xx / 401 / 403 / 402 / 429 / 710012001 / 710022004 / 710022005 → 账号级；业务码 `-1` → 账号×模型级；400 与 710022002 不冷却。阶梯为账号级 60 秒起、10 分钟封顶，模型级 2 分钟起、30 分钟封顶。冷却只存内存，不写盘、不修改宿主账号状态、不摘除账号；到期自动回到路由，不依赖探活解禁。成功清账与失败记账维度对称：模型级成功只清该模型，不连坐兄弟模型、不解除账号级冷却；模型级失败缺模型名时直接丢弃该次记账，不退化为账号级。
+- **冷却到期恢复探测，探测模型支持思考推理能力**：新增 `cooldown_probe.go`，冷却到期后主动探一次，探通即清账本立刻放回路由。探测模型固定为带 `reasoning_effort` 的工作模式模型（`deepseek-v4-flash`），不使用视频别名或纯文本模式；模型级探测改用失败模型自身，连续探测失败按 5 分钟起、30 分钟封顶退避。判定口径为必须拿到真实输出才算恢复（HTTP 200 下游会用 STREAM_ERROR 帧表达故障）。
+- **选号与调度按模型维度过滤**：`pickAccount` 入参收敛为 `pickAccountParams`（Exclude + Model），`handleSchedulerPick` 读宿主下发的 `SchedulerPickRequest.Model`，只剔除「该模型正在冷却」的候选，同账号其它模型仍留在候选集。
+- **面板「失败冷却」行**：账号列表新增冷却维度、涉及模型与剩余秒数，与既有「风控冷却」行区分。
+- **连续承流轮换，流量在账号池内均匀分摊**：新增 `usage_rotation.go`，以「本进程观测到的承载请求次数」为准，优先取承载次数最少的一批账号，次数相同时按账号标识取稳定序。原先 `pickAccount` 按列表顺序取第一个、`handleSchedulerPick` 只按候选数组下标轮转，一个账号长期独占，是高频分控的真实来源。状态只存内存。
+- **额度快照落盘与面板先读盘**：新增 `quota_snapshot.go`，额度抓取结果落盘到插件自有数据目录（不落账号目录，避免触发宿主整池 fsnotify reload），带 `fetched_at` 与 30 分钟陈旧阈值。面板打开时先读磁盘快照立即出数，只在快照缺失或过期时才刷新；上游不可达时回显上次快照并标 `stale: true`，不把失败伪装成额度为 0，也不刷新 `fetched_at`。刷新走单飞锁，拿到锁后重新判断快照是否仍过期，避免并发面板请求重复打上游。新增后台额度刷新循环（20 分钟周期），带实例守卫防热重载跨代重复消耗上游额度。
+- **面板「可用账号总积分」卡片**：汇总所有可用（未停用）账号的剩余额度，口径为只统计已知额度、未知不参与求和、全部未知显示「—」，不把未知当 0。部分账号额度未知时在数值下方标注未知账号数，陈旧快照另有标记。数值由后端 `/credits` 的 `total` 汇总提供，前端不重算。
+- **流式终止帧补 usage 节点**：豆包上游不返回真实 usage，原先流式终止帧不带 `usage`，宿主 usage 解析分支整体跳过该帧，Token 用量面板中 doubao-provider 的 TPS / 输入 / 输出三列全为 0（非流式正常）。终止帧现在携带累计的 `prompt_tokens` / `completion_tokens` / `total_tokens` 与 `estimated: true`，数值复用既有 `estimateUsage` 口径，不新增第二套估算；两条流式路径同时累计 completion 文本，否则估算值为零。终止帧仍是唯一携带续接点的帧，该约束不变。
+- **声明并接入 ThinkingApplier，思考档位进入宿主可见请求体**：注册 `thinking_applier` 能力位并实现 `thinking.identifier` / `thinking.apply` 两个方法，把宿主规范化的思考档位桥接到豆包上游的 `reasoning_effort`。宿主把 Claude `output_config.effort`、`thinking.budget_tokens`、Responses `reasoning.effort` 统一翻译成 OpenAI 顶层 `reasoning_effort`，插件侧据此映射为豆包私有档位（minimal 2 / low 3 / medium 4 / high 5 / xhigh 6 / max 7，也接受纯数字）。`none` 与 `auto` 不覆盖豆包私有档位。档位桥接只落在 `generationMode.ReasoningEffort` 一个入口，`buildWorkOption` 继续作为上游三处 `reasoning_effort` 字段的唯一写入点。
+
+### 修复
+
+- **续期过频，配置热更新变成续期触发器**：默认续期间隔 4 小时改为 8 小时（28800 秒），成功续期后由已持久化的 `LastRenewAt` 派生到期点，续期循环首轮不再无条件跑一轮，配置热更新不再触发续期风暴。原实现只有失败退避时间、没有成功到期点，每轮循环都会重新续期所有账号，ticker 周期是唯一约束。
+- **额度管理路由被宿主抢占，面板拿不到额度数据**：插件额度路由从 `/quota` 迁到 `/credits`。宿主原生 `GET /v0/management/plugins/:id/quota` 在 `auth_index` 为空时直接返回 400 `auth_index is required`，插件自己的 `/quota` 从未被调用；宿主路由表把自身 `/v0/management/*` 全部列为 reserved，插件的冲突路由被静默跳过。宿主原生语义保持不变，只改插件自身路由与前端调用路径。
+- **额度快照损坏或单账号失败会清空整个面板**：快照文件损坏时降级为空快照并带错误说明，不再阻断其它账号渲染；单个账号查询失败不再作为顶层错误清空面板。
+- **面板陈旧额度行缺 return**：陈旧分支渲染后没有返回，继续往下执行会把陈旧值覆盖成空值。
+
+### 涉及文件
+
+- 新增：cooldown_model.go / cooldown_model_test.go / cooldown_probe.go / cooldown_status.go / instance_guard.go / instance_pid_unix.go / instance_pid_windows.go / quota_snapshot.go / quota_snapshot_test.go / quota_refresh_loop.go / quota_refresh_flow_test.go / panel_contract_test.go / renew_schedule.go / renew_schedule_test.go / usage_rotation.go / usage_rotation_test.go / thinking_applier.go / thinking_applier_test.go / thinking_bridge.go / thinking_rpc.go / stream_usage_test.go
+- 修改：executor.go / executor_failover.go / executor_stream.go / failover.go / failover_test.go / main.go / management.go / panel.html / quota.go / quota_panel.go / quota_panel_test.go / renew_loop.go / risk_envelope_test.go / scheduler.go / stream.go / VERSION / CHANGELOG.md / .gitattributes
+
 ## 1.3.3 (2026-12-13)
 
 ### 修复

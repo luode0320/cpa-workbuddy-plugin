@@ -76,7 +76,7 @@ func managementRegistration() managementRegistrationResponse {
 			{Method: http.MethodPost, Path: base + "/enable", Description: "启用一个豆包账号。"},
 			{Method: http.MethodPost, Path: base + "/disable", Description: "禁用一个豆包账号。"},
 			{Method: http.MethodGet, Path: base + "/models", Description: "列出账号可测试的模型（query: auth_index）。"},
-			{Method: http.MethodGet, Path: base + "/quota", Description: "查询账号订阅额度与重置时间（query: auth_index 可选，缺省查全部）。"},
+			{Method: http.MethodGet, Path: base + "/credits", Description: "查询账号订阅额度与重置时间（query: auth_index 可选，缺省查全部）。"},
 			{Method: http.MethodPost, Path: base + "/test-active", Description: "对单个账号发起一次真实推理测试（body: {auth_index, model?}）。"},
 		},
 		Resources: []resourceRoute{
@@ -195,7 +195,7 @@ func handleManagement(raw []byte) ([]byte, error) {
 	case method == http.MethodGet && subPath == "/models":
 		return makeJSONResponse(handleModelsQuery(req))
 
-	case method == http.MethodGet && subPath == "/quota":
+	case method == http.MethodGet && subPath == "/credits":
 		return makeJSONResponse(handleQuotaQuery(req))
 
 	case method == http.MethodPost && subPath == "/test-active":
@@ -267,6 +267,15 @@ type accountSummary struct {
 	// 上游风控是账号维度的：某个账号被人机验证拦下时，池内其它账号完全正常。
 	// 面板把这个剩余时长显示出来，用户才能分清「账号坏了」与「账号正被上游拦着」。
 	RiskCooldownSeconds int64 `json:"risk_cooldown_seconds"`
+	// CooldownSeconds 是该账号的失败冷却剩余秒数；0 表示未冷却。
+	//
+	// 与 RiskCooldownSeconds 分开：风控是上游拦下的凭证级冷却，失败冷却是插件
+	// 自己按上游失败判据施加的运行期路由优化（到期自动恢复）。
+	CooldownSeconds int64 `json:"cooldown_seconds"`
+	// CooldownScope 是失败冷却维度：account（账号级）/ model（账号×模型级）；空表示未冷却。
+	CooldownScope string `json:"cooldown_scope,omitempty"`
+	// CooldownModel 是模型级冷却涉及的模型；账号级冷却时为空。
+	CooldownModel string `json:"cooldown_model,omitempty"`
 	// RiskReason 是风控原因标签：verification（人机验证）/ rate_limit（请求过频）。
 	RiskReason string `json:"risk_reason,omitempty"`
 	CreatedAt  string `json:"created_at"`
@@ -302,6 +311,9 @@ func handleListAccounts() ([]byte, error) {
 			RenewAgeSeconds:     renewAgeSecondsOf(acc.LastRenewAt),
 			RiskCooldownSeconds: riskCooldownSecondsOf(acc.AuthID),
 			RiskReason:          riskReasonOf(acc.AuthID),
+			CooldownSeconds:     cooldownSecondsOf(acc.AuthID),
+			CooldownScope:       cooldownScopeOf(acc.AuthID),
+			CooldownModel:       cooldownModelOf(acc.AuthID),
 		})
 	}
 	// renew_interval_seconds 一并下发：面板据此判断「上次续期」是否已超期。
@@ -459,20 +471,16 @@ func setAccountDisabled(authID string, disabled bool) error {
 //
 // 续期循环的周期来自配置 renew_interval_seconds；把「上次续期 + 周期」算出来，
 // 面板才能区分「还没到点」与「循环已经停了」——这是用户唯一能观察续期是否
-// 真的在跑的信号。
+// 真的在跑的信号。周期口径与 renew_loop 的到期判定同源。
 // [参数] lastRenewAt: 上次成功续期时间（RFC3339，可空）。
 // [返回] 下次续期时间（RFC3339）；无上次续期时间时返回空串。
-// 最近修改时间：2026-12-12 19:50:00；改动原因：新增，面板需观察续期是否发生。
+// 最近修改时间：2026-12-13 18:10:00；改动原因：周期口径收敛到 renewInterval，面板与调度不再各算一份。
 func renewDueAtOf(lastRenewAt string) string {
 	last, errParse := time.Parse(time.RFC3339, strings.TrimSpace(lastRenewAt))
 	if errParse != nil {
 		return ""
 	}
-	interval := time.Duration(currentConfig().RenewIntervalSeconds) * time.Second
-	if interval <= 0 {
-		interval = 4 * time.Hour
-	}
-	return last.Add(interval).Format(time.RFC3339)
+	return last.Add(renewInterval()).Format(time.RFC3339)
 }
 
 // renewAgeSecondsOf 计算距上次成功续期的秒数。

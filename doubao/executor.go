@@ -179,7 +179,7 @@ func resolveExecutionAuth(req *pluginapi.ExecutorRequest) (*StoredAuth, error) {
 		return nil, fmt.Errorf("账号 %s 不存在或已停用", authID)
 	}
 
-	return pickAccount("")
+	return pickAccount(pickAccountParams{})
 }
 
 // runWithFailover 执行一次对话，失败时按冷却策略换号重试。
@@ -225,6 +225,10 @@ func executorExecute(raw []byte) ([]byte, error) {
 		return nil, errMode
 	}
 
+	// 宿主思考档位接进生成模式：客户端选的档位必须真正作用到上游，
+	// 而不是沿用模型别名的固定档。
+	mode = applyHostEffort(mode, chat.openaiBody)
+
 	// 视频参数在这里归一一次，首轮提示词与确认轮 chat_ability 都从这里取值。
 	params := normalizeVideoParams(chat.VideoDuration, chat.VideoResolution, chat.VideoRatio)
 	prompt = appendVideoParamHint(prompt, mode, params)
@@ -233,6 +237,7 @@ func executorExecute(raw []byte) ([]byte, error) {
 		Account: sa,
 		Timeout: time.Duration(currentConfig().TimeoutSeconds) * time.Second,
 		Mode:    mode,
+		Model:   chat.Model,
 		Prompt:  prompt,
 		Resume:  chat.resumePointOf(),
 		Video:   params,

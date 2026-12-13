@@ -218,9 +218,7 @@ func TestNoteAccountFailureCapsCooldown(t *testing.T) {
 		t.Errorf("连续失败次数应为 25，实际 %d", accountFailureCount(authID))
 	}
 
-	failoverMu.Lock()
-	remaining := time.Until(failoverStates[authID].CooldownUntil)
-	failoverMu.Unlock()
+	remaining := cooldownRemainingFor(authID, "")
 	if remaining <= 570*time.Second || remaining > 600*time.Second {
 		t.Errorf("封顶冷却应接近 600s，实际剩余 %v", remaining)
 	}
@@ -242,7 +240,7 @@ func TestPickAccountSkipsDisabledAndCooling(t *testing.T) {
 	writeFailoverAccount(t, dir, "doubao-healthy", false)
 	noteAccountFailure("doubao-cooling", http.StatusTooManyRequests, 0)
 
-	picked, errPick := pickAccount("")
+	picked, errPick := pickAccount(pickAccountParams{})
 	if errPick != nil {
 		t.Fatalf("应能选出健康账号：%v", errPick)
 	}
@@ -265,7 +263,7 @@ func TestPickAccountExcludesFailedAccount(t *testing.T) {
 	writeFailoverAccount(t, dir, "doubao-first", false)
 	writeFailoverAccount(t, dir, "doubao-second", false)
 
-	picked, errPick := pickAccount("doubao-first")
+	picked, errPick := pickAccount(pickAccountParams{Exclude: "doubao-first"})
 	if errPick != nil {
 		t.Fatalf("应能换到另一个账号：%v", errPick)
 	}
@@ -286,7 +284,7 @@ func TestPickAccountExhausted(t *testing.T) {
 	t.Cleanup(resetFailoverStates)
 
 	writeFailoverAccount(t, dir, "doubao-only", true)
-	if _, errPick := pickAccount(""); errPick == nil {
+	if _, errPick := pickAccount(pickAccountParams{}); errPick == nil {
 		t.Fatal("全部账号停用时应返回无可用账号")
 	}
 }

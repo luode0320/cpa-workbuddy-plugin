@@ -131,3 +131,27 @@ func streamStopFrame(model string, resume resumePoint) []byte {
 	}
 	return payload
 }
+
+// streamStopFrameWithUsage 构造带用量的终止帧。
+//
+// 为什么要单独一个入口：宿主的流式用量统计有一条硬门槛——
+// 帧里没有 "usage" 这个键，整个 usage 解析分支会被整体跳过，
+// 于是这次请求在 token-usage-tracker 里是「零 Token」，
+// 而实际上下游已经产生了消耗。终止帧是整条流里唯一带总结算结果的位置，
+// 用量必须落在这一帧上。
+//
+// 用量取自插件既有的估算口径（上游网页端不返回真实用量），
+// 并标记 estimated:true 供消费方与实测值区分。
+// [参数] model: 模型名；resume: 续接点；prompt: 本轮提示词；completion: 本轮回复正文。
+// [返回] 帧 JSON；序列化失败时返回 nil。
+// 最近修改时间：2026-12-14 01:40:00；改动原因：新增，终止帧补用量，供宿主用量统计识别。
+func streamStopFrameWithUsage(model string, resume resumePoint, prompt, completion string) []byte {
+	chunk := streamChunk(model, resume.ConversationID, map[string]any{}, "stop")
+	attachResumePoint(chunk, resume)
+	chunk["usage"] = estimateUsage(prompt, completion)
+	payload, errMarshal := json.Marshal(chunk)
+	if errMarshal != nil {
+		return nil
+	}
+	return payload
+}

@@ -3,6 +3,10 @@
 *.sh text eol=lf
 *.bash text eol=lf
 
+# Go 源码固定 LF：core.autocrlf=true 时，text=auto 会把 LF 转成 CRLF。
+# 豆包插件的签名 SDK 与 go:embed 资源对行尾敏感，统一固定为 LF。
+*.go text eol=lf
+
 # 豆包签名 SDK 及其垫片是 //go:embed 的运行时输入，必须是 LF：
 # 换成 CRLF 会改变被嵌入字节，与上游原文不一致。
 doubao/assets/*.js text eol=lf
