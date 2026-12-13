@@ -35,6 +35,14 @@
 - 签名用固定 6 位小数格式化：避免浮点默认格式化差异把同一个池拆成多组。
 - 顺带修正 `test/deveco/auth_bridge_test.go` 的 gofmt 对齐：属 0.1.3 遗留格式问题，不修正会使 `gofmt -l` 非空、STYLE-01 判 FIX_REQUIRED；改动仅 1 行空格，不改测试语义。
 
+## 生产验收补记（2026-12-13 14:40）
+
+- **折叠生效实测**：生产 `/v0/management/plugins/deveco-provider/accounts` 返回 `models` 长度 **1**、代表名 `DeepSeek-V4.1-Flash-1017`、`aliases` **24 个**、`total=100000000 / used=357 / remaining=99999643`（折叠前为 25 条独立行）。
+- **面板渲染实测**：在公网页面 `https://cpa.luode.vip/v0/resource/plugins/deveco-provider/panel` 内用**生产真实 `/accounts` 负载**驱动面板原生 `renderSummary()` + `card()` 渲染（生产面板需管理密钥才能取数，整页受登录墙限制；此处走等效路径取证，全程未接触任何凭据），DOM 实测 `.pb` 配额行 **1 行**、`.pb-alias-list` **1 行**、徽章含「账号级共享额度」、1920×919 视口 `overflowX=false`；桌面尺寸截图确认无重复行、折叠别名区布局正常。
+- **授权入口首屏实测**：公网 `https://cpa.luode.vip/v0/resource/plugins/deveco-provider/login?state=…` 返回 HTTP 200 / 6,244 B、`<title>DevEco 账号授权</title>`；桌面尺寸截图确认「安装授权书签 → 打开华为授权页 → 在 DevEco 控制台页点一下书签」三步引导完整，授权页地址与「复制授权页地址」按钮正常显示。
+- **热重载与二进制一致性**：日志 `plugin hot reloaded plugin_id=deveco-provider active_version=0.1.4 retired_version=0.1.3`；落盘 `/CLIProxyAPI/plugins/linux/amd64/deveco-provider-v0.1.4.so` sha256 `33ef272e87a9ebbd…f62d3f` 与本地 Release zip 内 `deveco-provider.so` 逐字节一致；启用态四字段不变；容器 `RestartCount=0`、`StartedAt` 仍是 `2026-12-11T19:35:17Z`，未重启。
+- **折叠口径的诚实边界**：按 `(total,used,remaining)` 签名分组，若两个**真正独立**的配额池恰好三者完全相同会被合并为一条；取值不同的池不会被误合并（已由 `TestFoldQuotaUsageKeepsDistinctPools` 覆盖）。这是签名折叠法的固有取舍，不宣称绝对去重。
+
 ## 发现位置与处理
 
 1. **`gofmt -l` 报出 `test/deveco/auth_bridge_test.go`（0.1.3 遗留，非本轮引入，已修正）**：第 255 行 `BaseURL:` 字段对齐缺一个空格（应为 `BaseURL:  `）。已修正并重新核验 `gofmt -l deveco/ test/deveco/` 无输出。
