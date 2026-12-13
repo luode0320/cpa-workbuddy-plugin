@@ -3,8 +3,9 @@
 //
 // 与既有两套禁用机制的边界（本文件最重要的约束）：
 //   - manual_disable（用户手动面板开关）：一律不接管、不解除。
-//   - failover_disable（失败探活）：一律不接管、不解除；两者可能同时存在，
-//     各自独立判定，谁也不会替对方解禁。
+//   - failover_permanent（11140 账号级永久封禁）：一律不接管、不解除。
+//   - failover_disable（退役前的失败探活标记）：存量盘上文档可能仍带该键，
+//     一律不接管、不解除；本机制已不再写入该键。
 //   - exhausted_disable（额度耗尽 lifecycle）：旧路径，本文件不读也不写。
 //
 // 恢复为什么必须探活：积分只证明「账户里还有钱」，不证明「这个账号还能用」。
@@ -87,7 +88,10 @@ func gradeCreditsForAuth(authIndex, authID string, sa *storedAuth, cr *creditsSu
 	}
 	disabled := parseDisabledFromAuthJSON(phys.JSON)
 	manual := manualDisableFromAuthJSON(phys.JSON)
-	failover := parseFailoverAuthDoc(phys.JSON).failoverDisable
+	// 本机制不再写入 failover_disable，但存量盘上文档可能仍带该键；
+	// 同时 permanent（11140）是被上游封死的硬事实，绝不能让本机制抢走归属。
+	failover := parseFailoverAuthDoc(phys.JSON).failoverDisable ||
+		parseFailoverAuthDoc(phys.JSON).permanent
 	ours := lowCreditDisableFromAuthJSON(phys.JSON)
 
 	// 2. 低于禁用线：仅在无人认领时写盘。
@@ -205,6 +209,7 @@ func claimOrphanForLowCredits(authIndex, authID string, sa *storedAuth, cr *cred
 	// 拿到锁后重判：期间可能有别的机制完成认领。
 	if manualDisableFromAuthJSON(phys.JSON) ||
 		parseFailoverAuthDoc(phys.JSON).failoverDisable ||
+		parseFailoverAuthDoc(phys.JSON).permanent ||
 		lowCreditDisableFromAuthJSON(phys.JSON) ||
 		exhaustedDisableFromAuthJSON(phys.JSON) {
 		return nil
@@ -314,7 +319,8 @@ func reenableForLowCredits(authIndex, authID string, sa *storedAuth, cr *credits
 	}
 	if !lowCreditDisableFromAuthJSON(phys.JSON) ||
 		manualDisableFromAuthJSON(phys.JSON) ||
-		parseFailoverAuthDoc(phys.JSON).failoverDisable {
+		parseFailoverAuthDoc(phys.JSON).failoverDisable ||
+		parseFailoverAuthDoc(phys.JSON).permanent {
 		return nil
 	}
 	var doc map[string]any

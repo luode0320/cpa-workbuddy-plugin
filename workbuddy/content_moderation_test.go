@@ -154,9 +154,9 @@ func TestClassifyUpstreamFailureContentModeration(t *testing.T) {
 				t.Fatalf("classifyUpstreamFailure(%d, %q) = %v, want %v",
 					tc.status, tc.body, got, failureScopeModelRateLimit)
 			}
-			// 审核失败与账号健康无关：不得写盘禁用。
-			if got.disablesAccount() {
-				t.Fatalf("审核失败分类 %v 不得禁用账号", got)
+			// 审核失败与账号健康无关：不得记入账号级冷却。
+			if got.accountLevelScope() {
+				t.Fatalf("审核失败分类 %v 不得记入账号级冷却", got)
 			}
 			// 但必须记冷却，否则模型无法退出路由。
 			if !got.recordsCooldown() {
@@ -185,47 +185,38 @@ func TestStreamChunkContentFilterDetection(t *testing.T) {
 	}
 }
 
-// TestRecordSSEErrorFailureKeepsAccountEnabled 锁定审核失败不得写盘禁用账号。
+// TestRecordSSEErrorFailureKeepsAccountScopeClean 锁定审核失败不得记入账号级冷却。
 //
 // 这是防「整池清零」事故的关键断言：recordSSEErrorFailureForModel 历史上把
-// scope 写死为 failureScopeAuthModel（disablesAccount()==true），审核失败一旦
+// scope 写死为 failureScopeAuthModel（accountLevelScope()==true），审核失败一旦
 // 走该分支就会把与审核无关的健康号逐个摘掉。
 //
-// 必须连续记账到禁用门限（failoverDisableMinCount=3）以上才有区分度：
-// 单次失败只写内存冷却、不写盘禁用，因此单次断言无法捕获该变异。
+// 必须连续记账多次才有区分度：单次失败只写内存冷却，账号级与模型级冷却
+// 在账号级判据上都成立，单次断言无法捕获该变异。
 // [参数] t：测试上下文
 // [返回] 无
 // 最近修改时间：2026-11-12；改动原因：新增，锁定 SSE 记账的维度来源。
-func TestRecordSSEErrorFailureKeepsAccountEnabled(t *testing.T) {
+// 最近修改时间：2026-12-13；改动原因：判据由「不写盘禁用」改为「不记账号级冷却」。
+func TestRecordSSEErrorFailureKeepsAccountScopeClean(t *testing.T) {
 	resetFailover(t)
-	// 桩化 auth_index 解析：disableAccountForFailover 在解析为空时直接返回 false，
-	// 不桩化的话变异体也禁用不了账号，断言会假通过。
-	origResolve := failoverResolveIndexFn
-	origPersist := failoverPersistFn
-	failoverResolveIndexFn = func(authID string) (string, string) { return "idx-cf", "cf-id" }
-	failoverPersistFn = func(name, path, legacyPath string, raw []byte) error { return nil }
-	t.Cleanup(func() {
-		failoverResolveIndexFn = origResolve
-		failoverPersistFn = origPersist
-		clearFailoverDisabledLocalAll()
-	})
 	chunk := `{"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]}`
-	// 连续记账超过禁用门限，才能区分 AuthModel（会禁用）与 ModelRateLimit（不禁用）。
-	for i := 0; i < defaultFailoverDisableMinCount+2; i++ {
+	// 连续记账多次，才能区分 AuthModel（记账号级）与 ModelRateLimit（只记模型级）。
+	for i := 0; i < 5; i++ {
 		if !recordSSEErrorFailureForModel("acc-cf", "deepseek-v4-pro", chunk) {
 			t.Fatalf("第 %d 次审核失败必须记入冷却，否则模型无法退出路由", i+1)
 		}
 	}
-	// 冷却必须存在（证明已记账）。
-	if _, _, ok := failoverStateSnapshot("acc-cf"); !ok {
-		t.Fatal("审核失败必须写入冷却状态")
+	// 模型维度冷却必须存在（证明已记账，且只落在命中的模型上）。
+	if _, until, ok := authModelFailoverSnapshot("acc-cf", "deepseek-v4-pro"); !ok || until.IsZero() {
+		t.Fatal("审核失败必须写入账号×模型级冷却")
 	}
-	// 但绝不能禁用账号：审核与账号健康无关。
-	if isFailoverDisabledLocal("acc-cf") {
-		t.Fatal("内容审核失败不得写盘禁用账号（会整池清零）")
+	// 但绝不能记入账号级：审核与账号健康无关。
+	if count, _, ok := failoverStateSnapshot("acc-cf"); ok && count != 0 {
+		t.Fatalf("审核失败不得记入账号级冷却, count=%d", count)
 	}
-	if failoverStateIsDisabled("acc-cf") {
-		t.Fatal("内容审核失败不得在 failover 状态里标记 disabled")
+	// 不得写成永久封禁。
+	if failoverStateIsPermanent("acc-cf") {
+		t.Fatal("内容审核失败不得标记为永久封禁")
 	}
 }
 

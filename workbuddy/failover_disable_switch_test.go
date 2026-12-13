@@ -1,160 +1,91 @@
-// failover_disable_switch_test.go 覆盖「失败即写盘禁用」总开关
-// failover_disable_enabled 的默认值、配置接线与关闭语义。
+// failover_disable_switch_test.go 锁定「失败即写盘禁用」总开关
+// failover_disable_enabled 与门限 failover_disable_min_count 已彻底退役。
 //
-// 背景：写盘禁用会把账号从宿主路由里彻底摘掉，恢复只能靠每 10 分钟一轮的
-// 禁用探活。用户要求该链路默认关闭，只在显式配置时开启。
+// 2026-12-13 退役写盘禁用后，这两个配置项不再有对应实现。存量 config.yaml
+// 里若还留着它们，必须被静默忽略——不报错、不生效、管理端不再暴露。
+//
+// 为什么单独成文件：一个「看似可用、实则无效」的死开关比没有开关更危险。
+// 用户在面板上改了配置却毫无效果，会以为是别的地方出问题。
 package main
 
 import (
-	"encoding/json"
-	"strings"
 	"testing"
-
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
 
-// TestFailoverDisableEnabledDefaultsOff 锁定默认值：进程初始态必须是关闭，
-// 否则「默认关闭」这个对外承诺在新部署上不成立。
-// 最近修改时间：2026-11-25；改动原因：新增，锁定默认关闭语义。
-func TestFailoverDisableEnabledDefaultsOff(t *testing.T) {
-	if defaultFailoverDisableEnabled {
-		t.Fatal("defaultFailoverDisableEnabled 必须为 false：默认不写盘禁用")
-	}
-	if defaultFailoverDisableMinCount < 1 {
-		t.Fatalf("defaultFailoverDisableMinCount = %d, want >= 1", defaultFailoverDisableMinCount)
+// TestRetiredFailoverDisableKeysNotExposed 锁定退役配置项不再出现在管理端。
+//
+// 面板可见性判据：只被 configure() 静默忽略还不够，必须不再登记到
+// ConfigFields，否则管理端还会把它渲染成可编辑项，用户改完毫无效果。
+// [参数] t：测试上下文。
+// [返回] 无。
+// 最近修改时间：2026-12-13；改动原因：新增，锁定退役配置项不再暴露。
+func TestRetiredFailoverDisableKeysNotExposed(t *testing.T) {
+	for _, f := range wbRegistration().Metadata.ConfigFields {
+		if f.Name == "failover_disable_enabled" {
+			t.Fatal("failover_disable_enabled 已退役，不得再暴露在管理端")
+		}
+		if f.Name == "failover_disable_min_count" {
+			t.Fatal("failover_disable_min_count 已退役，不得再暴露在管理端")
+		}
 	}
 }
 
-// TestFailoverDisableEnabledOffSkipsDisable 锁定关闭语义：即使连续失败远超门限，
-// 也不得写盘禁用，且内存冷却照常记账（否则关闭后连换号都失效）。
-// 最近修改时间：2026-11-25；改动原因：新增，锁定关闭后不写盘但仍冷却。
-func TestFailoverDisableEnabledOffSkipsDisable(t *testing.T) {
+// TestRetiredFailoverDisableKeysIgnoredSilently 锁定存量配置被静默忽略。
+//
+// 存量生产 config.yaml 里有 failover_disable_enabled: true。退役后它必须：
+// 不报错、不生效、也不改变任何失败处置行为。
+// [参数] t：测试上下文。
+// [返回] 无。
+// 最近修改时间：2026-12-13；改动原因：新增。
+func TestRetiredFailoverDisableKeysIgnoredSilently(t *testing.T) {
 	resetFailover(t)
-	setFailoverDisableEnabled(false)
-	setFailoverDisableMinCount(1)
-	t.Cleanup(func() { setFailoverDisableMinCount(defaultFailoverDisableMinCount) })
+	// 存量配置带两个退役键 + 一个有效键，configure 不得报错。
+	raw, err := jsonMarshalForTest(map[string]any{
+		"config_yaml": []byte("failover_disable_enabled: true\nfailover_disable_min_count: 3\ncheckin_auto: true\n"),
+	})
+	if err != nil {
+		t.Fatalf("构造配置失败: %v", err)
+	}
+	configure(raw)
 
+	// 行为上：退役键不得让账号被写盘禁用。
 	h := newFailoverFakeHost(t)
 	h.addAccount("sw-1", "idx-sw-1", nil)
-
 	for i := 0; i < 5; i++ {
 		if !noteAccountFailureForModel("sw-1", "glm-4.6", 500, "upstream 500: internal error") {
-			t.Fatal("关闭写盘禁用后，5xx 仍应计入内存冷却")
+			t.Fatal("5xx 仍应计入内存冷却")
 		}
 	}
 	if got := h.writeCount(); got != 0 {
-		t.Fatalf("总开关关闭时写盘次数 = %d, want 0", got)
+		t.Fatalf("退役配置项不得触发写盘，写盘次数 = %d, want 0", got)
 	}
 	if doc := h.docOf("idx-sw-1"); doc["disabled"] == true {
-		t.Fatalf("总开关关闭时不得写盘禁用: %v", doc)
+		t.Fatalf("退役配置项不得写盘禁用: %v", doc)
 	}
-	// 冷却仍要成立，否则账号既不冷却也不禁用，等于彻底失去失败保护。
+	// 冷却仍要成立：退役的是写盘禁用，不是失败保护。
 	if count, _, ok := failoverStateSnapshot("sw-1"); !ok || count < 1 {
-		t.Fatalf("总开关关闭后仍应有内存冷却记账, count=%d ok=%v", count, ok)
+		t.Fatalf("退役配置项下仍应有内存冷却记账, count=%d ok=%v", count, ok)
 	}
 }
 
-// TestFailoverDisableEnabledOffSkipsDeterministicDisable 锁定确定性失败也受总开关约束：
-// 11128 模型拦截走 recordFailureScoped（无门限、直接禁用），关闭总开关后同样不得写盘。
-// 最近修改时间：2026-11-25；改动原因：新增，确认两个记账入口都被开关覆盖。
-func TestFailoverDisableEnabledOffSkipsDeterministicDisable(t *testing.T) {
+// TestRetiredFailoverDisableThresholdNotApplied 锁定退役门限不再产生任何效果。
+//
+// 退役前门限=3 时第 3 次失败会写盘禁用；退役后无论第几次失败都不写盘。
+// [参数] t：测试上下文。
+// [返回] 无。
+// 最近修改时间：2026-12-13；改动原因：新增。
+func TestRetiredFailoverDisableThresholdNotApplied(t *testing.T) {
 	resetFailover(t)
-	setFailoverDisableEnabled(false)
-
 	h := newFailoverFakeHost(t)
 	h.addAccount("sw-2", "idx-sw-2", nil)
 
-	noteModelBlockedHit("sw-2", "glm-4.6")
-
+	for i := 1; i <= 5; i++ {
+		noteAccountFailureForModel("sw-2", "glm-4.6", 500, "upstream 500: internal error")
+	}
 	if got := h.writeCount(); got != 0 {
-		t.Fatalf("总开关关闭时确定性失败写盘次数 = %d, want 0", got)
+		t.Fatalf("退役门限不得触发写盘，写盘次数 = %d, want 0", got)
 	}
 	if doc := h.docOf("idx-sw-2"); doc["disabled"] == true {
-		t.Fatalf("总开关关闭时确定性失败不得写盘禁用: %v", doc)
+		t.Fatalf("退役门限不得写盘禁用: %v", doc)
 	}
-}
-
-// TestFailoverDisableEnabledOnStillDisables 锁定开启后行为不变：
-// 配置开启时写盘禁用链路与改造前完全一致。
-// 最近修改时间：2026-11-25；改动原因：新增，锁定开启路径无回归。
-func TestFailoverDisableEnabledOnStillDisables(t *testing.T) {
-	resetFailover(t)
-	setFailoverDisableEnabled(true)
-	setFailoverDisableMinCount(1)
-	t.Cleanup(func() { setFailoverDisableMinCount(defaultFailoverDisableMinCount) })
-
-	h := newFailoverFakeHost(t)
-	h.addAccount("sw-3", "idx-sw-3", nil)
-
-	noteAccountFailureForModel("sw-3", "glm-4.6", 500, "upstream 500: internal error")
-
-	if got := h.writeCount(); got != 1 {
-		t.Fatalf("总开关开启且门限=1 时写盘次数 = %d, want 1", got)
-	}
-	if doc := h.docOf("idx-sw-3"); doc["disabled"] != true {
-		t.Fatalf("总开关开启时达门限应写盘禁用: %v", doc)
-	}
-}
-
-// TestFailoverDisableEnabledConfig_LoadsViaConfigure 锁定配置接线：
-// config_yaml 里的 failover_disable_enabled 必须真的改变运行时开关。
-// 最近修改时间：2026-11-25；改动原因：新增，避免「配置读了但没接上」。
-func TestFailoverDisableEnabledConfig_LoadsViaConfigure(t *testing.T) {
-	old := failoverDisableActive()
-	t.Cleanup(func() { setFailoverDisableEnabled(old) })
-
-	cfg := func(yaml string) []byte {
-		raw, _ := json.Marshal(map[string]any{"config_yaml": []byte(yaml)})
-		return raw
-	}
-
-	// 1. 显式开启。
-	setFailoverDisableEnabled(false)
-	configure(cfg("failover_disable_enabled: true\n"))
-	if !failoverDisableActive() {
-		t.Fatal("configure(failover_disable_enabled: true) 后开关应为开启")
-	}
-
-	// 2. 各种真值写法都要认。
-	for _, v := range []string{"true", "1", "yes", "on", `"true"`} {
-		setFailoverDisableEnabled(false)
-		configure(cfg("failover_disable_enabled: " + v + "\n"))
-		if !failoverDisableActive() {
-			t.Fatalf("configure(failover_disable_enabled: %s) 后开关应为开启", v)
-		}
-	}
-
-	// 3. 显式关闭。
-	setFailoverDisableEnabled(true)
-	configure(cfg("failover_disable_enabled: false\n"))
-	if failoverDisableActive() {
-		t.Fatal("configure(failover_disable_enabled: false) 后开关应为关闭")
-	}
-
-	// 4. 键缺失时回落到默认关闭（不能沿用上一次的开启态）。
-	setFailoverDisableEnabled(true)
-	configure(cfg("checkin_auto: true\n"))
-	if failoverDisableActive() {
-		t.Fatal("配置缺该键时应回落到默认关闭，而不是沿用上一次的开启态")
-	}
-}
-
-// TestFailoverDisableEnabled_RegisteredAsConfigField 锁定面板可见性：
-// 只被 configure() 解析还不够，必须登记到 ConfigFields，管理端才会渲染成可编辑项。
-// 最近修改时间：2026-11-25；改动原因：新增，锁定配置项对外暴露。
-func TestFailoverDisableEnabled_RegisteredAsConfigField(t *testing.T) {
-	fields := wbRegistration().Metadata.ConfigFields
-	for _, f := range fields {
-		if f.Name != "failover_disable_enabled" {
-			continue
-		}
-		if f.Type != pluginapi.ConfigFieldTypeBoolean {
-			t.Fatalf("failover_disable_enabled type = %v, want boolean", f.Type)
-		}
-		if !strings.Contains(f.Description, "默认关闭") {
-			t.Fatalf("description 必须写明默认关闭，got %q", f.Description)
-		}
-		return
-	}
-	t.Fatal("failover_disable_enabled 未登记到 ConfigFields：用户在配置里改了也不会被管理端暴露")
 }

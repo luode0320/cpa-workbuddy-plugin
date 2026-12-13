@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.0 (2026-12-14)
+
+### 变更：账号失败处置从「写盘禁用 + 禁用探活」退役为「纯内存冷却模型」
+
+背景：写盘禁用把账号从宿主路由彻底摘除，而恢复的唯一通道是「10 分钟一轮的禁用探活循环」。该循环在 2026-12-12 16:51 因热重载退出后未再重建，导致 5 个账号卡在禁用态 1–2 天。改成冷却模型后，账号恢复不再依赖任何后台循环。
+
+- **退役写盘禁用**：失败不再写 `disabled:true` 与 `failover_disable` 三键，只写内存阶梯冷却（账号级 / 账号×模型级双层，保留 10 分钟基数、60 分钟封顶、cap 6）。
+- **退役禁用探活**：删除探活循环、探活模型回放、外部启用对账循环。冷却到期自动回路由，不需要任何探活或人工动作。
+- **退役配置项**：`failover_disable_enabled` 与 `failover_disable_min_count` 不再解析，存量 `config.yaml` 中的残留键**静默忽略**（不报错、不生效），可从配置中移除。
+- **永久封禁（11140）换落点**：路由排除改由内存集合 + sidecar 承担，auth 文档顶层键 `failover_permanent` 继续写盘管宿主回存。取 A 语义——人工启用不解除插件侧排除，直到插件重启或用户在面板显式清除。
+- **统一账号标识口径**：新增 `account_key.go`，所有账号级状态一律以「归一化后的 UID」为键；宿主 `f.ID`（`workbuddy-<uid>.json`）归一化后与之同键。此前失败记账用 AccessToken 当键，与路由判据对不上，冷却形同虚设且令牌明文会落进 sidecar。令牌形态不再允许入键。
+- **补齐流式路径前置冷却拦截**：`pumpUpstreamStream` 此前漏了前置冷却判定（含轮换冷却）。宿主选择器看不见插件内存冷却，退役写盘禁用后必须由插件自己挡住并换号，否则每次都会白打一次上游往返。
+- **存量 sidecar 清理**：插件启动时清理退役的禁用条目并真正重写文件（只保留 permanent 条目）。盘上 `disabled:true` 但无归属标记的**孤儿禁用不自动启用**，只在面板给出可读提示，交由人工核查上游状态后处理。
+- **面板改造**：移除「失败禁用」三字段与徽章；新增模型级冷却展示「冷却中 · <model> · <剩余>s」、永久封禁标记、「清除永久封禁标记」按钮与孤儿禁用提示。
+- **失败分类谓词重命名**：`disablesAccount()` → `accountLevelScope()`，真值集收窄为 `{failureScopeAccount}`。`isTransientUpstreamFailure` 判据与分类语义保持不变。
+- **新增管理端点**：`POST {base}/permanent/clear`，落盘失败返回 `{ok:false,error:...}` 供前端提示。
+- **测试**：新增 `account_key.go` / `permanent_ban.go` 两个生产文件与两个测试文件（`failover_testhelpers_test.go` / `stream_failover_cooldown_test.go`），改写 9 个受影响的测试文件，删除探活专属的 `probe_guard_test.go`。
+- 涉及文件: accountFailover.go / failover_disable.go / failover_state.go / model_circuit.go / usage_config.go / failure_class.go / main.go / stream.go / panel.go / panel.html / credit_disable.go / host_auth.go / failover_retry.go / management.go / credits_handler.go / counter.go / lifecycle.go / account_key.go / permanent_ban.go / VERSION / main.go
+
 ## 1.1.1 (2026-12-12)
 
 ### 变更：账号面板新增 token 授权到期时间展示

@@ -1,125 +1,115 @@
-// failover_recovery_test.go 锁定「禁用 → 自动恢复」链路的三个生产缺陷修复：
+// failover_recovery_test.go 锁定退役后的「失败 → 冷却 → 到期自动回路由」闭环。
 //
-//  1. 14018 配额超限曾被当作确定性故障，绕过连续失败门限，一次 429 就写盘
-//     禁用（2026-11-19：盘上 failed_count=1 即 disabled）；
-//  2. 探活模型名未归一化，DeepSeek-V4-Pro 被上游 11102 拒绝，导致探活永久
-//     失败、6 小时零恢复；
-//  3. disabled 但无任何归属标记的「孤儿」不在探活候选里，只能人工启用。
-//
-// 断言一律直接查假盘顶层键：函数返回值只表达「本机制是否认领」，不能证明
-// 宿主与调度器看到的真相。
+// 2026-12-13 退役写盘禁用与禁用探活后，本文件的语义整体反转：
+// 原先它锁定「禁用 → 自动恢复」的三个生产缺陷修复（14018 门限、探活模型归一化、
+// 孤儿自动恢复），那些都依赖探活循环，循环已整体退役。
+// 现在锁定的是退役后的等价契约：
+//  1. 配额超限（14018）只记冷却，不写盘禁用；
+//  2. 冷却到期自动回路由，无需任何探活或后台循环；
+//  3. 失败不写盘 → 账号永远留在宿主路由里（不再被摘除）。
 package main
 
 import (
 	"net/http"
 	"testing"
+	"time"
 )
 
-// TestQuotaExceededRequiresConsecutiveFailures 锁定 14018 受写盘门限约束。
-func TestQuotaExceededRequiresConsecutiveFailures(t *testing.T) {
+// TestQuotaExceededOnlyRecordsCooldown 锁定 14018 只记冷却，不写盘禁用。
+//
+// 退役前它会被当确定性故障绕过连续失败门限，一次 429 就写盘禁用
+// （2026-11-19：盘上 failed_count=1 即 disabled）。退役后写盘禁用已不存在，
+// 但「配额超限不写盘」的语义必须保留。
+func TestQuotaExceededOnlyRecordsCooldown(t *testing.T) {
 	resetFailover(t)
 	isolateFailoverSidecar(t)
 	h := newFailoverFakeHost(t)
 	h.addAccount("wb-quota", "idx-quota", nil)
 
 	body := `{"error":{"data":{"code":14018,"msg":"Your requests have exceeded the quota."}}}`
-	for i := 1; i <= 2; i++ {
+	for i := 1; i <= 5; i++ {
 		if !recordAccountFailureForModel("wb-quota", "deepseek-v4.1-flash", http.StatusTooManyRequests, body) {
 			t.Fatalf("第 %d 次 14018 应计入冷却", i)
 		}
 		if h.docOf("idx-quota")["disabled"] == true {
-			t.Fatalf("第 %d 次 14018 不得写盘禁用（必须受连续失败门限约束）", i)
+			t.Fatalf("第 %d 次 14018 不得写盘禁用", i)
 		}
 	}
-	if !recordAccountFailureForModel("wb-quota", "deepseek-v4.1-flash", http.StatusTooManyRequests, body) {
-		t.Fatal("第 3 次 14018 应计入冷却")
+	if got := h.writeCount(); got != 0 {
+		t.Fatalf("14018 不得写盘, writes=%d", got)
 	}
-	if h.docOf("idx-quota")["disabled"] != true {
-		t.Fatal("达到门限后应写盘禁用")
-	}
-	if h.docOf("idx-quota")[failoverDisableKey] != true {
-		t.Fatalf("禁用必须带本机制归属标记: %v", h.docOf("idx-quota"))
+	// 冷却必须成立：配额超限的号要退出路由一段时间。
+	if !isAuthModelCoolingDown("wb-quota", "deepseek-v4.1-flash") {
+		t.Fatal("14018 后该模型必须处于冷却")
 	}
 }
 
-// TestOrphanDisabledIsProbeCandidate 锁定孤儿禁用进入探活、他人归属仍排除。
-func TestOrphanDisabledIsProbeCandidate(t *testing.T) {
+// TestCooldownExpiryRestoresRoutingWithoutProbe 锁定恢复不再依赖探活：
+// 冷却窗口一过，账号自动回路由。
+//
+// 变异方向：把「到期即回路由」改回「需探活裁决」，本用例立即失败。
+func TestCooldownExpiryRestoresRoutingWithoutProbe(t *testing.T) {
 	resetFailover(t)
 	isolateFailoverSidecar(t)
 	h := newFailoverFakeHost(t)
-	h.addAccount("wb-orphan", "idx-orphan", map[string]any{"disabled": true})
-	h.addAccount("wb-manual", "idx-manual", map[string]any{"disabled": true, "manual_disable": true})
-	h.addAccount("wb-exhausted", "idx-exhausted", map[string]any{"disabled": true, "exhausted_disable": true})
-	h.addAccount("wb-lowcredit", "idx-lowcredit", map[string]any{"disabled": true, "low_credit_disable": true})
+	h.addAccount("wb-expire", "idx-expire", nil)
 
-	got := make(map[string]bool)
-	for _, tc := range failoverProbeTargets() {
-		got[tc.authID] = true
+	if !recordAccountFailureForModel("wb-expire", "deepseek-v4.1-flash", 500, "upstream 500") {
+		t.Fatal("5xx 应计入冷却")
 	}
-	if !got["wb-orphan"] {
-		t.Fatal("孤儿禁用（disabled 且无归属标记）必须进入探活候选")
+	if !isAccountCoolingDown("wb-expire") {
+		t.Fatal("前置条件不成立：账号应处于冷却中")
 	}
-	for _, id := range []string{"wb-manual", "wb-exhausted", "wb-lowcredit"} {
-		if got[id] {
-			t.Fatalf("%s 由其它机制负责恢复，不得进入探活候选", id)
-		}
+	// 冷却窗口到期。
+	setFailoverCooldownUntil("wb-expire", time.Now().Add(-time.Second))
+	if isAccountCoolingDown("wb-expire") {
+		t.Fatal("冷却到期后账号必须自动回路由，不得依赖探活")
+	}
+	// 盘上必须始终没有禁用痕迹：账号从来没被摘出去过。
+	if doc := h.docOf("idx-expire"); doc["disabled"] == true {
+		t.Fatalf("整个冷却周期内都不该写盘禁用: %v", doc)
 	}
 }
 
-// TestProbeTickRecoversOrphanDisabled 锁定孤儿探通后真的写回 enabled。
-func TestProbeTickRecoversOrphanDisabled(t *testing.T) {
+// TestFailureNeverRemovesAccountFromHostRouting 锁定退役的核心收益：
+// 失败处置不再把账号从宿主路由里摘除。
+//
+// 退役前写盘禁用把账号从宿主路由彻底摘除，恢复唯一依赖「10 分钟一轮的
+// 禁用探活循环」——该循环一旦死掉，账号就永久失联（生产 2026-12-12 16:51
+// 起 30 小时无任何 probe 日志，5 个账号卡在禁用态 1–2 天）。
+func TestFailureNeverRemovesAccountFromHostRouting(t *testing.T) {
 	resetFailover(t)
 	isolateFailoverSidecar(t)
 	h := newFailoverFakeHost(t)
-	h.addAccount("wb-orphan", "idx-orphan", map[string]any{"disabled": true, "note": "keep"})
+	h.addAccount("wb-stay", "idx-stay", nil)
 
-	origPing := failoverPingFn
-	failoverPingFn = func(*storedAuth, string) error { return nil }
-	t.Cleanup(func() { failoverPingFn = origPing })
-
-	if probed := runFailoverProbeTick(func(string) *storedAuth { return &storedAuth{} }); probed != 1 {
-		t.Fatalf("本轮探测数 = %d, want 1", probed)
+	for i := 0; i < 10; i++ {
+		recordAccountFailureForModel("wb-stay", "glm-4.6", 401, "token expired")
 	}
-	doc := h.docOf("idx-orphan")
-	if doc["disabled"] != false {
-		t.Fatalf("探通后必须写回 enabled: %v", doc)
+	if doc := h.docOf("idx-stay"); doc["disabled"] == true {
+		t.Fatalf("连续失败不得把账号摘出宿主路由: %v", doc)
 	}
-	if doc["note"] != "keep" {
-		t.Fatalf("恢复只能改 disabled，不得动其它顶层键: %v", doc)
+	if got := h.writeCount(); got != 0 {
+		t.Fatalf("连续失败不得写盘, writes=%d", got)
 	}
 }
 
-// TestReenableKeepsManualDisabled 锁定 manual_disable 永不被自动恢复。
-func TestReenableKeepsManualDisabled(t *testing.T) {
+// TestSuccessClearsCooldown 锁定成功路径清零冷却。
+func TestSuccessClearsCooldown(t *testing.T) {
 	resetFailover(t)
 	isolateFailoverSidecar(t)
-	h := newFailoverFakeHost(t)
-	h.addAccount("wb-manual", "idx-manual", map[string]any{"disabled": true, "manual_disable": true})
-
-	if reenableAccountForFailover("idx-manual", "wb-manual") {
-		t.Fatal("manual_disable 不得被本机制恢复")
+	recordAccountFailureForModel("wb-ok", "glm-4.6", 500, "upstream 500")
+	if !isAccountCoolingDown("wb-ok") {
+		t.Fatal("前置条件不成立：账号应处于冷却中")
 	}
-	if h.docOf("idx-manual")["disabled"] != true {
-		t.Fatal("manual_disable 的 disabled 状态不得被改写")
-	}
-}
 
-// TestNormalizeProbeModelFoldsCase 锁定探活模型名的上游注册 ID 折叠。
-func TestNormalizeProbeModelFoldsCase(t *testing.T) {
-	upstreamModelIDCache.Lock()
-	orig := upstreamModelIDCache.byLower
-	upstreamModelIDCache.byLower = map[string]string{"deepseek-v4-pro": "deepseek-v4-pro"}
-	upstreamModelIDCache.Unlock()
-	t.Cleanup(func() {
-		upstreamModelIDCache.Lock()
-		upstreamModelIDCache.byLower = orig
-		upstreamModelIDCache.Unlock()
-	})
+	resetAccountFailover("wb-ok")
 
-	if got := normalizeProbeModel(nil, "  DeepSeek-V4-Pro "); got != "deepseek-v4-pro" {
-		t.Fatalf("normalizeProbeModel = %q, want deepseek-v4-pro", got)
+	if isAccountCoolingDown("wb-ok") {
+		t.Fatal("成功后账号必须恢复可路由")
 	}
-	if got := normalizeProbeModel(nil, ""); got != "" {
-		t.Fatalf("空模型应返回空串，got %q", got)
+	count, _, ok := failoverStateSnapshot("wb-ok")
+	if ok && count != 0 {
+		t.Fatalf("成功后失败计数应为 0, got %d", count)
 	}
 }

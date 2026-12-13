@@ -4,12 +4,24 @@
 //
 // 生产依据（参考实现 linguo2625469/workbuddy2api-panel 记录的 2026-10-15
 // 实案）：把渠道满载当普通限流逐号冷却，2 秒内即可绞杀整池 DeepSeek 号。
+//
+// 2026-12-13 退役写盘禁用后的语义变化：原「写盘禁用门限」三例
+// （TestDisableThresholdRequiresConsecutiveFailures /
+// TestDisableThresholdConfigurableToOne /
+// TestModelRateLimitNeverDisablesEvenAtThreshold）与「探活兜底」一例
+// （TestProbeTargetsFallbackModelWhenMarkerMissing）随那条链路整体退役。
+// 本文件改为锁定退役后仍然成立的三条契约：
+//   1. 拥堵零副作用（不写盘、不冷却）；
+//   2. 模型级限流只冷该模型；
+//   3. 连续失败只写内存冷却、永不写盘禁用（取代原门限用例）。
 package main
 
 import "testing"
 
 // TestQueueFullDoesNotDisableAccount 验证渠道满载在记账落点上零副作用：
 // 不写盘、不入冷却，账号保持原状。
+// [参数] t：测试上下文。
+// [返回] 无。
 // 最近修改时间：2026-10-31；改动原因：新增，锁定拥堵免罚。
 func TestQueueFullDoesNotDisableAccount(t *testing.T) {
 	resetFailover(t)
@@ -39,6 +51,8 @@ func TestQueueFullDoesNotDisableAccount(t *testing.T) {
 
 // TestModelRateLimitCoolsModelButKeepsAccount 验证 6004 的「只隔离模型」语义：
 // 该模型进入账号×模型冷却，但账号本身不被禁用、账号级冷却也不被污染。
+// [参数] t：测试上下文。
+// [返回] 无。
 // 最近修改时间：2026-10-31；改动原因：新增，锁定模型级限流的禁用边界。
 func TestModelRateLimitCoolsModelButKeepsAccount(t *testing.T) {
 	resetFailover(t)
@@ -73,6 +87,8 @@ func TestModelRateLimitCoolsModelButKeepsAccount(t *testing.T) {
 // TestQueueFullStreamFramePartOfPath 验证拥堵帧在流式错误帧提取后仍能被
 // 归类为拥堵：这是「识别 → 分类」链路的接缝，任何一侧改动导致形态不匹配，
 // 都会让拥堵重新落回账号级失败。
+// [参数] t：测试上下文。
+// [返回] 无。
 // 最近修改时间：2026-10-31；改动原因：新增，锁定帧提取与分类的衔接。
 func TestQueueFullStreamFramePartOfPath(t *testing.T) {
 	frame := `{"code":6021,"msg":"queue.full.title"}`
@@ -85,71 +101,61 @@ func TestQueueFullStreamFramePartOfPath(t *testing.T) {
 	}
 }
 
-// TestDisableThresholdRequiresConsecutiveFailures 锁定写盘禁用门限：
-// 单次失败只走内存冷却，连续达到门限才写盘禁用。
+// TestRepeatedFailuresNeverDisableAccount 取代退役前的「写盘禁用门限」用例。
 //
-// 背景（2026-10-29 生产事故）：主力快号在一条 429 后立刻被写盘禁用，
-// 且因标记缺失导致探活永久跳过，8 小时零流量。门限与探活兜底共同堵住
-// 这条「一次抖动即失联」的路径。
-// 最近修改时间：2026-10-31；改动原因：新增，锁定禁用门限语义。
-func TestDisableThresholdRequiresConsecutiveFailures(t *testing.T) {
+// 原用例锁定的是「连续失败达门限才写盘禁用」；退役写盘禁用后这条契约不复存在，
+// 但它背后的真实诉求仍然成立：连续失败不得把账号从宿主路由里摘掉。
+// 现在这条诉求由「永不写盘」来保证——失败只进内存冷却阶梯，到期自动回路由。
+//
+// 这条用例同时承担变异验证职责：把 recordFailureScoped 的落盘副作用加回来
+// （或让任一失败路径调用 disableAccountForFailover 类写盘逻辑）时，它必须 FAIL。
+//
+// [参数] t：测试上下文。
+// [返回] 无。
+// 最近修改时间：2026-12-13；改动原因：新增，取代退役的门限用例。
+func TestRepeatedFailuresNeverDisableAccount(t *testing.T) {
 	resetFailover(t)
-	// 门限默认 3；显式设置避免依赖外部配置。
-	setFailoverDisableMinCount(3)
-	t.Cleanup(func() { setFailoverDisableMinCount(defaultFailoverDisableMinCount) })
-
 	h := newFailoverFakeHost(t)
 	h.addAccount("th-1", "idx-th-1", nil)
 
-	// 1. 第 1 次失败：只冷却，不写盘。
-	if !noteAccountFailureForModel("th-1", "glm-4.6", 500, "upstream 500: internal error") {
-		t.Fatal("5xx 应计入冷却")
+	// 连续 5 次账号级失败（5xx），远超退役前的门限 3。
+	for i := 0; i < 5; i++ {
+		if !noteAccountFailureForModel("th-1", "glm-4.6", 500, "upstream 500: internal error") {
+			t.Fatal("5xx 应计入冷却")
+		}
 	}
+	// 1. 写盘次数必须恒为 0：失败永不落到盘上。
 	if got := h.writeCount(); got != 0 {
-		t.Fatalf("第 1 次失败写盘次数 = %d, want 0（未达门限）", got)
+		t.Fatalf("连续失败写盘次数 = %d, want 0（退役后不得再写盘禁用）", got)
 	}
-	// 2. 第 2 次失败：仍未达门限。
-	noteAccountFailureForModel("th-1", "glm-4.6", 500, "upstream 500: internal error")
-	if got := h.writeCount(); got != 0 {
-		t.Fatalf("第 2 次失败写盘次数 = %d, want 0（未达门限）", got)
+	// 2. 盘上 disabled 必须保持原值。
+	if doc := h.docOf("idx-th-1"); doc["disabled"] == true {
+		t.Fatalf("连续失败不得写盘禁用账号: %v", doc)
 	}
-	// 3. 第 3 次失败：达到门限，必须写盘禁用。
-	noteAccountFailureForModel("th-1", "glm-4.6", 500, "upstream 500: internal error")
-	if got := h.writeCount(); got != 1 {
-		t.Fatalf("第 3 次失败写盘次数 = %d, want 1（应达门限）", got)
+	// 3. 盘上不得出现退役前的归属标记。
+	doc := h.docOf("idx-th-1")
+	for _, key := range []string{"failover_disable", "failover_disable_model", "failover_disable_at"} {
+		if _, ok := doc[key]; ok {
+			t.Fatalf("退役后的盘上不得出现 %s: %v", key, doc)
+		}
 	}
-	if doc := h.docOf("idx-th-1"); doc["disabled"] != true {
-		t.Fatalf("达门限后应写盘禁用: %v", doc)
+	// 4. 冷却阶梯必须照常累加：退役的是写盘，不是冷却。
+	count, _, ok := failoverStateSnapshot("th-1")
+	if !ok || count < 5 {
+		t.Fatalf("账号级冷却计数 = %d (ok=%v), want >= 5", count, ok)
 	}
 }
 
-// TestDisableThresholdConfigurableToOne 锁定门限可配置为 1（恢复旧行为），
-// 并确认该配置确实生效——避免「配置读了但没接上」的经典漏接。
-// 最近修改时间：2026-10-31；改动原因：新增，锁定门限开关接通。
-func TestDisableThresholdConfigurableToOne(t *testing.T) {
+// TestModelRateLimitNeverDisablesEvenAfterRepeatedHits 取代退役前的
+// 「模型级限流豁免优先于门限」用例。
+//
+// 退役后不再有门限，因此该契约改由更强的形式表达：模型级限流无论命中多少次，
+// 都不得污染账号级冷却、不得写盘、不得禁用账号。
+// [参数] t：测试上下文。
+// [返回] 无。
+// 最近修改时间：2026-12-13；改动原因：新增，取代退役的门限豁免用例。
+func TestModelRateLimitNeverDisablesEvenAfterRepeatedHits(t *testing.T) {
 	resetFailover(t)
-	setFailoverDisableMinCount(1)
-	t.Cleanup(func() { setFailoverDisableMinCount(defaultFailoverDisableMinCount) })
-
-	h := newFailoverFakeHost(t)
-	h.addAccount("th-1x", "idx-th-1x", nil)
-
-	if !noteAccountFailureForModel("th-1x", "glm-4.6", 500, "upstream 500: internal error") {
-		t.Fatal("5xx 应计入冷却")
-	}
-	if got := h.writeCount(); got != 1 {
-		t.Fatalf("门限=1 时首次失败写盘次数 = %d, want 1", got)
-	}
-}
-
-// TestModelRateLimitNeverDisablesEvenAtThreshold 锁定 6004 的禁用豁免优先于门限：
-// 即使连续失败远超门限，模型级限流也不得写盘禁用。
-// 最近修改时间：2026-10-31；改动原因：新增，锁定禁用豁免与门限的优先关系。
-func TestModelRateLimitNeverDisablesEvenAtThreshold(t *testing.T) {
-	resetFailover(t)
-	setFailoverDisableMinCount(1)
-	t.Cleanup(func() { setFailoverDisableMinCount(defaultFailoverDisableMinCount) })
-
 	h := newFailoverFakeHost(t)
 	h.addAccount("mr-2", "idx-mr-2", nil)
 
@@ -158,35 +164,17 @@ func TestModelRateLimitNeverDisablesEvenAtThreshold(t *testing.T) {
 		noteAccountFailureForModel("mr-2", "glm-4.6", 429, body)
 	}
 	if got := h.writeCount(); got != 0 {
-		t.Fatalf("模型级限流写盘次数 = %d, want 0（豁免优先于门限）", got)
+		t.Fatalf("模型级限流写盘次数 = %d, want 0", got)
 	}
-}
-
-// TestProbeTargetsFallbackModelWhenMarkerMissing 锁定探活兜底：盘上标记与
-// sidecar 都没记模型时，仍要产出一个可回放的候选，而不是永久跳过。
-// 最近修改时间：2026-10-31；改动原因：新增，锁定「禁用号永不失联」。
-func TestProbeTargetsFallbackModelWhenMarkerMissing(t *testing.T) {
-	resetFailover(t)
-	h := newFailoverFakeHost(t)
-	// 只有 disabled 标记、没有模型标记——正是事故里的残缺形态。
-	h.addAccount("orphan", "idx-orphan", map[string]any{
-		"disabled":           true,
-		failoverDisableKey:   true,
-		failoverDisableAtKey: "2026-10-29T15:48:53Z",
-	})
-
-	targets := failoverProbeTargets()
-	var found *failoverProbeCandidate
-	for i := range targets {
-		if targets[i].authID == "orphan" {
-			found = &targets[i]
-			break
-		}
+	if doc := h.docOf("idx-mr-2"); doc["disabled"] == true {
+		t.Fatalf("模型级限流不得禁用账号: %v", doc)
 	}
-	if found == nil {
-		t.Fatal("标记残缺的禁用账号必须仍出现在探活候选里")
+	// 账号级冷却必须干净：模型级限流与账号健康无关。
+	if count, _, ok := failoverStateSnapshot("mr-2"); ok && count > 0 {
+		t.Fatalf("模型级限流污染了账号级冷却, count=%d", count)
 	}
-	if found.model == "" {
-		t.Fatal("标记残缺时必须兜底出一个可回放模型，否则该号永久失联")
+	// 该模型仍然必须被隔离。
+	if !isAuthModelCoolingDown("mr-2", "glm-4.6") {
+		t.Fatal("模型级限流必须把该模型置入账号×模型冷却")
 	}
 }

@@ -6,24 +6,32 @@ import (
 	"time"
 )
 
-// resetFailover clears all failover state and restores the enabled flag so
-// each test starts from a clean slate.
+// resetFailover 清空全部失败处置状态，让每个用例从干净起点开始。
 //
-// 写盘禁用总开关（failover_disable_enabled）在测试里固定为 true：绝大多数
-// 既有用例断言的是「失败→写盘禁用→探活恢复」这条链路的细节，而生产默认已
-// 改为关闭。需要验证默认关闭语义的用例自行 setFailoverDisableEnabled(false)。
+// 2026-12-13 退役写盘禁用后，本文件清三处状态：
+//   - 内存冷却阶梯（failoverStates）；
+//   - 永久封禁内存集合（permanentBanned）；
+//   - sidecar 路径（隔离到 t.TempDir()）。
+//
+// sidecar 隔离是必须的：markPermanentBanned 会写盘，若不隔离就会污染真实的
+// data/workbuddy-failover.json，并让用例之间互相串味。
+//
+// [参数] t：测试上下文。
+// [返回] 无（还原登记在 t.Cleanup）。
+// 最近修改时间：2026-10-21；改动原因：新增。
+// 最近修改时间：2026-12-13；改动原因：退役写盘禁用开关，改为隔离 sidecar 与永久封禁集合。
 func resetFailover(t *testing.T) {
 	t.Helper()
 	clearFailoverStates()
+	clearPermanentBansForTest()
+	isolateFailoverState(t)
 	oldEnabled := failoverActive()
-	oldDisableEnabled := failoverDisableActive()
 	t.Cleanup(func() {
 		clearFailoverStates()
+		clearPermanentBansForTest()
 		setFailoverEnabled(oldEnabled)
-		setFailoverDisableEnabled(oldDisableEnabled)
 	})
 	setFailoverEnabled(true)
-	setFailoverDisableEnabled(true)
 }
 
 // assertCooldownNear verifies the account's cooldown deadline is roughly the

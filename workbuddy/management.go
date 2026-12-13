@@ -164,6 +164,7 @@ func managementRegistration() managementRegistrationResponse {
 			{Method: http.MethodGet, Path: base + "/keepalive/status", Description: "Last keepalive run summary + config."},
 			{Method: http.MethodGet, Path: base + "/models", Description: "List models available for one account (auth_index query), for the panel test picker."},
 			{Method: http.MethodPost, Path: base + "/test-active", Description: "Send an active ping chat inference request for one account (body: {auth_index})."},
+			{Method: http.MethodPost, Path: base + "/permanent/clear", Description: "Clear the permanent-ban (11140) marker of one account (body: {auth_index})."},
 		},
 		Resources: []resourceRoute{
 			{Path: "/panel", Menu: "WorkBuddy", Description: "WorkBuddy dashboard: credits, check-in, plan, import."},
@@ -230,6 +231,8 @@ func handleManagement(raw []byte) ([]byte, error) {
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleTestActive(req)))
 	case req.Method == http.MethodGet && path == base+"/models":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleModelsQuery(req)))
+	case req.Method == http.MethodPost && path == base+"/permanent/clear":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleClearPermanentBan(req)))
 	case req.Method == http.MethodPost && path == base+"/keepalive":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleKeepaliveNow(req)))
 	case req.Method == http.MethodGet && path == base+"/keepalive/status":
@@ -307,7 +310,8 @@ func mutatingManagementPath(path string) bool {
 		base + "/trial",
 		base + "/select",
 		base + "/delete",
-		base + "/keepalive":
+		base + "/keepalive",
+		base + "/permanent/clear":
 		return true
 	}
 	return false

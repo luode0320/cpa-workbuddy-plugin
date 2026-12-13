@@ -47,7 +47,9 @@ func pickNextAuth(currentAuthID string) (nextAuthID string, nextSA *storedAuth, 
 // 最近修改时间：2026-10-19 00:40:00；改动原因：新增账号×模型双层换号过滤。
 func pickNextAuthForModel(currentAuthID, model string) (nextAuthID string, nextSA *storedAuth, ok bool) {
 	currentAuthID = strings.TrimSpace(currentAuthID)
-	files, err := hostAuthList()
+	// 走注入点而不是直接调 hostAuthList：换号是流式前置冷却拦截的关键环节，
+	// 必须能在单测里用假宿主驱动（2026-12-13 补齐该接缝）。
+	files, err := hostAuthListFn()
 	if err != nil || len(files) == 0 {
 		return "", nil, false
 	}

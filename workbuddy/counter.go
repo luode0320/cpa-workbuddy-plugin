@@ -234,8 +234,9 @@ func persistCounterDelta(uid string, addSuccess, addFailed int64) error {
 		return errAuthMissing()
 	}
 	raw := foldCounterIntoDoc(phys.JSON, addSuccess, addFailed)
-	// 宿主每次请求结束都用内存 Metadata 重建 auth 文件，本机制的三个顶层键不在
+	// 宿主每次请求结束都用内存 Metadata 重建 auth 文件，本机制自己的顶层键不在
 	// 白名单里会被抹掉；这里是唯一由插件自己驱动的周期性落盘，借它把标记补回去。
+	// 2026-12-13 退役写盘禁用后，本机制只剩 failover_permanent 一个键需要搬运。
 	raw = restoreFailoverMarkersIntoJSON(raw, uid)
 	name := phys.Name
 	if name == "" {
@@ -245,9 +246,18 @@ func persistCounterDelta(uid string, addSuccess, addFailed int64) error {
 }
 
 // restoreFailoverMarkersIntoJSON 在文档落盘前补齐本机制的顶层键。
+//
+// 2026-12-13 退役写盘禁用后，本机制拥有的顶层键只剩 failover_permanent
+// （账号级永久封禁）。它必须被搬运：宿主重建 auth 文档时只保留白名单键，
+// permanent 标记不在其中，一旦被抹掉，被封账号会在下次宿主回存后复活。
+//
+// 补写条件严格限定为「盘上确实带 permanent 标记」：凭空补写等于伪造归属，
+// 而永久封禁是硬事实，宁可漏补也不能误标。
+//
 // [参数] raw：待落盘的 auth 文档；uid：账号 UID。
 // [返回] 补写后的文档；无需补写时原样返回。
 // 最近修改时间：2026-10-25；改动原因：新增，承接 restoreFailoverMarkersIntoDoc。
+// 最近修改时间：2026-12-13；改动原因：改为只搬运 permanent 标记。
 func restoreFailoverMarkersIntoJSON(raw []byte, uid string) []byte {
 	if len(raw) == 0 {
 		return raw
@@ -256,7 +266,7 @@ func restoreFailoverMarkersIntoJSON(raw []byte, uid string) []byte {
 	if json.Unmarshal(raw, &doc) != nil || doc == nil {
 		return raw
 	}
-	if !restoreFailoverMarkersIntoDoc(doc, uid, failoverProbeModelFor(uid)) {
+	if doc[failoverPermanentKey] != true {
 		return raw
 	}
 	restored, err := json.Marshal(doc)

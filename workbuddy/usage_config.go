@@ -75,12 +75,6 @@ func configure(raw []byte) {
 	// failover default: enabled. Explicit account_failover: false disables the
 	// whole cooldown mechanism (pre-failover behavior).
 	nextFailoverEnabled := true
-	// failover_disable_min_count: 写盘禁用的连续失败门限，默认 3。
-	// 填 1 等价于恢复「首次失败即禁用」的历史行为。
-	nextFailoverDisableMinCount := defaultFailoverDisableMinCount
-	// failover_disable_enabled: 失败即写盘禁用（含配套的禁用探活）总开关。
-	// 默认 false：失败只走内存阶梯冷却，不把账号摘出宿主路由。
-	nextFailoverDisableEnabled := false
 	nextMinRoutableCredits := defaultMinRoutableCredits
 	nextLowCreditDisableBelow := defaultLowCreditDisableBelow
 	// credit_abundance_*: session 模式新会话分配的积分充裕度分档下限。
@@ -166,18 +160,11 @@ func configure(raw []byte) {
 					v = strings.Trim(v, "\"'")
 					nextFailoverEnabled = v == "true" || v == "1" || v == "yes" || v == "on"
 				}
-				if strings.HasPrefix(line, "failover_disable_min_count:") {
-					v := strings.TrimSpace(strings.TrimPrefix(line, "failover_disable_min_count:"))
-					v = strings.Trim(v, "\"'")
-					if n, err := strconv.Atoi(v); err == nil && n >= 1 {
-						nextFailoverDisableMinCount = n
-					}
-				}
-				if strings.HasPrefix(line, "failover_disable_enabled:") {
-					v := strings.TrimSpace(strings.TrimPrefix(line, "failover_disable_enabled:"))
-					v = strings.Trim(v, "\"'")
-					nextFailoverDisableEnabled = v == "true" || v == "1" || v == "yes" || v == "on"
-				}
+				// failover_disable_min_count / failover_disable_enabled 已于
+				// 2026-12-13 随写盘禁用链路整体退役。存量 config.yaml 里可能仍有
+				// 这两个键：这里刻意不解析也不报错——静默忽略，行为等同于未配置。
+				// 报错会让存量配置直接把插件配置加载打成失败，得不偿失；
+				// 继续生效更不行，那条链路已经不存在了。
 				if strings.HasPrefix(line, "scheduler_mode:") {
 					v := strings.TrimSpace(strings.TrimPrefix(line, "scheduler_mode:"))
 					v = strings.Trim(v, "\"'")
@@ -402,10 +389,6 @@ func configure(raw []byte) {
 	lifecycleAutoMu.Unlock()
 
 	setFailoverEnabled(nextFailoverEnabled)
-
-	setFailoverDisableMinCount(nextFailoverDisableMinCount)
-
-	setFailoverDisableEnabled(nextFailoverDisableEnabled)
 
 	schedulerModeMu.Lock()
 	schedulerMode = nextSchedulerMode

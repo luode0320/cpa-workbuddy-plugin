@@ -150,8 +150,13 @@ func pumpUpstreamStream(httpReq *http.Request, cancel context.CancelFunc, stream
 	// 绝对不要对它发起自杀式的上游调用！在 attempt=0 之前立即换号到可用的健康候选。
 	// 慢速冷却同样走这条拦截：宿主的会话亲和命中时不会看插件状态，但请求进入插件后
 	// 由这里主动换号，已绑定会话也能切走。
+	//
+	// 轮换冷却也在这条拦截里：它与失败冷却、慢速冷却语义一致（该号此刻不该承流），
+	// 非流式入口 main.go handleExecExecute 与同步回退路径 collectUpstreamStream
+	// 都有这一项。此前只有本函数漏了，导致流式请求在轮换冷却期仍会打到刚让位的号。
 	earlyNow := time.Now()
 	if isAuthModelCoolingDown(curAuthID, upstreamModel) || isAuthModelCoolingDown(curAuthUID, upstreamModel) ||
+		rotationCoolingDown(curAuthID, earlyNow) || rotationCoolingDown(curAuthUID, earlyNow) ||
 		slowCoolingDown(curAuthID, upstreamModel, earlyNow) || slowCoolingDown(curAuthUID, upstreamModel, earlyNow) {
 		if nextID, nextSA, hasNext := pickNextAuthForModel(curAuthID, upstreamModel); hasNext && nextSA != nil {
 			if nextReq, rebErr := rebuildRequestWithSA(curReq, nextSA); rebErr == nil {
@@ -443,10 +448,9 @@ func collectUpstreamStream(body []byte, sa *storedAuth, sseFramed bool, collecto
 	// 前置冷却拦截：如果初始账号处于冷却中，直接换号到健康候选。
 	// 轮换冷却与失败冷却共用这条拦截，因为两者都表示「该号当前不应承流」。
 	if curSA != nil {
-		currentID := strings.TrimSpace(curSA.Auth.AccessToken)
-		if currentID == "" {
-			currentID = strings.TrimSpace(curSA.Account.UID)
-		}
+		// 账号键统一取 Account.UID：与路由侧（f.ID）同键，前置冷却拦截
+		// 才拦得住真正在冷却的那个号；令牌形态还会明文落进 sidecar。
+		currentID := accountKeyFromStoredAuth(curSA)
 		rotationNow := time.Now()
 		if isAuthModelCoolingDown(currentID, model) ||
 			(curSA.Account.UID != "" && isAuthModelCoolingDown(curSA.Account.UID, model)) ||
@@ -483,10 +487,8 @@ func collectUpstreamStream(body []byte, sa *storedAuth, sseFramed bool, collecto
 		// 渠道级拦截（unapproved channel）不罚号，由 noteUpstreamBlockHit 分流。
 		if isModelBlockedError(statusCode, errOnce.Error()) {
 			if curSA != nil {
-				currentID := strings.TrimSpace(curSA.Auth.AccessToken)
-				if currentID == "" {
-					currentID = strings.TrimSpace(curSA.Account.UID)
-				}
+				// 账号键统一取 Account.UID：与路由侧同键，且不落令牌明文。
+				currentID := accountKeyFromStoredAuth(curSA)
 				noteUpstreamBlockHit(currentID, model, statusCode, errOnce.Error())
 			}
 			return chunks, statusCode, usedID, fmt.Errorf("upstream %d: %s", statusCode, truncateRedacted(errOnce.Error(), 200))
@@ -498,10 +500,8 @@ func collectUpstreamStream(body []byte, sa *storedAuth, sseFramed bool, collecto
 			contentEmitted := streamChunksHaveContent(chunks)
 			// 2. 正文零泄漏且预算允许时换号重试（仅思考分片允许重放）
 			if !contentEmitted && attempt < budget && curSA != nil {
-				currentID := strings.TrimSpace(curSA.Auth.AccessToken)
-				if currentID == "" {
-					currentID = strings.TrimSpace(curSA.Account.UID)
-				}
+				// 账号键统一取 Account.UID：与路由侧同键。
+				currentID := accountKeyFromStoredAuth(curSA)
 				if currentID != "" {
 					evictSessionBindingsForAuth(currentID)
 					_, nextSA, hasNext := pickNextAuthForModel(currentID, model)
@@ -524,15 +524,10 @@ func collectUpstreamStream(body []byte, sa *storedAuth, sseFramed bool, collecto
 		if attempt >= budget {
 			return chunks, statusCode, usedID, errOnce
 		}
-		// curSA.Account.UID is the host auth id; for pickNextAuth we
-		// key on the same scheduler-level ID that noteAccountFailure
-		// uses, which is sa.Auth.AccessToken-derived. If we don't
-		// have an auth-id-shaped handle, skip the swap (the original
-		// error propagates).
-		currentID := strings.TrimSpace(curSA.Auth.AccessToken)
-		if currentID == "" {
-			currentID = strings.TrimSpace(curSA.Account.UID)
-		}
+		// 账号键统一取 Account.UID：与路由侧（f.ID = workbuddy-<uid>.json）
+		// 归一化后同键，noteAccountFailure 与 pickNextAuth 看到的是同一个号。
+		// 取不到 UID 时放弃换号，让原始错误上抛。
+		currentID := accountKeyFromStoredAuth(curSA)
 		if currentID == "" {
 			return chunks, statusCode, usedID, errOnce
 		}
@@ -545,20 +540,19 @@ func collectUpstreamStream(body []byte, sa *storedAuth, sseFramed bool, collecto
 	return nil, lastStatus, usedID, lastErr
 }
 
-// storedAuthID 返回凭据对应的调度层账号标识：优先取 Auth.AccessToken，
-// 缺失时回退 Account.UID。调度、失败记账与慢速观测必须共用同一口径，
-// 否则同一账号会在不同状态表里落到不同键上。
+// storedAuthID 返回凭据对应的调度层账号标识：取 Account.UID。
+//
+// 调度、失败记账与慢速观测必须共用同一口径，否则同一账号会在不同状态表里
+// 落到不同键上。2026-12-13 起口径统一为 UID（见 account_key.go）：
+// 退役前这里优先取 Auth.AccessToken，令牌既不稳定（刷新即变）又会明文
+// 落进 sidecar 与日志，且与路由侧的 f.ID（workbuddy-<uid>.json）不同键——
+// 冷却与永久封禁记在了路由侧查不到的键上。
 // [参数] sa：凭据；允许为 nil。
 // [返回] 账号标识；无法确定时返回空串。
 // 最近修改时间：2026-10-25；改动原因：新增，收敛三处重复的标识提取逻辑。
+// 最近修改时间：2026-12-13；改动原因：口径从 AccessToken 改为 Account.UID。
 func storedAuthID(sa *storedAuth) string {
-	if sa == nil {
-		return ""
-	}
-	if id := strings.TrimSpace(sa.Auth.AccessToken); id != "" {
-		return id
-	}
-	return strings.TrimSpace(sa.Account.UID)
+	return accountKeyFromStoredAuth(sa)
 }
 
 // collectUpstreamStreamOnce performs exactly one synchronous upstream call

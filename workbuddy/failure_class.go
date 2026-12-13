@@ -1,4 +1,4 @@
-// failure_class.go 把上游失败分类固化为纯函数，作为冷却维度与探活策略的单一判据。
+// failure_class.go 把上游失败分类固化为纯函数，作为冷却维度的单一判据。
 //
 // 背景：账号级冷却的既有实现（isAccountFailure / isAccountLevel4xx /
 // isSoftRateLimit / isHardCreditError / isTransientThrottle）分散在
@@ -27,12 +27,12 @@ const (
 	failureScopeNone failureScope = iota
 	// failureScopeAccount 账号级冷却：凭据、端点、额度或传输层问题，与模型无关。
 	failureScopeAccount
-	// failureScopeAuthModel 账号×模型级冷却（写盘禁用）：限流文案、模型拦截等
-	// 需要摘掉该账号该模型的场景。
+	// failureScopeAuthModel 账号×模型级冷却：限流文案、模型拦截等
+	// 只冷却该账号该模型、不牵连其它模型的场景。
 	failureScopeAuthModel
-	// failureScopeModelRateLimit 模型级限流（只冷却模型、不禁用账号）。
-	// 与 failureScopeAuthModel 的差别只在禁用侧：6004 表明账号整体健康，
-	// 只是该模型当下限流，摘掉整个账号会把可用池无谓缩小。
+	// failureScopeModelRateLimit 模型级限流（只冷却模型、不冷却整个账号）。
+	// 与 failureScopeAuthModel 的差别在归因：6004 明确表明账号整体健康，
+	// 只是该模型当下限流。
 	failureScopeModelRateLimit
 	// failureScopeUpstreamBusy 上游拥堵：渠道/集群容量问题，不是账号故障。
 	// 该维度既不写冷却也不写盘禁用——罚号只会缩小可用池并放大拥堵。
@@ -73,12 +73,26 @@ func (s failureScope) recordsCooldown() bool {
 	return s != failureScopeNone && s != failureScopeUpstreamBusy
 }
 
-// disablesAccount 报告该分类是否需要把账号写盘禁用。
-// 只有模型级限流例外：6004 是账号健康的证据，禁用会让健康号退出路由。
-// [返回] 需要写盘禁用时返回 true。
+// accountLevelScope 报告该分类是否记入「账号级」冷却。
+//
+// 语义迁移（2026-12-13 退役写盘禁用，显式记录，不做静默改动）：
+//   - 旧名 disablesAccount()，旧语义是「是否把账号写盘禁用」，真值集为
+//     {failureScopeAccount, failureScopeAuthModel}——写盘禁用会把整个账号从
+//     宿主路由里摘掉，所以账号×模型级分类也会连带禁用整个账号。
+//   - 新名 accountLevelScope()，新语义是「是否记入账号级冷却阶梯」，
+//     真值集为 {failureScopeAccount}。账号×模型级分类现在只冷却那一个模型，
+//     不再牵连整个账号——这是退役写盘禁用后必然的语义结果，不是分类判据的改动：
+//     classifyUpstreamFailure 的分类结果本身一字未改。
+//
+// 为什么必须显式迁移而不是直接删除：分类完整性是本模块存在的意义
+// （「把上游失败分类固化为纯函数，作为冷却维度与探活策略的单一判据」）。
+// 保留该谓词可以让「账号级 vs 模型级」的落点判据保持可读、可测。
+//
+// [返回] 需要记入账号级冷却时返回 true。
 // 最近修改时间：2026-10-31；改动原因：新增，堵住模型级限流误禁用健康号。
-func (s failureScope) disablesAccount() bool {
-	return s == failureScopeAccount || s == failureScopeAuthModel
+// 最近修改时间：2026-12-13；改动原因：显式重命名为 accountLevelScope，真值集收窄为账号级。
+func (s failureScope) accountLevelScope() bool {
+	return s == failureScopeAccount
 }
 
 // classifyUpstreamFailure 把一次上游失败归类到冷却维度。
@@ -88,13 +102,13 @@ func (s failureScope) disablesAccount() bool {
 //
 // 11128「请求被拦截」按账号×模型记账：该错误在单个账号上是请求被拦，
 // 但同一模型跨账号等量出现时就是上游对该模型的拦截，换号同样失败。
-// 两种成因的处置完全一致——冷却只给命中的那个模型记账，禁用则摘掉整个账号
-// （双写，见 accountFailover.recordFailureScoped），恢复统一由 10 分钟禁用探活
-// 裁决。因此这里不需要区分「账号级」还是「模型级」成因。
+// 两种成因的处置完全一致——只给命中的那个模型记冷却，不牵连同账号其它模型。
+// 因此这里不需要区分「账号级」还是「模型级」成因。
 //
 // [参数] status：上游 HTTP 状态码，0 表示传输层失败；body：上游响应正文或错误文本。
 // [返回] 该失败应记入的冷却维度。
 // 最近修改时间：2026-10-21；改动原因：冷却探活移除，改为冷却+禁用双写口径。
+// 最近修改时间：2026-12-13；改动原因：退役写盘禁用，冷却只按维度落账。
 func classifyUpstreamFailure(status int, body string) failureScope {
 	// 0. 渠道级拦截（11128 + unapproved channel）必须排在所有账号级判据之前：
 	//    它惩罚的是「这次调用来自未被认可的渠道」，同一进程内换任何账号都会用
@@ -282,9 +296,14 @@ func isQuotaExceededSoftError(body string) bool {
 //   - 确定性（不受门限）：401/403/404/405 凭据或权限问题、402 额度耗尽、
 //     11128 模型拦截。它们在同一个号上必然重演，等两次只会让用户多失败两次。
 //
+// 2026-12-13 退役写盘禁用后，写盘禁用门限已不存在，本函数的判据逻辑一字未改、
+// 仍然保留：它表达的是「这次失败是否可能自愈」这一独立事实，未来若恢复某种
+// 按确定性分级处置的策略可以直接复用。
+//
 // [参数] status：上游 HTTP 状态码，0 表示传输层失败；body：上游响应正文。
 // [返回] true 表示该失败可能在短时间内自愈。
 // 最近修改时间：2026-10-31；改动原因：新增，给写盘禁用门限划出适用范围。
+// 最近修改时间：2026-12-13；改动原因：写盘禁用门限退役，判据逻辑保留不变。
 func isTransientUpstreamFailure(status int, body string) bool {
 	// 配额超限优先判瞬时：它命中 hardCreditMarkers，若放在确定性分支之后
 	// 就永远按「一次即禁」处理（见 isQuotaExceededSoftError 的生产实证）。

@@ -64,6 +64,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -140,12 +141,29 @@ func init() {
 	// 逐个跑三档分级检查。与 watchdog 分工：watchdog 管探活，本循环管积分。
 	// 首轮带抖动，避免六个插件同刻对齐形成整点尖峰。
 	goAfterStartupJitter(creditSweepLoop)
-	// 禁用探活：每 10 分钟串行遍历被本机制禁用的账号，回放失败模型，成功即解除禁用。
-	// 冷却本身不再探测（cooldown_probe.go 已移除），见 failover_disable.go。
-	goAfterStartupJitter(failoverProbeLoop)
-	// 外部启用对账：每 2 分钟把「用户已手动启用」同步回插件侧（含盘上陈旧标记），
-	// 否则手动启用的号最长 10 分钟仍被排除，且探活会反复清零失败计数。
-	goAfterStartupJitter(failoverReconcileLoop)
+	// 2026-12-13 退役写盘禁用与禁用探活：原「每 10 分钟一轮的禁用探活」与
+	// 「每 2 分钟一轮的外部启用对账」两条循环随之整体退役。
+	//
+	// 退役理由不是「探活没用」，而是「探活是账号回到路由的唯一通道」这件事本身
+	// 是结构性单点：该循环在 2026-12-12 16:51 因热重载退出后未再恢复，5 个账号
+	// 卡在禁用态 1~2 天（生产实证）。改成纯内存冷却后，账号恢复只取决于冷却窗口
+	// 是否到期，不依赖任何后台循环，单点从根上消失。
+	//
+	// 仍在的循环：watchdogLoop（保号探活 + 「测试」标签）与 creditSweepLoop
+	// （积分扫描）——它们与失败处置无关，各自职责独立。
+	//
+	// 永久封禁（11140）的跨重启记忆由 sidecar 承担，载入点在这里：必须在任何
+	// 路由判据可用之前完成，否则重启后的第一个请求会放行一个被封账号。
+	if n := loadPermanentBansFromSidecar(); n > 0 {
+		log.Printf("[workbuddy] loaded %d permanently banned accounts from sidecar", n)
+	}
+	// 存量清理（2026-12-13）：退役前的 sidecar 条目记录的是「写盘禁用」，
+	// 那条链路已不存在。启动时把它们从文件里物理删掉，避免磁盘上长期留着
+	// 一份早已失效的「禁用账本」。清理只改插件自己的 sidecar 文件，
+	// 不碰宿主 DB、不改任何 auth 文档的 disabled 字段。
+	if n := cleanupRetiredFailoverStateEntries(); n > 0 {
+		log.Printf("[workbuddy] failover sidecar cleanup: removed %d retired entries from disk", n)
+	}
 	// 账号池规模刷新：慢速冷却的准入闸门需要「启用 + 停用」的账号总数，
 	// 而账号枚举是宿主 RPC（跨进程）。放到独立循环里周期探测，判定入口
 	// 只读内存缓存，避免每次成功请求都付一次 RPC 往返。
@@ -359,7 +377,7 @@ type registrationCapability struct {
 }
 
 // version is injected at build time via -ldflags "-X main.version=...".
-var version = "1.1.1"
+var version = "1.2.0"
 
 func wbRegistration() registration {
 	return registration{
@@ -378,8 +396,6 @@ func wbRegistration() registration {
 				{Name: "models", Type: pluginapi.ConfigFieldTypeArray, Description: "可选模型列表。每个条目可包含 id、name、alias、context、max_tokens、enabled、reasoning 字段；配置后优先于自动获取的模型列表。"},
 				{Name: "scheduler_mode", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: []string{schedulerModeSession, schedulerModeCredits, schedulerModeOff}, Description: "多账号选择策略：session（按会话轮询，同一会话 1 小时内固定同一账号；默认）／credits（面板指定的固定账号）／off（交给内置逻辑）。注意：off 且 lifecycle_auto=false 时，额度耗尽的账号仍可能被路由——请启用 lifecycle_auto 或保持 session/credits。"},
 				{Name: "min_routable_credits", Type: pluginapi.ConfigFieldTypeInteger, Description: "保活线，默认 50 点：剩余积分低于该值但高于禁用线的账号打「保活」标，仍可路由但排在正常号之后。填 0 关闭保活降级。"},
-				{Name: "failover_disable_enabled", Type: pluginapi.ConfigFieldTypeBoolean, Description: "失败即写盘禁用总开关（默认关闭）：开启后同一账号连续失败达到 failover_disable_min_count 就把账号从宿主路由里摘掉，并由每 10 分钟一轮的禁用探活探通后才放回。关闭时失败只走内存阶梯冷却（数分钟内自愈），账号不会被摘出路由，禁用探活也没有对象可探。"},
-				{Name: "failover_disable_min_count", Type: pluginapi.ConfigFieldTypeInteger, Description: "写盘禁用的连续失败门限，默认 3：同一账号连续失败达到该次数才写盘禁用。前两次失败只走内存冷却（数分钟内自愈）。填 1 恢复「首次失败即禁用」的旧行为；拥堵类失败（6004 模型级限流 / 6021 渠道满载）不受此项影响，永不禁用。仅在 failover_disable_enabled 开启时生效。"},
 				{Name: "low_credit_disable_below", Type: pluginapi.ConfigFieldTypeInteger, Description: "硬禁用线，默认 20 点：每小时扫描或手动刷新发现剩余积分低于该值时，直接写盘停用该账号；积分回到线上且探活成功才自动解禁。填 0 关闭该机制。"},
 				{Name: "rotation_enabled", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用连续使用轮换（默认开启）：单个账号连续承流达到 rotation_serve_minutes 后主动让位，进入 rotation_cooldown_minutes 冷却，后续请求改由其它账号承接。与 priority 不同，该机制在请求入口换号，已绑定会话同样生效；关闭填 false。"},
 				{Name: "rotation_serve_minutes", Type: pluginapi.ConfigFieldTypeInteger, Description: "单账号连续承流多少分钟后让位（默认 60）。仅在 rotation_enabled 开启时生效；填 0 等同关闭轮换。"},
@@ -641,8 +657,33 @@ func upstreamBaseFor(sa *storedAuth) string {
 	return upstreamBaseCN
 }
 
-func endpointChatFor(sa *storedAuth) string {
+// endpointChatResolveFn 是聊天端点的包级测试接缝。
+//
+// 生产走默认实现（按账号 realm 选 CN / Global 上游）；单测替换为本地
+// httptest 地址，用来驱动「流式前置冷却拦截 → 换号 → 重建请求」整条链路。
+//
+// 接缝放在 endpointChatFor 内部，而不是把 upstreamBaseCN / upstreamBaseGlobal
+// 由 const 改成 var：后者会连带 endpointAuthState / endpointLoginAcct /
+// endpointAuthToken / endpointTokenRefresh / endpointChat / endpointModels 这些
+// 派生常量一起失效，diff 外溢到 oauth.go 与 models.go，评审与回滚成本都被放大。
+//
+// 放在这一层还有第二个好处：rebuildRequestWithSA 内部同样调 endpointChatFor(sa)，
+// 换号后的重建请求会自动跟着走测试端点。若接缝只加在请求构造点，换号后仍会
+// 打真实上游，用例既跑不稳又可能污染生产上游。
+//
+// [参数] sa：本次请求使用的账号凭据，允许为 nil。
+// [返回] 聊天补全端点 URL。
+// 最近修改时间：2026-12-13；改动原因：新增，补齐流式换号链路的测试接缝。
+var endpointChatResolveFn = func(sa *storedAuth) string {
 	return upstreamBaseFor(sa) + "/v2/chat/completions"
+}
+
+// endpointChatFor 返回聊天补全端点 URL。
+// [参数] sa：本次请求使用的账号凭据，允许为 nil。
+// [返回] 聊天补全端点 URL。
+// 最近修改时间：2026-12-13；改动原因：端点解析改走 endpointChatResolveFn 接缝。
+func endpointChatFor(sa *storedAuth) string {
+	return endpointChatResolveFn(sa)
 }
 
 func endpointTokenRefreshFor(sa *storedAuth) string {
@@ -887,12 +928,11 @@ func handleExecExecute(raw []byte) ([]byte, error) {
 	// 前置冷却拦截：如果初始账号正处于冷却中，不要发送无效的上游请求，立即换号！
 	// 轮换冷却同样走这条拦截——这正是它区别于 priority 降级的地方：宿主的会话亲和
 	// 命中时不会看 priority，但请求进入插件后由这里主动换号，已绑定会话也能切走。
-	initID := strings.TrimSpace(req.AuthID)
+	// 账号键统一取 Account.UID：与路由侧（f.ID = workbuddy-<uid>.json）
+	// 归一化后同键，前置冷却拦截才拦得住真正在冷却的那个号。
+	initID := accountKeyFromHostID(req.AuthID)
 	if initID == "" && curSA != nil {
-		initID = strings.TrimSpace(curSA.Auth.AccessToken)
-		if initID == "" {
-			initID = strings.TrimSpace(curSA.Account.UID)
-		}
+		initID = accountKeyFromStoredAuth(curSA)
 	}
 	rotationNow := time.Now()
 	if initID != "" && (isAuthModelCoolingDown(initID, upstreamModel) ||
@@ -926,10 +966,11 @@ func handleExecExecute(raw []byte) ([]byte, error) {
 			}
 			// Resolve the scheduler-level ID used by noteAccountFailure / reset
 			// bookkeeping. Same heuristic as collectUpstreamStream.
-			usedAuthID = strings.TrimSpace(curSA.Auth.AccessToken)
-			if usedAuthID == "" {
-				usedAuthID = strings.TrimSpace(curSA.Account.UID)
-			}
+			//
+			// 2026-12-13：口径从「优先 AccessToken」改为「Account.UID」。
+			// 令牌既不稳定（刷新即变）又会明文落进 sidecar 与日志；UID 归一化后
+			// 与宿主 auth.ID（workbuddy-<uid>.json）同键，路由侧才查得到。
+			usedAuthID = accountKeyFromStoredAuth(curSA)
 			resetModelBlockedState(upstreamModel)
 			break
 		}
@@ -948,10 +989,9 @@ func handleExecExecute(raw []byte) ([]byte, error) {
 		// 不再罚号：同一进程换号必然重演，禁用只会把健康号逐个摘光。
 		if isModelBlockedError(statusCode, completionErr.Error()) {
 			if curSA != nil {
-				currentID := strings.TrimSpace(curSA.Auth.AccessToken)
-				if currentID == "" {
-					currentID = strings.TrimSpace(curSA.Account.UID)
-				}
+				// 账号键统一取 Account.UID：与路由侧（f.ID）同键，且不会把
+				// 令牌明文写进 sidecar 与日志。
+				currentID := accountKeyFromStoredAuth(curSA)
 				noteUpstreamBlockHit(currentID, upstreamModel, statusCode, completionErr.Error())
 			}
 			break
@@ -959,10 +999,7 @@ func handleExecExecute(raw []byte) ([]byte, error) {
 		if !shouldRotateOnUpstreamErr(statusCode, completionErr.Error()) || attempt >= budget || curSA == nil {
 			break
 		}
-		currentID := strings.TrimSpace(curSA.Auth.AccessToken)
-		if currentID == "" {
-			currentID = strings.TrimSpace(curSA.Account.UID)
-		}
+		currentID := accountKeyFromStoredAuth(curSA)
 		_, nextSA, hasNext := pickNextAuthForModel(currentID, upstreamModel)
 		if !hasNext || nextSA == nil {
 			break
@@ -1062,10 +1099,15 @@ func handleExecStream(raw []byte) ([]byte, error) {
 			// SSE error frames need the failover note here. Override 200 to 403
 			// so isAccountFailure classifies it as an account-level failure and
 			// the account enters its laddered cooldown.
+			// 账号键统一取 Account.UID：与路由侧同键，且不落令牌明文。
+			streamAuthID := accountKeyFromStoredAuth(sa)
+			if streamAuthID == "" {
+				streamAuthID = accountKeyFromHostID(req.AuthID)
+			}
 			if statusCode == 0 {
-				noteAccountFailureForModel(req.AuthID, upstreamModel, 0, errCollect.Error())
+				noteAccountFailureForModel(streamAuthID, upstreamModel, 0, errCollect.Error())
 			} else if statusCode < 400 {
-				noteSSEErrorFailure(req.AuthID, upstreamModel, errCollect.Error())
+				noteSSEErrorFailure(streamAuthID, upstreamModel, errCollect.Error())
 			}
 			return nil, errCollect
 		}
@@ -1073,9 +1115,15 @@ func handleExecStream(raw []byte) ([]byte, error) {
 		// 会记到被换掉的初始账号头上。
 		ttftNS := collector.ttftNS(started)
 		publishUsage(req.Model, upstreamModel, authUID, started, collector.detail(), false, 0, "", reasoningEffort, ttftNS, accountLabel, sessionKey)
-		invalidateAccountCredits(req.AuthID, authUID)
-		resetAccountFailover(req.AuthID)
-		noteRotationUsage(req.AuthID)
+		// 成功路径同样用 UID 口径的账号键：与失败记账、轮换观测同键，
+		// 否则一次成功清不掉之前记的冷却。
+		successAuthID := accountKeyFromStoredAuth(sa)
+		if successAuthID == "" {
+			successAuthID = accountKeyFromHostID(req.AuthID)
+		}
+		invalidateAccountCredits(successAuthID, authUID)
+		resetAccountFailover(successAuthID)
+		noteRotationUsage(successAuthID)
 		if servedAuthID != "" {
 			noteSlowObservation(servedAuthID, upstreamModel, ttftNS)
 		}
@@ -1096,7 +1144,12 @@ func handleExecStream(raw []byte) ([]byte, error) {
 		return okEnvelope(streamResponse{Headers: headers})
 	}
 	backendHeaders(httpReq, sa)
-	go pumpUpstreamStream(httpReq, cancel, req.StreamID, sseFramed, req.Model, upstreamModel, authUID, started, req.AuthID, reasoningEffort, accountLabel, sessionKey, req.HostCallbackID)
+	// pump 的账号键统一用 UID 口径：与路由侧同键，且不落令牌明文。
+	pumpAuthID := accountKeyFromStoredAuth(sa)
+	if pumpAuthID == "" {
+		pumpAuthID = accountKeyFromHostID(req.AuthID)
+	}
+	go pumpUpstreamStream(httpReq, cancel, req.StreamID, sseFramed, req.Model, upstreamModel, authUID, started, pumpAuthID, reasoningEffort, accountLabel, sessionKey, req.HostCallbackID)
 	return okEnvelope(streamResponse{Headers: headers})
 }
 

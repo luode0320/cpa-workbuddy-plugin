@@ -362,7 +362,10 @@ func TestGradeCreditsYieldsToOthers(t *testing.T) {
 		extra map[string]any
 	}{
 		{"manual_disable", map[string]any{"manual_disable": true}},
-		{"failover_disable", map[string]any{failoverDisableKey: true, failoverDisableModelKey: "glm-4.6"}},
+		// 退役前的失败探活标记：存量盘上文档可能仍带该键，本机制必须让路。
+		{"failover_disable", map[string]any{"failover_disable": true}},
+		// 11140 账号级永久封禁：凭据已被上游封死，本机制绝不能抢走归属。
+		{"failover_permanent", map[string]any{failoverPermanentKey: true}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

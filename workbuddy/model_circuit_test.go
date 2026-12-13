@@ -3,20 +3,18 @@
 // 历史：本文件曾覆盖独立熔断状态机（跨账号聚合、60 秒闸门、窗口清理），
 // 2026-10-20 重构为「11128 直接写账号×模型冷却」，2026-10-21 起改为双写：
 // 冷却阶梯（accountFailover）+ 盘上禁用（failover_disable），恢复只由 60 秒
-// 禁用探活决定，冷却探活已移除。因此这里的用例聚焦三件事：
+// 禁用探活决定，冷却探活已移除。
+//
+// 2026-12-13 退役写盘禁用与禁用探活后，「双写」变成「单写」：11128 只写
+// 账号×模型冷却阶梯，不再写盘禁用账号。这里的用例聚焦两件事：
 //  1. 判据边界（11128 / 11140 / 6004 不能混淆）；
-//  2. 命中后两侧都落：模型级冷却 + 账号写盘禁用；
-//  3. 探活成功一起解除、失败保持禁用且不写任何盘——这是取代熔断的那条闭环。
+//  2. 命中后只落模型级冷却，不牵连同账号其它模型、也不牵连其它账号。
 package main
 
 import (
-	"errors"
 	"strings"
 	"testing"
 )
-
-// errFakeProbeFailed 是探活失败的注入错误，用于验证保持禁用路径。
-var errFakeProbeFailed = errors.New("fake probe failed")
 
 // TestIsModelBlockedErrorClassifiesUpstreamRiskControl 验证风控错误分类边界：
 // 11128 是被拦截、11140 是账号级封禁、6004 是频率限制，三者必须区分开。
@@ -123,11 +121,11 @@ func TestNoteModelBlockedHitWritesModelCooldown(t *testing.T) {
 	}
 }
 
-// TestModelBlockedDualWritesCooldownAndDisable 验证一次 11128 命中的双写落点：
-// 既写账号×模型冷却（面板展示、写盘失败时的兜底排除），又把账号写盘禁用
-// （宿主真正会跳过的判据）。冷却探活已按用户裁定移除，恢复只由 10 分钟禁用探活
-// 决定，因此这里断言的是「两侧都落」，而不是「进入探活候选」。
-func TestModelBlockedDualWritesCooldownAndDisable(t *testing.T) {
+// TestModelBlockedOnlyCoolsHitModel 验证 11128 的唯一落点是模型级冷却：
+// 不得写盘禁用、不得记账号级冷却、不得牵连同账号其它模型与其它账号。
+//
+// 退役前这里断言「两侧都落」（冷却 + 写盘禁用）；退役写盘禁用后只剩冷却侧。
+func TestModelBlockedOnlyCoolsHitModel(t *testing.T) {
 	resetFailover(t)
 	h := newFailoverFakeHost(t)
 
@@ -141,115 +139,39 @@ func TestModelBlockedDualWritesCooldownAndDisable(t *testing.T) {
 		t.Fatal("命中 11128 应记账")
 	}
 	// 1. 冷却侧：模型维度只记到命中的那个模型，同账号其它模型没有冷却记录。
-	//    注意隔离只能看快照，不能用 isAuthModelCoolingDown——它先看账号级，
-	//    而本机制已把整个号禁用，所有模型都会被它判为不可用（用户裁定接受的
-	//    精度降级），那样断言不出「模型维度只记一个」这个事实。
 	if _, until, ok := authModelFailoverSnapshot(authA, model); !ok || until.IsZero() {
 		t.Fatal("缺少账号×模型级冷却记录")
 	}
 	if _, until, ok := authModelFailoverSnapshot(authA, "glm-5"); ok && !until.IsZero() {
 		t.Fatal("11128 只应给命中的模型记冷却，不应牵连同账号其它模型")
 	}
-	// 2. 禁用侧：盘上出现 disabled + 本机制标记 + 回放模型。
-	doc := h.docOf("idx-" + authA)
-	if doc["disabled"] != true {
-		t.Fatalf("11128 应同时禁用该账号（宿主唯一真判据）, doc=%v", doc)
+	// 2. 不得写盘禁用：11128 是模型级拦截，账号本身仍可服务其它模型。
+	if got := h.writeCount(); got != 0 {
+		t.Fatalf("11128 不得写盘, writes=%d", got)
 	}
-	if doc[failoverDisableKey] != true {
-		t.Fatalf("缺少本机制所有权标记: %v", doc[failoverDisableKey])
+	if doc := h.docOf("idx-" + authA); doc["disabled"] == true {
+		t.Fatalf("11128 不得写盘禁用该账号: %v", doc)
 	}
-	if doc[failoverDisableModelKey] != model {
-		t.Fatalf("回放模型应为被拦截的那个, got %v", doc[failoverDisableModelKey])
-	}
-	// 3. 热路径判据：本地排除集合同步登记，覆盖写盘到 watcher 生效的窗口。
-	if !isAccountCoolingDown(authA) {
-		t.Fatal("记账后该账号必须被路由判据跳过")
+	// 3. 不得记入账号级冷却：否则该号会从所有模型上被摘掉。
+	if count, _, ok := failoverStateSnapshot(authA); ok && count != 0 {
+		t.Fatalf("11128 不得记入账号级冷却, count=%d", count)
 	}
 	// 4. 跨账号隔离：别的账号既没被禁、也没在同模型上记冷却。
 	if isAccountCoolingDown("workbuddyai-auth-b") {
-		t.Fatal("11128 只应禁用命中账号，不应牵连其它账号")
+		t.Fatal("11128 只应冷却命中账号，不应牵连其它账号")
 	}
 	if isAuthModelCoolingDown("workbuddyai-auth-b", model) {
 		t.Fatal("11128 只应冷却命中账号，不应牵连其它账号的同模型")
 	}
 }
 
-// TestProbeSuccessClearsBothCooldownAndDisable 锁定双写的收口：禁用探活成功
-// 必须同时清掉盘上禁用与内存冷却。只解一边会得到「盘上可用、插件仍排除」的
-// 半恢复账号——宿主把请求路由过来，scheduler.pick 与同请求换号却仍跳过它。
-func TestProbeSuccessClearsBothCooldownAndDisable(t *testing.T) {
-	resetFailover(t)
-	h := newFailoverFakeHost(t)
-
-	const (
-		authA = "workbuddyai-auth-a"
-		model = "deepseek-v4.1-flash"
-	)
-	h.addAccount(authA, "idx-"+authA, nil)
-
-	noteModelBlockedHit(authA, model)
-	// 再加一次账号级失败，让账号级冷却也留着（探活不该只清模型维度）。
-	recordFailureScoped(authA, "", failureScopeAccount)
-	if !isAccountCoolingDown(authA) {
-		t.Fatal("前置条件不成立：应处于禁用+冷却")
-	}
-
-	failoverPingFn = func(*storedAuth, string) error { return nil }
-	if probed := runFailoverProbeTick(func(string) *storedAuth { return &storedAuth{} }); probed != 1 {
-		t.Fatalf("应探测 1 个禁用账号, got %d", probed)
-	}
-	if h.docOf("idx-" + authA)["disabled"] != false {
-		t.Fatal("探活成功应解除盘上禁用")
-	}
-	if isAccountCoolingDown(authA) {
-		t.Fatal("解除禁用必须同时清掉冷却，否则该号回来了也接不到流量")
-	}
-	if _, until, ok := authModelFailoverSnapshot(authA, model); ok && !until.IsZero() {
-		t.Fatal("模型维度冷却应随恢复一起清除")
-	}
-}
-
-// TestProbeFailureKeepsAccountDisabled 锁定探活失败侧：不写任何盘、保持禁用，
-// 并且绝不写 test_failed（该标签硬排除、永不自动过期）。
-func TestProbeFailureKeepsAccountDisabled(t *testing.T) {
-	resetFailover(t)
-	h := newFailoverFakeHost(t)
-
-	const (
-		authA = "workbuddyai-auth-a"
-		model = "deepseek-v4.1-flash"
-	)
-	h.addAccount(authA, "idx-"+authA, nil)
-	noteModelBlockedHit(authA, model)
-	writesAfterDisable := h.writeCount()
-
-	failoverPingFn = func(*storedAuth, string) error { return errFakeProbeFailed }
-	if probed := runFailoverProbeTick(func(string) *storedAuth { return &storedAuth{} }); probed != 1 {
-		t.Fatalf("应探测 1 个禁用账号, got %d", probed)
-	}
-	if h.writeCount() != writesAfterDisable {
-		t.Fatalf("探活失败不得写盘（会平白触发宿主 reload）, writes %d -> %d",
-			writesAfterDisable, h.writeCount())
-	}
-	if h.docOf("idx-" + authA)["disabled"] != true {
-		t.Fatal("探活失败应保持禁用，等下一轮")
-	}
-	if !isAccountCoolingDown(authA) {
-		t.Fatal("探活失败后仍应被路由判据跳过")
-	}
-	if isTestFailed(authA) {
-		t.Fatal("禁用探活失败绝不能写 test_failed 标签")
-	}
-}
-
-// TestAccountLevelFailureDualWritesCooldownAndDisable 验证双写不只对 11128 生效：
-// 账号级失败（401）同样既写冷却阶梯又写盘禁用。盘上记录的模型就是探活唯一的目标
-// ——虽然账号级故障与模型无关，但没有这个键就无法验证恢复，所以记账侧必须带上
-// 当时正在用的那个模型。
+// TestAccountLevelFailureOnlyCoolsInMemory 验证账号级失败（401）的唯一落点
+// 是内存冷却阶梯：不得写盘禁用、不得写 permanent 标记。
 //
 // [返回] 无；断言失败直接 t.Fatal。
 // 最近修改时间：2026-10-21；改动原因：新增，补齐账号级维度的双写覆盖。
-func TestAccountLevelFailureDualWritesCooldownAndDisable(t *testing.T) {
+// 最近修改时间：2026-12-13；改动原因：退役写盘禁用，断言改为「只写内存冷却」。
+func TestAccountLevelFailureOnlyCoolsInMemory(t *testing.T) {
 	resetFailover(t)
 	h := newFailoverFakeHost(t)
 
@@ -263,25 +185,27 @@ func TestAccountLevelFailureDualWritesCooldownAndDisable(t *testing.T) {
 	if !ok || count != 1 || until.IsZero() {
 		t.Fatalf("冷却侧未落: count=%d until=%v ok=%v", count, until, ok)
 	}
-	doc := h.docOf("idx-" + authA)
-	if doc["disabled"] != true || doc[failoverDisableKey] != true {
-		t.Fatalf("禁用侧未落: %v", doc)
+	if got := h.writeCount(); got != 0 {
+		t.Fatalf("账号级失败不得写盘, writes=%d", got)
 	}
-	if doc[failoverDisableModelKey] != "glm-4.6" {
-		t.Fatalf("优先回放模型应为记账时的模型, got %v", doc[failoverDisableModelKey])
+	if doc := h.docOf("idx-" + authA); doc["disabled"] == true {
+		t.Fatalf("账号级失败不得写盘禁用: %v", doc)
+	}
+	if failoverStateIsPermanent(authA) {
+		t.Fatal("普通 401 不得标记为永久封禁")
 	}
 	if !isAccountCoolingDown(authA) {
 		t.Fatal("账号级失败后该号必须被路由判据跳过")
 	}
 }
 
-// TestRepeatedFailuresDoNotRewriteDisk 锁定双写下的失败风暴成本：同一号在一个
-// 故障生命周期内只写一次盘，后续失败只递增冷却阶梯。否则上游抖动会让宿主
-// watcher 被反复触发 reload，并把 RPC 塞进每个请求。
+// TestRepeatedFailuresDoNotTouchDisk 锁定失败风暴的成本：同一号在一个
+// 故障生命周期内只写内存冷却，不触发任何磁盘 IO。
 //
 // [返回] 无；断言失败直接 t.Fatal。
 // 最近修改时间：2026-10-21；改动原因：新增，锁定禁用写盘的 RPC 短路。
-func TestRepeatedFailuresDoNotRewriteDisk(t *testing.T) {
+// 最近修改时间：2026-12-13；改动原因：退役写盘禁用，断言改为「完全不写盘」。
+func TestRepeatedFailuresDoNotTouchDisk(t *testing.T) {
 	resetFailover(t)
 	h := newFailoverFakeHost(t)
 
@@ -293,8 +217,8 @@ func TestRepeatedFailuresDoNotRewriteDisk(t *testing.T) {
 			t.Fatalf("第 %d 次失败应记账", i)
 		}
 	}
-	if got := h.writeCount(); got != 1 {
-		t.Fatalf("3 次连续失败应只写盘 1 次, got %d", got)
+	if got := h.writeCount(); got != 0 {
+		t.Fatalf("连续失败不得写盘, got %d", got)
 	}
 	count, _, ok := failoverStateSnapshot(authA)
 	if !ok || count != 3 {

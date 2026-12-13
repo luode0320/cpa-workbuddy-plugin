@@ -42,29 +42,45 @@ type wbAccount struct {
 	FailCount int   `json:"fail_count,omitempty"`
 	Cooling   bool  `json:"cooling,omitempty"`
 	CoolUntil int64 `json:"cool_until,omitempty"` // cooldown deadline (unix secs); 0 = not cooling
-	// 双写下的禁用侧：盘上的 failover_disable 标记才是恢复的唯一通道，冷却到期
-	// 不会让账号回来，所以面板必须把它和冷却分开显示。
-	FailoverDisabled bool   `json:"failover_disabled,omitempty"`
-	FailoverModel    string `json:"failover_model,omitempty"` // 探活回放的模型（唯一目标）
-	// FailoverUnconfirmed 表示盘上写着禁用但宿主列表仍为 enabled——写盘尚未被
-	// 宿主吸收，这个号此刻仍会被路由。它是「显示与实际不符」的唯一在线判据。
-	FailoverUnconfirmed bool `json:"failover_unconfirmed,omitempty"`
+	// CoolingModels 列出该账号当前处于「账号×模型级」冷却的模型（模型名 + 剩余秒数）。
+	//
+	// 2026-12-13 退役写盘禁用后，失败处置只剩内存冷却阶梯，原先的
+	// failover_disabled / failover_model / failover_unconfirmed 三个字段
+	// 随那条链路整体退役：账号不再被宿主摘除，冷却到期即自动回路由，
+	// 因此不存在「盘上写着禁用、宿主仍在路由」这种需要单独暴露的分叉态。
+	//
+	// 账号级冷却用 Cooling / CoolUntil 表达；模型级冷却按清单表达——
+	// 它只挡该账号的那一个模型，折叠成布尔值会让用户以为整个账号不可用。
+	CoolingModels []cooldownModelEntry `json:"cooling_models,omitempty"`
+	// Permanent 表示该账号被上游 11140 账号级永久封禁（凭据已被封死）。
+	// 它不是冷却：冷却到期自动恢复，永久封禁永不自动恢复，只能人工清除。
+	Permanent bool `json:"permanent,omitempty"`
+	// PermanentModel 是触发永久封禁的上游模型名，供面板与人工诊断。
+	PermanentModel string `json:"permanent_model,omitempty"`
+	// OrphanDisable 表示该账号盘上 disabled:true 但不带任何归属标记。
+	//
+	// 归属标记指明「是谁禁的」：manual_disable（用户意图）、
+	// exhausted_disable（额度耗尽）、low_credit_disable（积分分级）、
+	// failover_permanent（本机制的永久封禁）。三者都没有却仍是 disabled:true，
+	// 说明是历史遗留的孤儿态——归属已丢失，无法判断该不该自动恢复。
+	//
+	// 插件侧绝不自动启用孤儿账号：盲目启用可能踩中用户手动禁用。
+	// 只在面板暴露提示，交人工决策。
+	OrphanDisable bool `json:"orphan_disable,omitempty"`
 	// SlowCoolingModels 列出该账号当前因「显著慢于同池同模型水平」而冷却的模型。
 	// 慢速冷却按「账号×模型」生效，不是账号整体停用，因此这里必须是清单而非布尔值。
 	SlowCoolingModels []string `json:"slow_cooling_models,omitempty"`
 }
 
-// failoverUnconfirmed 判定「盘上说已禁用、宿主仍在路由」这一不一致状态。
+// cooldownModelEntry 是一条模型级冷却记录：模型名 + 剩余秒数。
 //
-// 抽成纯函数是为了可测：buildDashboardEx 没有宿主 seam（它直接调 hostAuthList /
-// hostAuthGetBundle），整函数无法在 cgo-shim 下单测，而这个判据恰好是面板文案
-// 分叉的唯一来源，必须能被变异验证覆盖。
-//
-// [参数] diskDisabled：盘上带本机制标记且 disabled；hostDisabled：宿主列表的 disabled。
-// [返回] true 表示写盘尚未被宿主吸收。
-// 最近修改时间：2026-10-25；改动原因：新增，暴露写盘与宿主状态的分叉。
-func failoverUnconfirmed(diskDisabled, hostDisabled bool) bool {
-	return diskDisabled && !hostDisabled
+// 与 doubao 的 cooldownScopeSnapshot 同构：面板要展示「冷却中 · <模型> · <剩余>s」，
+// 只给模型名不给剩余秒数，用户无法判断还要等多久。
+type cooldownModelEntry struct {
+	// Model 是处于冷却的归一化上游模型名。
+	Model string `json:"model"`
+	// Seconds 是剩余冷却秒数。
+	Seconds int64 `json:"seconds"`
 }
 
 // credits/checkin/plan fields are left empty — the panel renders skeletons
@@ -146,19 +162,20 @@ func buildDashboardEx(force, fetchCredits bool) map[string]any {
 			if phys != nil {
 				acct.Disabled = phys.Disabled
 				acct.TestFailed = parseTestFailedFromAuthJSON(phys.JSON)
-				// 禁用原因读盘：本机制的内存集合在插件热重载后为空，只靠它会让
-				// 盘上仍 disabled 的号在面板里分不清是「探活中」还是人工禁用。
-				// 只在盘上确实 disabled 时才认这个标记——宿主 UI 手工启用会把
-				// disabled 改回 false 但保留自定义元数据，此时不该显示禁用徽章。
-				if doc := parseFailoverAuthDoc(phys.JSON); doc.failoverDisable && doc.disabled {
-					acct.FailoverDisabled = true
-					acct.FailoverModel = doc.failoverModel
+				// 永久封禁读盘：11140 是凭据被上游封死的硬事实，盘上带标记就该显示。
+				// 它与「disabled」无关——人工启用不会让被封凭据恢复，取 A 语义下
+				// 插件侧排除仍然保留，直到用户在面板显式清除标记。
+				doc := parseFailoverAuthDoc(phys.JSON)
+				if doc.permanent {
+					acct.Permanent = true
 				}
-				// 宿主是否真按这次禁用停掉了路由，只有宿主列表说得准：盘上写着
-				// disabled:true 而宿主仍 enabled，说明写盘尚未被吸收（宿主每次请求
-				// 结束都用内存 Metadata 重建文件，标记与 disabled 都可能被覆盖）。
-				// 把不一致暴露出来，避免面板显示「已禁用」而实际仍在吃流量。
-				acct.FailoverUnconfirmed = failoverUnconfirmed(acct.FailoverDisabled, f.Disabled)
+				// 孤儿禁用：盘上 disabled:true 但不带任何归属标记。
+				// 归属（谁禁的）一旦丢失，就无法判断该不该自动恢复——
+				// 盲目启用可能踩中用户的手动禁用。插件侧只暴露提示，不自动启用。
+				if acct.Disabled && !doc.manualDisable && !doc.exhaustedDisable &&
+					!doc.lowCreditDisable && !doc.permanent {
+					acct.OrphanDisable = true
+				}
 				if phys.Name != "" {
 					acct.Name = phys.Name
 				}
@@ -302,11 +319,15 @@ func buildDashboardEx(force, fetchCredits bool) map[string]any {
 				out[i].CoolUntil = until.Unix()
 			}
 		}
-		// 禁用侧补漏：行构建读到的物理文件可能早于本次禁用落盘（写盘到 watcher
-		// 生效的毫秒级窗口），此时盘上还没有标记但内存已登记，仍要显示「禁用探活中」。
-		if !out[i].FailoverDisabled && isFailoverDisabledLocal(out[i].AuthID) {
-			out[i].FailoverDisabled = true
-			out[i].FailoverModel = failoverProbeModelFor(out[i].AuthID)
+		// 模型级冷却清单：账号级冷却已由 Cooling/CoolUntil 表达，这里补的是
+		// 「只有某几个模型在冷却」的那部分。只列真正在冷却中的模型，
+		// 已到期的模型不列——列出来会让用户以为号还有问题。
+		out[i].CoolingModels = coolingModelsFor(out[i].AuthID, time.Now())
+		// 永久封禁：内存集合是热路径真相源（sidecar 已由启动载入同步进来），
+		// 盘上标记只作交叉核对。取 A 语义下人工启用不解除这里的排除。
+		if isPermanentBanned(out[i].AuthID) {
+			out[i].Permanent = true
+			out[i].PermanentModel = permanentBanModel(out[i].AuthID)
 		}
 		// 慢速冷却按账号×模型生效：只列出该号当前判慢的模型，不影响该号
 		// 在其它模型上的可用性，因此不能折叠成一个布尔徽章。

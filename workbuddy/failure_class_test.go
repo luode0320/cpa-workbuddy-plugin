@@ -240,8 +240,8 @@ func TestQueueFullNotCounted(t *testing.T) {
 		if scope.recordsCooldown() {
 			t.Fatalf("渠道满载不得记账 body=%q", body)
 		}
-		if scope.disablesAccount() {
-			t.Fatalf("渠道满载不得写盘禁用 body=%q", body)
+		if scope.accountLevelScope() {
+			t.Fatalf("渠道满载不得记入账号级冷却 body=%q", body)
 		}
 	}
 }
@@ -264,8 +264,8 @@ func TestModelRateLimitDoesNotDisable(t *testing.T) {
 		if !scope.recordsCooldown() {
 			t.Fatalf("模型级限流必须冷却该模型 body=%q", body)
 		}
-		if scope.disablesAccount() {
-			t.Fatalf("模型级限流不得写盘禁用 body=%q", body)
+		if scope.accountLevelScope() {
+			t.Fatalf("模型级限流不得记入账号级冷却 body=%q", body)
 		}
 	}
 }
@@ -332,25 +332,25 @@ func TestFailureScopeRecordAndDisableMatrix(t *testing.T) {
 	cases := []struct {
 		scope        failureScope
 		wantCooldown bool
-		wantDisable  bool
+		wantAccount  bool
 	}{
 		// 不冷却：请求形状问题换号同样失败。
 		{failureScopeNone, false, false},
-		// 账号级：冷却 + 禁用，两者都要。
+		// 账号级：记账号级冷却阶梯（所有模型让位）。
 		{failureScopeAccount, true, true},
-		// 账号×模型拦截（11128）：冷却该模型并禁用账号（探活按模型回放）。
-		{failureScopeAuthModel, true, true},
-		// 模型级限流（6004）：冷却模型，但账号健康，不得禁用。
+		// 账号×模型拦截（11128）：只给命中的那个模型记冷却。
+		{failureScopeAuthModel, true, false},
+		// 模型级限流（6004）：只记模型级，账号健康。
 		{failureScopeModelRateLimit, true, false},
-		// 渠道满载（6021）：既不冷却也不禁用，罚号只会放大拥堵。
+		// 渠道满载（6021）：既不冷却也不罚号，罚号只会放大拥堵。
 		{failureScopeUpstreamBusy, false, false},
 	}
 	for _, tc := range cases {
 		if got := tc.scope.recordsCooldown(); got != tc.wantCooldown {
 			t.Fatalf("%v.recordsCooldown() = %v, want %v", tc.scope, got, tc.wantCooldown)
 		}
-		if got := tc.scope.disablesAccount(); got != tc.wantDisable {
-			t.Fatalf("%v.disablesAccount() = %v, want %v", tc.scope, got, tc.wantDisable)
+		if got := tc.scope.accountLevelScope(); got != tc.wantAccount {
+			t.Fatalf("%v.accountLevelScope() = %v, want %v", tc.scope, got, tc.wantAccount)
 		}
 	}
 }

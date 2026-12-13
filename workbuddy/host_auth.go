@@ -73,10 +73,27 @@ func hostAuthGet(authIndex string) (*storedAuth, error) {
 	return parseStored(phys.JSON)
 }
 
+// hostAuthGetBundlePhysicalFn 是「读凭据 + 物理文档」这条链路的包级测试接缝。
+//
+// 与 hostAuthListFn / hostAuthGetFn 同形态：生产走真实实现，单测替换为内存
+// 假宿主。单独设这一条而不是复用 hostAuthGetFn，是因为 hostAuthGetFn 只返回
+// *storedAuth，而换号链路同时需要物理文档（路径、原始 JSON）。
+//
+// 最近修改时间：2026-12-13；改动原因：新增，补齐换号链路的测试接缝。
+var hostAuthGetBundlePhysicalFn = hostAuthGetPhysical
+
 // hostAuthGetBundle is one host.auth.get for both storage and physical metadata
 // (avoids the previous double-RPC in dashboard: get + getPhysical).
+//
+// 走注入点而不是直接调 hostAuthGetPhysical：换号（failover_retry.go）是流式
+// 前置冷却拦截的关键环节，必须能在单测里用假宿主驱动整条换号链路——假宿主
+// 的物理文档不在宿主 RPC 后面，直连 hostAuthGetPhysical 只会拿到读取失败。
+//
+// [参数] authIndex：宿主 auth_index。
+// [返回] 凭据快照、物理文档与错误。
+// 最近修改时间：2026-12-13；改动原因：补齐换号链路的测试接缝。
 func hostAuthGetBundle(authIndex string) (*storedAuth, *hostAuthPhysical, error) {
-	phys, err := hostAuthGetPhysical(authIndex)
+	phys, err := hostAuthGetBundlePhysicalFn(authIndex)
 	if err != nil {
 		return nil, nil, err
 	}

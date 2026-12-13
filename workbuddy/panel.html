@@ -449,14 +449,16 @@ function progressHTML(c, a){
       statSegments.push(`<span class="pb-segment cooling-text" data-cool-until="${Number(a.cool_until)||0}" data-cool-count="${Number(a.fail_count)||0}">冷却 ${Math.max(0,(Number(a.cool_until)||0)-Math.floor(Date.now()/1000))}s</span>`);
     }
   }
-  // 双写下的禁用侧才是恢复通道：冷却到期不会让号回来，只有 10 分钟探活探通才解除。
-  // 所以两个段同时显示，避免用户把冷却倒计时误读成「多少秒后自动恢复」。
-  if(a&&a.failover_disabled){
-    // failover_unconfirmed：盘上写了禁用但宿主列表仍是 enabled，说明这次写盘
-    // 还没被宿主吸收，账号此刻仍在接流量。必须如实区分，否则用户会以为它已下线。
-    const pending=!!a.failover_unconfirmed;
-    const tail=pending?"（写盘未生效·仍在接流量）":"（10 分钟探活中）";
-    statSegments.push(`<span class="pb-segment" style="color:var(--warn)">失败禁用${a.failover_model?" · "+esc(a.failover_model):""}${tail}</span>`);
+  // 模型级冷却：账号×模型维度只挡那一个模型，账号整体仍可用，
+  // 因此必须逐模型列出剩余秒数，不能折叠成「整个号禁用」的观感。
+  if(a&&Array.isArray(a.cooling_models)&&a.cooling_models.length){
+    const segs=a.cooling_models.map(m=>`${esc(m.model)} · ${Math.max(0,Number(m.seconds)||0)}s`);
+    statSegments.push(`<span class="pb-segment" style="color:var(--warn)">冷却中 · ${segs.join("，")}</span>`);
+  }
+  // 永久封禁（11140）：凭据已被上游封死，永不自动恢复，只能人工清除标记。
+  // 与冷却必须视觉区分——冷却会自己好，永久封禁不会。
+  if(a&&a.permanent){
+    statSegments.push(`<span class="pb-segment" style="color:var(--err)">永久封禁${a.permanent_model?" · "+esc(a.permanent_model):""}</span>`);
   }
   if(isAccountLowCredits(a)){
     statSegments.push(`<span class="pb-segment" style="color:var(--warn)">保活(&lt;${minRoutableCredits})</span>`);
@@ -491,6 +493,7 @@ function bindCardActions(root){
       else if(act==="test") openTestModal(idx);
       else if(act==="unfreeze") unfreezeOne(idx, ev.currentTarget);
       else if(act==="growth") growthOne(idx, ev.currentTarget);
+      else if(act==="clearPermanent") clearPermanentMark(idx, ev.currentTarget);
       else if(act==="delete") openDeleteModal(idx);
     });
   });
@@ -555,14 +558,21 @@ function card(a){
   const lowCredits=isAccountLowCredits(a);
   const lowCreditsBadge=lowCredits?`<span class="badge low-credits" title="剩余额度低于保活线(${minRoutableCredits})，仍可路由但排在健康号之后">保活</span>`:"";
   const badges=testFailedBadge+(exhausted?`<span class="badge exhausted">耗尽</span>`:lowCreditsBadge)+regionBadge+`<span class="badge ${plan}">${esc(a.plan||"-")}</span>`;
-  return `<div class="card${selected?" selected":""}" data-region="${region}" data-auth="${esc(a.auth_index)}" data-test="${a.test_failed?"1":"0"}" data-low="${lowCredits?"1":"0"}" data-failed="${((Number(a.failed)||0)>0||(Number(a.fail_count)||0)>0||a.failover_disabled)?"1":"0"}">
+  // 永久封禁（11140）：取 A 语义下插件侧永不自动解除，必须给人工兜底入口。
+  // 按钮只在被永久封禁时出现，避免给正常账号增加噪音。
+  const clearPermBtn=a.permanent?`<button class="sec" data-action="clearPermanent" data-auth-index="${esc(a.auth_index)}" title="清除该账号的永久封禁标记（仅当上游已解封或换了新凭据）">清除封禁标记</button>`:"";
+  // 孤儿禁用：盘上 disabled:true 却没有任何归属标记，说明「谁禁的」已丢失。
+  // 插件侧绝不自动启用（可能踩中用户手动禁用），只提示人工核查。
+  const orphanHint=a.orphan_disable?`<div class="row"><span class="k">孤儿禁用</span><span class="v warn">盘上已禁用但无归属标记（人工/额度耗尽/积分分级/永久封禁均无），插件不会自动启用，请人工核查上游状态后处理</span></div>`:"";
+  return `<div class="card${selected?" selected":""}" data-region="${region}" data-auth="${esc(a.auth_index)}" data-test="${a.test_failed?"1":"0"}" data-low="${lowCredits?"1":"0"}" data-failed="${((Number(a.failed)||0)>0||(Number(a.fail_count)||0)>0||a.permanent)?"1":"0"}">
   <h2>${esc(a.nickname||a.label||a.name)} <span style="display:flex;gap:6px;align-items:center">${badges}<button type="button" class="card-del" data-action="delete" data-auth-index="${esc(a.auth_index)}" title="删除账号（需二次确认）" aria-label="删除账号">×</button></span></h2>
   <div class="uid">${esc(a.uid||"")} · ${esc(a.name||"")}</div>
   ${a.created_at?`<div class="uid">创建 ${esc(fmtCST(a.created_at))}</div>`:''}
   ${a.expires_at?`<div class="uid">授权到期 ${esc(fmtCST(a.expires_at))}</div>`:''}
   ${progressHTML(cr,a)}
   ${a.error?`<div class="row"><span class="k">错误</span><span class="v err">${esc(a.error)}</span></div>`:""}
-  <div class="actions">${refreshBtn}${actionHTML}${growthBtn}<button class="sec" data-action="test" data-auth-index="${esc(a.auth_index)}" title="测试账号活跃并发送一次推理请求">测试</button></div>
+  <div class="actions">${refreshBtn}${actionHTML}${growthBtn}<button class="sec" data-action="test" data-auth-index="${esc(a.auth_index)}" title="测试账号活跃并发送一次推理请求">测试</button>${clearPermBtn}</div>
+  ${orphanHint}
   ${isGlobal?"":`<div class="growth-line" data-growth-summary="${esc(a.auth_index)}"></div>`}
   </div>`;
 }
@@ -802,7 +812,7 @@ function updateFilterCounts(accounts){
     if(isAccountExhausted(a)) ex++;
     if(a.test_failed) test++;
     // 失败 = 累计失败 > 0 / 连败中（fail_count > 0）/ 被失败禁用（盘上标记，重启后仍在）
-    if((Number(a.failed)||0)>0||(Number(a.fail_count)||0)>0||a.failover_disabled) fail++;
+    if((Number(a.failed)||0)>0||(Number(a.fail_count)||0)>0||a.permanent) fail++;
     // 可用 = 未打「测试」标签 / 未耗尽 / 未低额保护
     const isUnavailable=!!a.test_failed||isAccountExhausted(a)||isAccountLowCredits(a);
     if(!isUnavailable) ava++;
@@ -835,7 +845,7 @@ function accountsForFilter(accounts){
     return list.filter(a=>!!a.test_failed);
   }
   if(currentFilter==="failed"){
-    return list.filter(a=>(Number(a.failed)||0)>0||(Number(a.fail_count)||0)>0||a.failover_disabled);
+    return list.filter(a=>(Number(a.failed)||0)>0||(Number(a.fail_count)||0)>0||a.permanent);
   }
   return list.filter(a=>(a.region||"cn")===currentFilter);
 }
@@ -1267,6 +1277,26 @@ async function unfreezeOne(idx, btn){
     await load();
   }catch(e){
     toast("解除冻结失败","err",e.message||String(e));
+    busy(btn,false);
+  }
+}
+// clearPermanentMark 清除某账号的永久封禁标记（11140）。
+//
+// 取 A 语义下永久封禁永不自动解除——凭据被上游封死，人工启用也不会让它
+// 恢复。面板提供这个入口作为人工兜底：上游已解封、或换了新凭据后，
+// 用户手动清掉标记让账号重新参与路由。
+//
+// 后端会同时清内存集合、sidecar 条目与 auth 文档顶层键，三处缺一不可：
+// 只清内存会让插件重启后复活；只清文档会被宿主回存带回来。
+async function clearPermanentMark(idx, btn){
+  busy(btn,true);
+  try{
+    const d=await api("/permanent/clear",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({auth_index:idx})});
+    if(d.error){toast("清除永久封禁标记失败","err",d.error);busy(btn,false);return;}
+    toast("已清除永久封禁标记","ok",d.auth_id||idx);
+    await load();
+  }catch(e){
+    toast("清除永久封禁标记失败","err",e.message||String(e));
     busy(btn,false);
   }
 }

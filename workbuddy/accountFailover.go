@@ -1,11 +1,15 @@
 // accountFailover.go 实现按账号的阶梯冷却路由排除。
 //
-// 双写（2026-10-21 用户裁定）：一次失败同时写本文件的内存阶梯冷却与
-// failover_disable.go 的盘上禁用。两者的分工不是冗余：
-//   - 禁用是唯一能被宿主选择器看见的状态，真正把号从路由里摘掉，恢复只由
-//     10 分钟禁用探活决定（不再有任何「冷却到期自动回池」的通道）；
-//   - 冷却负责禁用覆盖不到的两段——写盘到 watcher 生效之间的毫秒级窗口，
-//     以及写盘失败（宿主 RPC 不通、auth_index 解析不到）时唯一的排除手段。
+// 纯内存冷却模型（2026-12-13 用户裁定）：一次失败只写本文件的内存阶梯冷却，
+// 不写盘、不写 DB。冷却到期账号自动回路由，不依赖任何后台循环或探活。
+//
+// 此前这里是「双写」：一次失败同时写内存阶梯冷却与 failover_disable.go 的盘上
+// 禁用。盘上禁用是把号从宿主路由里彻底摘掉，恢复只由 10 分钟禁用探活决定。
+// 这条链路已整体退役，原因有二：
+//   1. 结构性单点：账号能否回到路由唯一依赖「禁用探活循环跑一轮且探通」。该循环
+//      在 2026-12-12 16:51 因热重载退出后未再恢复，5 个账号卡在禁用态 1~2 天。
+//   2. 容量归零风险：写盘禁用摘除的是宿主选择器真正看得见的状态，一次上游抖动
+//      叠加「连续失败门限」也可能把整池健康号逐个摘光。
 //
 // 冷却探活（原 cooldown_probe.go）已按用户裁定移除：到期前不再主动回放，
 // 阶梯只按时间衰减，面板「失败N次/冷却」继续如实展示。
@@ -24,11 +28,17 @@
 // 文件、不写 DB，进程重启即清空。可通过插件配置 `account_failover: false`
 // 整体关闭该机制。
 //
+// 唯一的例外是账号级永久封禁（上游 11140），它不是「冷却」而是「永不自动
+// 恢复」的硬状态，由 permanent_ban.go 承担判据与持久化。
+//
 // 最近修改时间：2026-10-28；改动原因：阶梯基数由 60s 调整为 10 分钟、上限由 10 分钟调整为 60 分钟（封顶档 6）。
+// 最近修改时间：2026-12-13；改动原因：退役写盘禁用与禁用探活，改为纯内存冷却模型。
 package main
 
 import (
+	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -49,39 +59,11 @@ const failoverCooldownLadderCap = int(failoverCooldownMax / failoverCooldownBase
 // are swept from memory. Aligned with the session-binding pruner.
 const failoverPruneInterval = 5 * time.Minute
 
-// defaultFailoverDisableMinCount 是写盘禁用的默认连续失败门限。
-//
-// 为什么不设 1：写盘禁用会把这个账号从宿主路由里彻底摘掉，恢复只能靠
-// 10 分钟探活。高峰期一次上游抖动就禁用，会把整池健康号逐个摘光
-// （2026-10-29 事故：主力快号单次 429 后被禁 8 小时零探活）。
-// 取 3 与阶梯冷却的第 3 档对齐：前两次失败只走内存冷却（数分钟内自愈），
-// 连续第 3 次才认定这个号真的坏了。
-const defaultFailoverDisableMinCount = 3
-
-// defaultFailoverDisableEnabled 是「失败即写盘禁用」链路的默认开关值。
-//
-// 默认关闭：写盘禁用会把账号从宿主路由里彻底摘掉，恢复只能靠 10 分钟一轮的
-// 禁用探活，代价是账号在禁用期间完全不出流量、探活本身还要烧上游额度。
-// 关闭后失败只走内存阶梯冷却，数分钟内自愈，账号始终留在池子里。
-// 需要「坏了就摘掉」的部署可显式配置 failover_disable_enabled: true 打开。
-const defaultFailoverDisableEnabled = false
-
 var (
 	// failoverEnabled gates the whole mechanism. Default true; set false via
 	// plugin config account_failover: false to restore pre-failover behavior.
 	failoverEnabled   = true
 	failoverEnabledMu sync.RWMutex
-
-	// failoverDisableEnabled 是「失败即写盘禁用」这条链路的总开关。
-	// 默认 false：失败只走内存阶梯冷却，绝不把账号从宿主路由里摘掉。
-	// 显式配置 failover_disable_enabled: true 才恢复写盘禁用（及配套禁用探活）。
-	failoverDisableEnabled   = defaultFailoverDisableEnabled
-	failoverDisableEnabledMu sync.RWMutex
-
-	// failoverDisableMinCount 是写盘禁用前置的连续失败次数门限。
-	// 填 1 等价于恢复修复前行为（首次失败即禁用）。
-	failoverDisableMinCount   = defaultFailoverDisableMinCount
-	failoverDisableMinCountMu sync.RWMutex
 
 	// failoverMu guards failoverStates.
 	failoverMu     sync.Mutex
@@ -131,54 +113,6 @@ func setFailoverEnabled(on bool) {
 	failoverEnabledMu.Lock()
 	failoverEnabled = on
 	failoverEnabledMu.Unlock()
-}
-
-// failoverDisableActive 报告「失败即写盘禁用」链路是否开启。
-//
-// 与 failoverActive 正交：后者控整个冷却机制（内存阶梯 + 写盘禁用），本函数
-// 只控写盘禁用这一半。默认关闭意味着失败仅记内存冷却、数分钟内自愈，账号
-// 不会被摘出宿主路由，也就不需要禁用探活把它捞回来。
-//
-// [返回] true 表示允许写盘禁用。
-// 最近修改时间：2026-11-25；改动原因：新增，按用户要求默认关闭「一次失败就禁用」。
-func failoverDisableActive() bool {
-	failoverDisableEnabledMu.RLock()
-	defer failoverDisableEnabledMu.RUnlock()
-	return failoverDisableEnabled
-}
-
-// setFailoverDisableEnabled 开关「失败即写盘禁用」链路（配置 / 测试）。
-// [参数] on：true 允许写盘禁用，false 只走内存冷却。
-// 最近修改时间：2026-11-25；改动原因：新增。
-func setFailoverDisableEnabled(on bool) {
-	failoverDisableEnabledMu.Lock()
-	failoverDisableEnabled = on
-	failoverDisableEnabledMu.Unlock()
-}
-
-// failoverDisableThreshold 返回当前生效的写盘禁用门限。
-// [返回] 连续失败次数门限，最小为 1。
-// 最近修改时间：2026-10-31；改动原因：新增，供记账落点与单测读取。
-func failoverDisableThreshold() int {
-	failoverDisableMinCountMu.RLock()
-	defer failoverDisableMinCountMu.RUnlock()
-	if failoverDisableMinCount < 1 {
-		return 1
-	}
-	return failoverDisableMinCount
-}
-
-// setFailoverDisableMinCount 设置写盘禁用门限（配置 / 测试）。
-// 传入非正数时回落到 1，等价于「首次失败即禁用」的历史行为。
-// [参数] n：连续失败次数门限。
-// 最近修改时间：2026-10-31；改动原因：新增。
-func setFailoverDisableMinCount(n int) {
-	if n < 1 {
-		n = 1
-	}
-	failoverDisableMinCountMu.Lock()
-	failoverDisableMinCount = n
-	failoverDisableMinCountMu.Unlock()
 }
 
 // failoverCooldownFor 返回第 count 次连续失败对应的阶梯冷却时长。
@@ -388,102 +322,42 @@ func recordSSEErrorFailureForModel(authID, model, body string) bool {
 	return recordFailureScoped(authID, model, scope)
 }
 
-// recordFailureScoped 是失败记账的唯一落点：先写内存阶梯冷却，再写盘禁用。
+// recordFailureScoped 是失败记账的唯一落点：只写内存阶梯冷却。
 // 调用方必须已完成分类与开关判定。
 //
-// 两个动作的顺序与解耦都有讲究：
-//   - 冷却先写。禁用要发宿主 RPC，可能慢、可能失败；先落内存判据才能保证
-//     「记账成功但写盘失败」时该号仍然被插件自己排除。
-//   - 禁用写在锁外。宿主 RPC 占住 failoverMu 会把每次记账串成全局瓶颈。
-//   - 返回值只表达「这次失败是否计入冷却」，不表达禁用是否写成功——否则
-//     分类单测会被宿主可用性与磁盘绑架。
+// 2026-12-13 退役写盘禁用后，这里不再有任何落盘副作用：失败只进入内存冷却阶梯，
+// 冷却到期自动回路由。写盘禁用（disabled:true）与配套的禁用探活已整体退役——
+// 那条链路的恢复唯一依赖「10 分钟一轮的禁用探活循环」，该循环一旦随热重载退出，
+// 账号就会永久失联（2026-12-12 生产实证：5 个账号卡在禁用态 1~2 天）。
 //
-// 是否写盘禁用由两个条件共同决定（2026-10-31 起）：
-//   - scope.disablesAccount()：模型级限流（6004）与渠道满载（6021）都不禁用——
-//     前者说明账号健康、只是该模型限流，后者根本不是账号问题；
-//   - 连续失败次数已达 failoverDisableMinCount：单次抖动只走内存冷却
-//     （数分钟内自愈），连续失败才认定该号真的坏了。
-//
-// 两条都是刻意的保守化：禁用是「把号从宿主路由里彻底摘掉」，恢复只能靠
-// 10 分钟探活。高峰期一次抖动就禁用，会把整池健康号逐个摘光并放大拥堵。
+// 保留 scope 维度不变：分类仍然决定「冷却账号整体」还是「只冷却该模型」，
+// 这正是冷却语义的核心，分类逻辑与阶梯参数一字未改。
 //
 // [参数] authID：账号唯一标识；model：已归一化的上游模型名，可为空；
 // scope：记账维度。
 // [返回] true 表示已写入；不记账的维度返回 false。
 // 最近修改时间：2026-10-21；改动原因：失败双写——冷却阶梯 + 盘上禁用。
 // 最近修改时间：2026-10-31；改动原因：按分类决定是否写盘禁用，并加连续失败门限。
-// recordFailureScoped 是不掌握原始 status/body 的记账入口。
-//
-// 目前唯一的调用方是 11128 模型拦截点（noteModelBlockedHit）：那是确定性失败，
-// 同一个号上必然重演，因此不做门限判定、直接写盘禁用。需要按瞬时/确定性区分
-// 门限的调用方必须走 recordFailureScopedWithCause。
-//
-// [参数] authID：账号唯一标识；model：已归一化的上游模型名；scope：记账维度。
-// [返回] true 表示已写入；不记账的维度返回 false。
-// 最近修改时间：2026-10-31；改动原因：拆出带原因版本后，本函数保留确定性失败语义。
+// 最近修改时间：2026-12-13；改动原因：退役写盘禁用，只保留内存冷却阶梯。
 func recordFailureScoped(authID, model string, scope failureScope) bool {
-	if !recordCooldownScoped(authID, model, scope) {
-		return false
-	}
-	if scope.disablesAccount() {
-		disableAccountForFailover(authID, model)
-	}
-	return true
+	return recordCooldownScoped(authID, model, scope)
 }
 
 // recordFailureScopedWithCause 在 recordFailureScoped 基础上带上本次失败的原始
-// status/body，供写盘禁用门限区分「瞬时抖动」与「确定性故障」。
+// status/body。
+//
+// 保留 status/body 参数是为了不改动调用方签名：它过去供写盘禁用门限区分
+// 「瞬时抖动」与「确定性故障」，该门限已随写盘禁用退役，参数现仅作透传。
 //
 // [参数] authID：账号唯一标识；model：已归一化的上游模型名；scope：记账维度；
 // status/body：本次失败原始信息，未知时传 0/""。
 // [返回] true 表示已写入；不记账的维度返回 false。
 // 最近修改时间：2026-10-31；改动原因：新增，把失败原因透传给门限判定。
+// 最近修改时间：2026-12-13；改动原因：退役写盘禁用门限，参数降级为透传。
 func recordFailureScopedWithCause(authID, model string, scope failureScope, status int, body string) bool {
-	if !recordCooldownScoped(authID, model, scope) {
-		return false
-	}
-	if scope.disablesAccount() && failureCountReachedDisableThreshold(authID, model, scope, status, body) {
-		disableAccountForFailover(authID, model)
-	}
-	return true
-}
-
-// failureCountReachedDisableThreshold 报告本次失败后是否已达到写盘禁用门限。
-//
-// 门限只过滤「瞬时类」失败（5xx、传输错误、限流文案、零字节断流）：这类
-// 信号在高峰期成片出现，一次就禁用会把整池健康号摘光。确定性失败
-// （11128 模型拦截、401/403/404/405 凭据问题、402 额度耗尽）不设门限——
-// 它们在同一个号上必然重演，多等两次只会让用户多失败两次。
-//
-// 必须读「刚写入的」计数：recordFailureScoped 先调 recordCooldownScoped，
-// 因此这里拿到的是包含本次失败在内的累计次数。
-//
-// 模型维度只在账号×模型级分类下有意义；账号级失败读账号层计数。模型名为空
-// 且是模型级分类时，记冷却已退化为账号级，这里同步读账号层保持一致。
-//
-// [参数] authID：账号唯一标识；model：已归一化的上游模型名，可为空；
-// scope：本次记账维度；status/body：本次失败原始信息，用于判定是否瞬时。
-// [返回] true 表示可以写盘禁用。
-// 最近修改时间：2026-10-31；改动原因：新增，把「一次失败即禁用」改为瞬时失败按次数设门限。
-func failureCountReachedDisableThreshold(authID, model string, scope failureScope, status int, body string) bool {
-	// 确定性失败不受门限约束：等两次不会自愈，只会多失败两次。
-	if !isTransientUpstreamFailure(status, body) {
-		return true
-	}
-	threshold := failoverDisableThreshold()
-	model = strings.TrimSpace(model)
-	if model != "" && (scope == failureScopeAuthModel || scope == failureScopeModelRateLimit) {
-		count, _, ok := authModelFailoverSnapshot(authID, model)
-		if !ok {
-			return false
-		}
-		return count >= threshold
-	}
-	count, _, ok := failoverStateSnapshot(authID)
-	if !ok {
-		return false
-	}
-	return count >= threshold
+	_ = status
+	_ = body
+	return recordCooldownScoped(authID, model, scope)
 }
 
 // recordCooldownScoped 按给定维度写入内存阶梯冷却，是冷却侧的唯一写入落点。
@@ -580,6 +454,13 @@ func ensureFailoverStateLocked(key string) *authFailoverState {
 // cooldown window and should be skipped by routing.
 // It supports both exact key match and normalized-key alias resolution
 // (e.g. matching UID to workbuddy-<UID>.json).
+//
+// 2026-12-13 退役写盘禁用后判据只剩一层：内存阶梯冷却。原先的「本进程已写盘
+// 禁用」与「sidecar 记禁用」两层已随那条链路整体退役——账号不再被宿主摘除，
+// 冷却到期即自动回路由，不依赖任何后台循环。
+//
+// 永久封禁（11140）是独立于冷却的硬状态，由 isPermanentBanned 承担，
+// 不在本函数内判断：它的语义是「永不自动恢复」，与「到期即恢复」相反。
 func isAccountCoolingDown(authID string) bool {
 	if !failoverActive() {
 		return false
@@ -588,19 +469,16 @@ func isAccountCoolingDown(authID string) bool {
 	if authID == "" {
 		return false
 	}
-	// 双写判据第一层：本进程已把该号写盘禁用。禁用探活把它恢复前，
-	// 无论阶梯是否已到期，都不应再承载流量——冷却到期不代表故障消除。
-	if isFailoverDisabledLocal(authID) {
+	// 永久封禁（11140）是独立的一层：凭据已被上游封死，永不自动恢复，
+	// 与「到期自动恢复」的冷却语义正好相反。它必须在这里单独判一次——
+	// active_auth.go 的 accountRoutable 走的是本函数而不是
+	// isAuthModelCoolingDown，漏掉这层会让被封账号继续承流。
+	//
+	// 判据放在取 failoverMu 之前：isPermanentBanned 会取 sidecar 锁，
+	// 而 failoverMu → failoverStateMu 的嵌套顺序尚未约定，不要凭空引入。
+	if isPermanentBanned(authID) {
 		return true
 	}
-	// 第二层：插件自有 sidecar。它是跨重启与宿主回写的唯一真相源——宿主 persist
-	// 会抹掉盘上标记、fsnotify 也可能静默失效，只有这里不受影响。没有这一层，
-	// 插件热重载或进程重启后内存集合为空，被禁用的号会重新接流量。
-	if failoverStateIsDisabled(authID) {
-		return true
-	}
-	// 第三层：内存阶梯冷却。判据与 isAccountCooldownLevel 共用，避免两份实现
-	// 漂移（后者供账号×模型判定使用，不能看禁用，故此函数保留禁用两层）。
 	failoverMu.Lock()
 	defer failoverMu.Unlock()
 	return accountCooldownLocked(authID, time.Now())
@@ -636,19 +514,28 @@ func coolingDownLocked(authID, model string, now time.Time) bool {
 // 在所有模型上让位，而账号×模型级冷却只应让位给同一个模型。模型名为空时
 // 退化为账号级判定，保证调用方尚未传模型时行为与历史一致。
 //
-// 三层判据的顺序是刻意的（2026-12-11 修正）：账号级冷却 / 本进程禁用 / 盘上禁用
-// 让位在任何模型上都成立；但 11128 双写禁用（见 model_circuit.go）只是把号从
-// 路由里摘掉，它并不代表「该号的每一个模型都被拦」——所以模型维度只认
-// modelStates 里真正记下来的那个模型，不能用账号级禁用去牵连同账号其它模型。
+// 判据的顺序是刻意的：永久封禁 / 账号级冷却 让位在任何模型上都成立；
+// 而模型维度只认 modelStates 里真正记下来的那个模型，不能用账号级判据去
+// 牵连同账号其它模型。
 //
 // 早期实现直接复用 isAccountCoolingDown 作为第一层，这会让「任一模型被 11128
-// 命中」把所有模型都判成不可用；本函数因此改为展开账号级判据的三层来源，
-// 把侧车/盘上禁用限定在 isAccountCoolingDown 语义内，模型维度只看 modelStates。
+// 命中」把所有模型都判成不可用；本函数因此改为展开账号级判据来源，
+// 模型维度只看 modelStates。
+//
+// 2026-12-13 退役写盘禁用后，账号级来源只剩「内存阶梯冷却」与「永久封禁」两项：
+// 前者到期自动恢复，后者永不自动恢复（人工启用不解除，见 permanent_ban.go）。
 //
 // [参数] authID：账号唯一标识；model：已归一化的上游模型名，可为空。
 // [返回] true 表示该账号不应承载该模型的请求。
 // 最近修改时间：2026-12-11；改动原因：账号级禁用不再牵连同账号其它模型。
+// 最近修改时间：2026-12-13；改动原因：退役写盘禁用，账号级来源收窄为冷却与永久封禁。
 func isAuthModelCoolingDown(authID, model string) bool {
+	// 永久封禁优先：11140 表示凭据已被上游封死，该号在所有模型上都不该承流。
+	// 判据不放在 isAccountCooldownLevel 内，是为了让它与「到期自动恢复」的冷却
+	// 语义在代码上就分得开——两者生命周期完全不同。
+	if isPermanentBanned(authID) {
+		return true
+	}
 	if isAccountCooldownLevel(authID) {
 		return true
 	}
@@ -743,32 +630,15 @@ func resetCooldownState(authID string) {
 
 // resetAccountFailover clears the failure counter and cooldown after a
 // successful request. Call it on every upstream success.
+//
+// 2026-12-13 退役写盘禁用后，本函数只清内存冷却阶梯：不再有盘上禁用需要解除，
+// 也不再需要发宿主 RPC。永久封禁不会被成功请求清除——11140 表示凭据被上游
+// 封死，一次成功不构成它已恢复的证据（取 A 语义，见 permanent_ban.go）。
 func resetAccountFailover(authID string) {
 	if !failoverActive() {
 		return
 	}
 	resetCooldownState(authID)
-	// 只有本进程确实写过禁用，才值得为它发两次宿主 RPC（解析 index + 读盘 +
-	// 写盘）。本函数在每个成功请求上调用，无条件解析会把 RPC 塞进热路径；
-	// 而盘上被禁用的号宿主本就不会路由过来，走不到这里。
-	//
-	// 锁顺序：此处已释放 failoverMu 才能取 failoverProbeModelMu，两处判据不得嵌套。
-	if !isFailoverDisabledLocal(authID) {
-		return
-	}
-	// 本地排除先无条件清掉，且早于任何 RPC：写盘通道不可用时下面的 index 解析
-	// 会失败，若只依赖 reenable 的清理，这个号在本进程里就再也无法被判为可用，
-	// 而盘上根本没禁它（宿主仍会路由过来），等于自造静默遗忘。
-	clearFailoverDisabledLocal(authID, "")
-	forgetFailoverProbeModel(authID)
-	// sidecar 同步解除：它能走到这里说明本进程确认写过禁用，而成功请求已经
-	// 证明这个号现在可用；不一起清会让 scheduler.pick 继续排除它。
-	failoverStateClearDisabled(authID)
-	authIndex, _ := failoverResolveIndexFn(strings.TrimSpace(authID))
-	if strings.TrimSpace(authIndex) == "" {
-		return
-	}
-	reenableAccountForFailover(authIndex, authID)
 }
 
 // resetAuthModelFailover 只清除指定账号×模型的冷却，保留账号级状态。
@@ -905,6 +775,13 @@ func clearFailoverStates() {
 // clearFailoverStateForAuth removes failover state for a single account key.
 // Called when an account is deleted so its cooldown/counter don't leak into a
 // future auth that reuses the same auth.ID (or keep a dead entry in memory).
+//
+// 账号删除后永久封禁记录必须一起清：它跨重启持久化在 sidecar 里，
+// 留着会在 UID 复用时把新号挡在路由外。sidecar 落盘失败只记日志——
+// 账号已删除，这条残留最坏结果是下次启动时多一个无效条目，不该阻断删除流程。
+// [参数] authID：账号标识。
+// [返回] 无。
+// 最近修改时间：2026-12-13；改动原因：新增，永久封禁清理失败记日志。
 func clearFailoverStateForAuth(authID string) {
 	if authID == "" {
 		return
@@ -912,10 +789,10 @@ func clearFailoverStateForAuth(authID string) {
 	failoverMu.Lock()
 	delete(failoverStates, authID)
 	failoverMu.Unlock()
-	// 账号删除后盘上的禁用标记随文件一起消失，但内存集合若不跟着清，就会留下
-	// 永远不会被探活触及的死键（候选从盘上枚举），并在 UID 复用时误挡新号。
-	clearFailoverDisabledLocal(authID, "")
-	forgetFailoverProbeModel(authID)
+	if err := clearPermanentBanned(authID); err != nil {
+		log.Printf("[workbuddy] clear permanent ban persist failed: auth=%s err=%v",
+			authID, err)
+	}
 }
 
 // setFailoverCooldownUntil overrides the cooldown deadline for an account.
@@ -930,4 +807,63 @@ func setFailoverCooldownUntil(authID string, until time.Time) {
 		failoverStates[authID] = st
 	}
 	st.cooldownUntil = until
+}
+
+// coolingModelsFor 汇总账号当前处于「账号×模型级」冷却的模型清单。
+//
+// 2026-12-13 退役写盘禁用后新增：面板原先只能显示账号级冷却（连败次数 +
+// 倒计时），模型级冷却是隐形的——用户看到「连败 1」但看不到是哪个模型在挡，
+// 无法判断该等还是该换号。
+//
+// 语义边界：
+//   - 只收模型级冷却。账号级冷却由 Cooling / CoolUntil 表达，不重复列出。
+//   - 只列尚未到期的模型。到期的条目留着会让面板显示早已恢复的故障。
+//   - 同一模型在多个键（authID / 归一化别名）下各有一条记录时按最长剩余时间
+//     去重，避免面板把同一个模型列成两行。
+//
+// [参数] authID：账号唯一标识；now：判定时刻。
+// [返回] 模型冷却清单，按剩余秒数从长到短排序；无模型级冷却时返回 nil。
+// 最近修改时间：2026-12-13；改动原因：新增，面板展示模型级冷却。
+func coolingModelsFor(authID string, now time.Time) []cooldownModelEntry {
+	authID = strings.TrimSpace(authID)
+	if authID == "" {
+		return nil
+	}
+	failoverMu.Lock()
+	defer failoverMu.Unlock()
+	// 同一模型可能落在多个键上，取最长剩余时间作为该模型的剩余时间。
+	longest := make(map[string]time.Time)
+	for _, k := range failoverKeysLocked(authID) {
+		st := failoverStates[k]
+		if st == nil || len(st.modelStates) == 0 {
+			continue
+		}
+		for model, ms := range st.modelStates {
+			if ms == nil || !now.Before(ms.cooldownUntil) {
+				continue
+			}
+			if cur, ok := longest[model]; !ok || ms.cooldownUntil.After(cur) {
+				longest[model] = ms.cooldownUntil
+			}
+		}
+	}
+	if len(longest) == 0 {
+		return nil
+	}
+	out := make([]cooldownModelEntry, 0, len(longest))
+	for model, until := range longest {
+		remaining := until.Sub(now)
+		if remaining < 0 {
+			remaining = 0
+		}
+		out = append(out, cooldownModelEntry{Model: model, Seconds: int64(remaining.Seconds())})
+	}
+	// 按剩余时间降序：用户最需要知道的是「还要等最久的那条」。
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Seconds != out[j].Seconds {
+			return out[i].Seconds > out[j].Seconds
+		}
+		return out[i].Model < out[j].Model
+	})
+	return out
 }
