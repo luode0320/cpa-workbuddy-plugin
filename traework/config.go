@@ -297,6 +297,12 @@ func applyConfigLines(cfg *traeConfig, lines []string) {
 			if b, ok := parseYAMLBool(val); ok {
 				setKeepaliveEnabled(b)
 			}
+		case "keepalive_interval_hours":
+			// 主动续期的最长间隔（小时）。非正数视为缺省，由 keepaliveActiveInterval
+			// 回落；解析失败保持当前值，不用坏配置冲掉已生效的间隔。
+			if n, err := strconv.Atoi(strings.TrimSpace(val)); err == nil && n >= 0 {
+				setKeepaliveIntervalHours(n)
+			}
 		case "lifecycle_auto":
 			if b, ok := parseYAMLBool(val); ok {
 				setLifecycleEnabled(b)

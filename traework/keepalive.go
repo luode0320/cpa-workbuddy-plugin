@@ -45,17 +45,56 @@ var keepaliveHours = []int{0, 4, 8, 12, 16, 20}
 // token expires within this window (or already expired) gets refreshed.
 const keepaliveLeadWindow = 24 * time.Hour
 
+// defaultKeepaliveActiveInterval 是「主动续期」的最长间隔：距上次成功续期满
+// 这个时长就触发一次续期，不等 access token 临期。
+//
+// 为什么不能只看「到期前 24h 才刷」：那种口径下账号在两次到期之间可能几十天
+// 都不产生任何续期动作，临期那一轮若没跑成或续期失败，token 就带着过期凭据
+// 继续被路由。生产实测（2026-12-13）traework 的定时轮因实例交接停摆 27 小时，
+// 24h 窗口内的唯一机会直接消失。改成「至少每 8 小时主动续一次 + 到期前 24h
+// 临期兜底」后，窗口内恒有 2~3 次机会。
+const defaultKeepaliveActiveInterval = 8 * time.Hour
+
 // keepaliveAuto gates the daily refresh. Default true; configurable via
 // plugin config key "token_keepalive" (config_yaml line "token_keepalive: false").
 var (
 	keepaliveAuto   = true
 	keepaliveAutoMu sync.RWMutex
+	// keepaliveIntervalHours 是主动续期的最长间隔（小时），由插件配置
+	// keepalive_interval_hours 覆盖；0 表示使用 defaultKeepaliveActiveInterval。
+	// 配置项存在的意义：上游对续期频率敏感时（限流、offline session 存活期），
+	// 运维可以不改代码直接把间隔调宽或调窄。
+	keepaliveIntervalHours = 0
+	keepaliveIntervalMu    sync.RWMutex
 )
 
 func keepaliveEnabled() bool {
 	keepaliveAutoMu.RLock()
 	defer keepaliveAutoMu.RUnlock()
 	return keepaliveAuto
+}
+
+// keepaliveActiveInterval 返回当前生效的主动续期间隔。
+// [返回] 主动续期间隔；配置为非正数时回落到 defaultKeepaliveActiveInterval。
+// 最近修改时间：2026-12-14 00:15:00；改动原因：新增，支持按小时配置主动续期节奏。
+func keepaliveActiveInterval() time.Duration {
+	keepaliveIntervalMu.RLock()
+	hours := keepaliveIntervalHours
+	keepaliveIntervalMu.RUnlock()
+	if hours <= 0 {
+		return defaultKeepaliveActiveInterval
+	}
+	return time.Duration(hours) * time.Hour
+}
+
+// setKeepaliveIntervalHours 设置主动续期间隔（小时）。非正数表示回落缺省值。
+// [参数] hours：配置值，单位小时。
+// [返回] 无。
+// 最近修改时间：2026-12-14 00:15:00；改动原因：新增，配置项写入入口。
+func setKeepaliveIntervalHours(hours int) {
+	keepaliveIntervalMu.Lock()
+	keepaliveIntervalHours = hours
+	keepaliveIntervalMu.Unlock()
 }
 
 func setKeepaliveEnabled(on bool) {
@@ -87,15 +126,33 @@ func tokenExpiry(expiredAt string) (time.Time, bool) {
 	return t, true
 }
 
-// needsKeepalive reports whether the auth's token needs refreshing: no
-// parseable expiry (unknown → be conservative) or expiry within the lead
-// window. No refresh token → skipped by the caller.
+// needsKeepalive reports whether the auth's token needs refreshing. No
+// refresh token → skipped by the caller.
+//
+// 三条命中任一即续期：
+//  1. access token 已过期，或将在 keepaliveLeadWindow（24h）内过期 —— 临期兜底；
+//  2. 距上次成功续期满 keepaliveActiveInterval（默认 8h）—— 主动续期，消除
+//     「长时间无续期动作、直到临期才第一次刷」的空窗；
+//  3. 从未续期过（refreshedAt 缺失或不可解析）—— 先刷一次建立基准。
+//
+// 到期时间不可解析时按需要续期处理（保守）。
+// 最近修改时间：2026-12-14 00:20:00；改动原因：新增主动续期判定。
 func needsKeepalive(sa *traeAuth) bool {
+	if sa == nil {
+		return false
+	}
 	exp, ok := tokenExpiry(sa.ExpiredAt)
 	if !ok {
 		return true // unparseable expiry: refresh to be safe
 	}
-	return time.Now().Add(keepaliveLeadWindow).After(exp)
+	if time.Now().Add(keepaliveLeadWindow).After(exp) {
+		return true // already expired or expiring within the lead window
+	}
+	last, ok := tokenExpiry(sa.RefreshedAt)
+	if !ok {
+		return true // never refreshed: refresh once to establish the baseline
+	}
+	return time.Since(last) >= keepaliveActiveInterval()
 }
 
 // Test seam: keepaliveExchange routes its upstream call through this var so
@@ -227,12 +284,12 @@ func refreshOneAuth(authIndex, authID string) (string, error) {
 	if strings.TrimSpace(sa.RefreshToken) == "" {
 		return "skipped", fmt.Errorf("no refreshToken")
 	}
-	if !needsKeepalive(sa) {
-		return "skipped", fmt.Errorf("token not near expiry")
-	}
 
 	next, err := keepaliveExchange(sa)
 	if err != nil {
+		if isRefreshRateLimited(err.Error()) {
+			return "rate-limited", fmt.Errorf("refresh rate-limited: %s", truncateRedacted(err.Error(), 160))
+		}
 		if isRefreshDeadError(err.Error()) {
 			if derr := markSessionDead(authIndex, authID, sa); derr != nil {
 				return "session-dead", fmt.Errorf("refresh token dead; note failed: %v", derr)
@@ -255,10 +312,22 @@ func refreshOneAuth(authIndex, authID string) (string, error) {
 	if next.RefreshExpiredAt != "" {
 		sa.RefreshExpiredAt = next.RefreshExpiredAt
 	}
+	// 记录本次成功续期时间：主动续期判定依赖它，写盘后下一轮才能算间隔。
+	sa.RefreshedAt = time.Now().UTC().Format(time.RFC3339)
 	if err := persistKeepaliveTokens(authIndex, sa); err != nil {
 		return "error", fmt.Errorf("persist: %w", err)
 	}
 	return "refreshed", nil
+}
+
+// isRefreshRateLimited reports whether the refresh failure is an upstream rate
+// limit (HTTP 429). 限流不是凭据失效：既不能判死号，也不能当普通失败丢掉——
+// 它必须进重试队列，等限流窗口过去再刷。
+// [参数] msg：刷新错误文本。
+// [返回] true 表示上游限流。
+// 最近修改时间：2026-12-14 00:25:00；改动原因：新增，区分限流与凭据失效。
+func isRefreshRateLimited(msg string) bool {
+	return strings.Contains(msg, "HTTP 429")
 }
 
 // isRefreshDeadError reports whether a refresh failure means the refresh
@@ -322,6 +391,9 @@ func foldKeepaliveIntoDoc(base []byte, sa *traeAuth) []byte {
 		}
 		if sa.RefreshExpiredAt != "" {
 			doc["refreshExpiredAt"] = sa.RefreshExpiredAt
+		}
+		if sa.RefreshedAt != "" {
+			doc["refreshedAt"] = sa.RefreshedAt
 		}
 	}
 	raw, err := json.Marshal(doc)
@@ -398,6 +470,31 @@ func resetRetryBudgets() {
 	refreshRetryMu.Unlock()
 }
 
+// retryBudgetDate 记录当前重试预算所属的自然日。
+var (
+	retryBudgetMu   sync.Mutex
+	retryBudgetDate = ""
+)
+
+// resetRetryBudgetsIfNewDay 只在跨天时清空每账号重试预算。
+//
+// 预算是「每账号每天 50 次」。定时轮从每天一轮改成每 4 小时一轮后，若仍每轮
+// 都清，日上限实际会变成 6×50 次，失败风暴再也打不死账号。
+// [参数] now：当前时间。
+// [返回] 无。
+// 最近修改时间：2026-12-14 00:35:00；改动原因：新增，按天保留重试预算语义。
+func resetRetryBudgetsIfNewDay(now time.Time) {
+	day := now.Format("2006-01-02")
+	retryBudgetMu.Lock()
+	if day == retryBudgetDate {
+		retryBudgetMu.Unlock()
+		return
+	}
+	retryBudgetDate = day
+	retryBudgetMu.Unlock()
+	resetRetryBudgets()
+}
+
 // refreshAuthGuarded runs the refresh under the per-account in-flight mutex
 // (the same account must never refresh concurrently — daily pass, retry
 // ticks and manual triggers all funnel through here) and maintains the retry
@@ -432,7 +529,7 @@ func refreshAuthGuarded(authIndex, authID string) (string, error) {
 	switch status {
 	case "refreshed":
 		e.attempts, e.retryable, e.maxed = 0, false, false
-	case "failed":
+	case "failed", "rate-limited":
 		e.attempts++
 		e.retryable = true
 		if e.attempts >= refreshRetryMax {
@@ -521,7 +618,7 @@ func getLastKeepalive() *keepaliveSummary {
 // only the scheduled auto-run.
 func runTokenKeepalive() *keepaliveSummary {
 	sum := &keepaliveSummary{When: time.Now()}
-	resetRetryBudgets() // daily pass resets the per-account retry budgets
+	resetRetryBudgetsIfNewDay(time.Now())
 	files, err := hostAuthList()
 	if err != nil {
 		sum.Results = append(sum.Results, keepaliveRow{Status: "error", Detail: err.Error()})
@@ -541,6 +638,15 @@ func runTokenKeepalive() *keepaliveSummary {
 			row := keepaliveRow{AuthIndex: f.AuthIndex}
 			if sa, err := hostAuthGet(f.AuthIndex); err == nil {
 				row.Nickname = sa.Nickname
+				if !needsKeepalive(sa) {
+					// 未到续期时间：定时轮不刷。手动「保号刷新」走独立路径，仍可强制刷新。
+					row.Status = "skipped"
+					row.Detail = "not due for refresh yet"
+					mu.Lock()
+					sum.Results = append(sum.Results, row)
+					mu.Unlock()
+					return
+				}
 			}
 			status, err := refreshAuthGuarded(f.AuthIndex, f.ID)
 			row.Status = status
@@ -584,9 +690,10 @@ func handleKeepaliveNow(req pluginapi.ManagementRequest) map[string]any {
 // handleKeepaliveStatus returns the last scheduled-run summary plus config.
 func handleKeepaliveStatus() map[string]any {
 	return map[string]any{
-		"enabled":  keepaliveEnabled(),
-		"schedule": keepaliveHours,
-		"last_run": getLastKeepalive(),
+		"enabled":               keepaliveEnabled(),
+		"schedule":              keepaliveHours,
+		"active_interval_hours": int(keepaliveActiveInterval().Hours()),
+		"last_run":              getLastKeepalive(),
 	}
 }
 
@@ -602,15 +709,52 @@ func shouldRunKeepaliveNow(now time.Time) bool {
 	return false
 }
 
+// keepaliveSlot 标识一次调度槽位（本地日期 + 小时）。
+//
+// 为什么用「日期 + 小时」而不是只记日期：调度窗口是整点后一小时，每分钟 tick
+// 都会命中窗口，需要槽位标记才能做到「每槽位只跑一轮」；而只记日期会让六个
+// 槽位每天只跑一轮（早先的实现就是这样），临期窗口内实际只有一次续期机会。
+// 最近修改时间：2026-12-14 00:25:00；改动原因：新增，恢复每 4 小时一轮的节奏。
+type keepaliveSlot struct {
+	day  int
+	hour int
+}
+
+// keepaliveSlotOf 返回当前时刻所属的调度槽位。
+// [参数] now：当前时间。
+// [返回] 槽位标识（本地日期 + 小时）。
+// 最近修改时间：2026-12-14 00:20:00；改动原因：新增，槽位判定抽成可测函数。
+func keepaliveSlotOf(now time.Time) keepaliveSlot {
+	return keepaliveSlot{day: now.Day(), hour: now.Hour()}
+}
+
+// keepaliveDueInSlot 判断当前时刻是否要触发一轮续期，并给出本轮应记下的槽位。
+//
+// 两个条件缺一不可：命中调度窗口（整点后一小时），且不在已经跑过的槽位内。
+// 少了第二条，窗口内每分钟 tick 都会重复跑一轮；少了「按小时」的槽位粒度，
+// 六个槽位会退化成每天只跑一轮（早先的实现就是这样）。
+// [参数] now：当前时间；last：已经跑过的槽位。
+// [返回] 本轮应记下的槽位；bool 表示是否需要触发。
+// 最近修改时间：2026-12-14 00:25:00；改动原因：新增，槽位判定抽成可测函数。
+func keepaliveDueInSlot(now time.Time, last keepaliveSlot) (keepaliveSlot, bool) {
+	if !shouldRunKeepaliveNow(now) {
+		return last, false
+	}
+	slot := keepaliveSlotOf(now)
+	if slot == last {
+		return last, false
+	}
+	return slot, true
+}
+
 // keepaliveLoop wakes every minute; when the local clock crosses a scheduled
-// keepalive hour it runs runTokenKeepalive once per day, and every 10 minutes
-// it re-runs refreshes that failed since the daily pass (per-account budget:
-// 50 attempts/day, no same-account concurrency). Mirrors the anomaly
-// refresh loop's day-guard pattern.
+// keepalive hour it runs runTokenKeepalive once per slot (0/4/8/12/16/20 各一轮),
+// and every 10 minutes it re-runs refreshes that failed since the last pass
+// (per-account budget: 50 attempts/day, no same-account concurrency).
 func keepaliveLoop() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
-	lastDay := -1
+	var lastSlot keepaliveSlot
 	for range ticker.C {
 		// 实例守卫：刷新令牌会打上游并写账号文件，旧实例继续跑等于同一批账号
 		// 被多次刷新，是 keepalive 侧「refresh rejected」噪声的来源之一。
@@ -621,8 +765,9 @@ func keepaliveLoop() {
 			continue
 		}
 		now := time.Now().Local()
-		if shouldRunKeepaliveNow(now) && now.Day() != lastDay {
-			lastDay = now.Day()
+		slot, run := keepaliveDueInSlot(now, lastSlot)
+		if run {
+			lastSlot = slot
 			sum := runTokenKeepalive()
 			refreshed, failed, dead := 0, 0, 0
 			for _, r := range sum.Results {

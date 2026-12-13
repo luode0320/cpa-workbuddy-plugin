@@ -71,6 +71,8 @@ func configure(raw []byte) {
 	// out of the box.
 	nextSchedulerMode := schedulerModeSession
 	nextKeepaliveAuto := true
+	// 主动续期的最长间隔（小时），0 表示用缺省值；缺键时保持当前值。
+	nextKeepaliveIntervalHours := 0
 	nextMgmtKey := ""
 	// failover default: enabled. Explicit account_failover: false disables the
 	// whole cooldown mechanism (pre-failover behavior).
@@ -198,6 +200,14 @@ func configure(raw []byte) {
 					v := strings.TrimSpace(strings.TrimPrefix(line, "token_keepalive:"))
 					v = strings.Trim(v, "\"'")
 					nextKeepaliveAuto = v == "true" || v == "1" || v == "yes" || v == "on"
+				}
+				if strings.HasPrefix(line, "keepalive_interval_hours:") {
+					// 主动续期间隔（小时）。非正数视为缺省；解析失败保持当前值。
+					v := strings.TrimSpace(strings.TrimPrefix(line, "keepalive_interval_hours:"))
+					v = strings.Trim(v, "\"'")
+					if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+						nextKeepaliveIntervalHours = n
+					}
 				}
 				if strings.HasPrefix(line, "min_routable_credits:") {
 					v := strings.TrimSpace(strings.TrimPrefix(line, "min_routable_credits:"))
@@ -397,6 +407,8 @@ func configure(raw []byte) {
 	keepaliveAutoMu.Lock()
 	keepaliveAuto = nextKeepaliveAuto
 	keepaliveAutoMu.Unlock()
+
+	setKeepaliveIntervalHours(nextKeepaliveIntervalHours)
 
 	minRoutableCreditsMu.Lock()
 	minRoutableCredits = nextMinRoutableCredits

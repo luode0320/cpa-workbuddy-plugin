@@ -42,7 +42,47 @@ var keepaliveHours = []int{0, 4, 8, 12, 16, 20}
 var (
 	keepaliveAuto   = true
 	keepaliveAutoMu sync.RWMutex
+	// keepaliveIntervalHours 是主动续期的最长间隔（小时），由插件配置
+	// keepalive_interval_hours 覆盖；0 表示使用 defaultKeepaliveActiveInterval。
+	keepaliveIntervalHours = 0
+	keepaliveIntervalMu    sync.RWMutex
 )
+
+// defaultKeepaliveActiveInterval 是「主动续期」的最长间隔：距上次成功续期满
+// 这个时长就触发一次续期，不等 access token 临期。
+//
+// 为什么不能只看「到期前才刷」：那种口径下账号在两次到期之间可能几十天都不
+// 产生任何续期动作，临期那一轮若没跑成或续期失败，凭据就会带着过期状态继续
+// 被路由。改成「至少每 8 小时主动续一次 + 到期前 24h 临期兜底」后，窗口内
+// 恒有 2~3 次机会。
+const defaultKeepaliveActiveInterval = 8 * time.Hour
+
+// keepaliveLeadWindow 是到期前的临期兜底窗口：access token 在这个窗口内过期
+// 时，无论距上次续期多久都要刷一次。
+const keepaliveLeadWindow = 24 * time.Hour
+
+// keepaliveActiveInterval 返回当前生效的主动续期间隔。
+// [返回] 主动续期间隔；配置为非正数时回落到 defaultKeepaliveActiveInterval。
+// 最近修改时间：2026-12-14 00:45:00；改动原因：新增，支持按小时配置主动续期节奏。
+func keepaliveActiveInterval() time.Duration {
+	keepaliveIntervalMu.RLock()
+	hours := keepaliveIntervalHours
+	keepaliveIntervalMu.RUnlock()
+	if hours <= 0 {
+		return defaultKeepaliveActiveInterval
+	}
+	return time.Duration(hours) * time.Hour
+}
+
+// setKeepaliveIntervalHours 设置主动续期间隔（小时）。非正数表示回落缺省值。
+// [参数] hours：配置值，单位小时。
+// [返回] 无。
+// 最近修改时间：2026-12-14 00:45:00；改动原因：新增，配置项写入入口。
+func setKeepaliveIntervalHours(hours int) {
+	keepaliveIntervalMu.Lock()
+	keepaliveIntervalHours = hours
+	keepaliveIntervalMu.Unlock()
+}
 
 func keepaliveEnabled() bool {
 	keepaliveAutoMu.RLock()
@@ -331,6 +371,31 @@ func refreshTokensSingleFlight(
 
 // refreshOneAuth refreshes the access token for a single workbuddy auth and
 // persists the result. Returns a short status string for logging/tests.
+// keepaliveDue 判断账号本轮是否需要续期。三条命中任一即续期：
+//  1. access token 已过期，或将在 keepaliveLeadWindow（24h）内过期 —— 临期兜底；
+//  2. 距上次成功续期满 keepaliveActiveInterval（默认 8h）—— 主动续期；
+//  3. 从未续期过（refreshedAt 缺失）—— 先刷一次建立基准。
+//
+// 到期时间未知时按需要续期处理（保守），与旧的无条件刷新行为一致。
+// [参数] sa：账号凭据；now：当前时间。
+// [返回] true 表示本轮需要续期。
+// 最近修改时间：2026-12-14 00:50:00；改动原因：新增，主动续期 + 临期兜底判定。
+func keepaliveDue(sa *storedAuth, now time.Time) bool {
+	if sa == nil {
+		return false
+	}
+	if sa.Auth.ExpiresAt <= 0 {
+		return true // expiry unknown: refresh to stay safe
+	}
+	if now.Add(keepaliveLeadWindow).After(time.Unix(sa.Auth.ExpiresAt, 0)) {
+		return true // already expired or expiring within the lead window
+	}
+	if sa.RefreshedAt <= 0 {
+		return true // never refreshed: refresh once to establish the baseline
+	}
+	return now.Sub(time.Unix(sa.RefreshedAt, 0)) >= keepaliveActiveInterval()
+}
+
 func refreshOneAuth(authIndex, authID string) (string, error) {
 	sa, err := hostAuthGet(authIndex)
 	if err != nil {
@@ -363,6 +428,8 @@ func refreshOneAuth(authIndex, authID string) (string, error) {
 	}
 
 	sa.Auth = updated
+	// 记录本次成功续期时间：主动续期判定依赖它，写盘后下一轮才能算间隔。
+	sa.RefreshedAt = time.Now().Unix()
 	if err := persistAuthTokens(authIndex, sa); err != nil {
 		return "error", fmt.Errorf("persist: %w", err)
 	}
@@ -489,6 +556,15 @@ func runTokenKeepalive() *keepaliveSummary {
 			if sa, err := hostAuthGet(f.AuthIndex); err == nil {
 				row.Nickname = sa.Account.Nickname
 				row.Region = accountRegion(sa)
+				if !keepaliveDue(sa, time.Now()) {
+					// 未到续期时间：定时轮不刷。手动「保号刷新」走独立路径，仍可强制刷新。
+					row.Status = "skipped"
+					row.Detail = "not due for refresh yet"
+					mu.Lock()
+					sum.Results = append(sum.Results, row)
+					mu.Unlock()
+					return
+				}
 			}
 			status, err := refreshOneAuth(f.AuthIndex, f.ID)
 			row.Status = status
@@ -562,8 +638,9 @@ func handleKeepaliveNow(req pluginapi.ManagementRequest) map[string]any {
 // handleKeepaliveStatus returns the last scheduled-run summary plus config.
 func handleKeepaliveStatus() map[string]any {
 	return map[string]any{
-		"enabled":  keepaliveEnabled(),
-		"schedule": keepaliveHours,
-		"last_run": getLastKeepalive(),
+		"enabled":               keepaliveEnabled(),
+		"schedule":              keepaliveHours,
+		"active_interval_hours": int(keepaliveActiveInterval().Hours()),
+		"last_run":              getLastKeepalive(),
 	}
 }

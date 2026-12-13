@@ -11,30 +11,143 @@ import (
 	"time"
 )
 
-// TestNeedsKeepalive covers the refresh decision: no refresh token → caller
-// skips; parseable expiry far in the future → no refresh; expiry within the
-// lead window → refresh; already expired → refresh; unparseable → refresh.
+// TestNeedsKeepalive covers the refresh decision under the "8h active +
+// 24h lead" rule: refresh when the access token expires within the lead
+// window, when it already expired, when it was never refreshed (no baseline),
+// or when the last successful refresh is older than the active interval.
+// Skip only when the token is healthy AND was refreshed recently.
 func TestNeedsKeepalive(t *testing.T) {
 	now := time.Now()
 	future := now.Add(7 * 24 * time.Hour).Format(time.RFC3339)
 	soon := now.Add(time.Hour).Format(time.RFC3339)
 	past := now.Add(-time.Hour).Format(time.RFC3339)
+	recent := now.Add(-time.Hour).Format(time.RFC3339)
+	stale := now.Add(-9 * time.Hour).Format(time.RFC3339)
 
 	cases := []struct {
 		name string
 		sa   *traeAuth
 		want bool
 	}{
-		{"far future → no refresh", &traeAuth{ExpiredAt: future}, false},
-		{"within 24h → refresh", &traeAuth{ExpiredAt: soon}, true},
-		{"already expired → refresh", &traeAuth{ExpiredAt: past}, true},
+		{"healthy but never refreshed → refresh (baseline)", &traeAuth{ExpiredAt: future}, true},
+		{"healthy and refreshed 1h ago → no refresh", &traeAuth{ExpiredAt: future, RefreshedAt: recent}, false},
+		{"healthy and refreshed 9h ago → refresh (active interval)", &traeAuth{ExpiredAt: future, RefreshedAt: stale}, true},
+		{"within 24h → refresh", &traeAuth{ExpiredAt: soon, RefreshedAt: recent}, true},
+		{"already expired → refresh", &traeAuth{ExpiredAt: past, RefreshedAt: recent}, true},
 		{"empty expiry → refresh (conservative)", &traeAuth{}, true},
 		{"malformed expiry → refresh", &traeAuth{ExpiredAt: "not-a-date"}, true},
+		{"nil auth → no refresh", nil, false},
 	}
 	for _, c := range cases {
 		if got := needsKeepalive(c.sa); got != c.want {
 			t.Errorf("%s: needsKeepalive = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// TestNeedsKeepaliveActiveIntervalBoundary locks the active-interval edge:
+// exactly 8h since the last successful refresh must already be due.
+func TestNeedsKeepaliveActiveIntervalBoundary(t *testing.T) {
+	exp := time.Now().Add(7 * 24 * time.Hour).Format(time.RFC3339)
+	edge := &traeAuth{ExpiredAt: exp, RefreshedAt: time.Now().Add(-8 * time.Hour).Format(time.RFC3339)}
+	if !needsKeepalive(edge) {
+		t.Fatal("8h since last refresh must be due for refresh")
+	}
+	just := &traeAuth{ExpiredAt: exp, RefreshedAt: time.Now().Add(-7*time.Hour - 30*time.Minute).Format(time.RFC3339)}
+	if needsKeepalive(just) {
+		t.Fatal("7.5h since last refresh must not be due for refresh")
+	}
+}
+
+// TestKeepaliveActiveInterval verifies the configurable active interval:
+// default 8h, overridden by config, invalid values fall back to the default.
+func TestKeepaliveActiveInterval(t *testing.T) {
+	defer setKeepaliveIntervalHours(0)
+	if got := keepaliveActiveInterval(); got != defaultKeepaliveActiveInterval {
+		t.Fatalf("default interval = %v, want %v", got, defaultKeepaliveActiveInterval)
+	}
+	setKeepaliveIntervalHours(4)
+	if got := keepaliveActiveInterval(); got != 4*time.Hour {
+		t.Fatalf("configured interval = %v, want 4h", got)
+	}
+	setKeepaliveIntervalHours(-1)
+	if got := keepaliveActiveInterval(); got != defaultKeepaliveActiveInterval {
+		t.Fatalf("negative config must fall back to default, got %v", got)
+	}
+}
+
+// TestKeepaliveSlotOf locks the slot identity used by the scheduler: the same
+// hour is one slot (so a 60-minute window runs once), the next hour is a new
+// slot (so all six 4-hour slots run every day instead of one round per day).
+func TestKeepaliveSlotOf(t *testing.T) {
+	base := time.Date(2026, 12, 14, 0, 0, 0, 0, time.Local)
+	if keepaliveSlotOf(base) != keepaliveSlotOf(base.Add(30*time.Minute)) {
+		t.Fatal("same hour must map to the same slot")
+	}
+	if keepaliveSlotOf(base) == keepaliveSlotOf(base.Add(time.Hour)) {
+		t.Fatal("next hour must map to a new slot")
+	}
+}
+
+// TestKeepaliveDueInSlot locks the scheduler trigger: the first tick of a
+// slot runs, later ticks inside the same slot do not, and the next 4-hour slot
+// runs again. It is the guard against the old "one round per day" behavior
+// (slots collapsed by date) and against re-running every minute.
+func TestKeepaliveDueInSlot(t *testing.T) {
+	base := time.Date(2026, 12, 14, 0, 0, 0, 0, time.Local)
+	slot, run := keepaliveDueInSlot(base, keepaliveSlot{})
+	if !run {
+		t.Fatal("first tick of the 00:00 slot must run")
+	}
+	if _, run := keepaliveDueInSlot(base.Add(30*time.Minute), slot); run {
+		t.Fatal("same slot must not run twice")
+	}
+	next, run := keepaliveDueInSlot(base.Add(4*time.Hour), slot)
+	if !run {
+		t.Fatal("next 4-hour slot must run again")
+	}
+	if next == slot {
+		t.Fatal("next slot must differ from the previous one")
+	}
+	if _, run := keepaliveDueInSlot(base.Add(9*time.Hour), next); run {
+		t.Fatal("a slot already run must not run again")
+	}
+}
+
+// TestResetRetryBudgetsIfNewDay verifies the per-account retry budget is reset
+// once per calendar day, not once per scheduler round: the daily cap must stay
+// 50 attempts even though the scheduler now runs every 4 hours.
+func TestResetRetryBudgetsIfNewDay(t *testing.T) {
+	defer resetRetryBudgets()
+	day := time.Date(2026, 12, 14, 3, 0, 0, 0, time.Local)
+	resetRetryBudgetsIfNewDay(day) // first round of the day establishes the baseline
+	refreshRetryMu.Lock()
+	refreshRetry["a"] = &refreshRetryEntry{attempts: 3, retryable: true}
+	refreshRetryMu.Unlock()
+	resetRetryBudgetsIfNewDay(day.Add(time.Hour))
+	refreshRetryMu.Lock()
+	kept := refreshRetry["a"] != nil
+	refreshRetryMu.Unlock()
+	if !kept {
+		t.Fatal("same day must keep the retry budget")
+	}
+	resetRetryBudgetsIfNewDay(day.Add(24 * time.Hour))
+	refreshRetryMu.Lock()
+	dropped := refreshRetry["a"] == nil
+	refreshRetryMu.Unlock()
+	if !dropped {
+		t.Fatal("new day must reset the retry budget")
+	}
+}
+
+// TestIsRefreshRateLimited verifies 429 is classified as rate limiting (retry
+// later) instead of a dead refresh token (needs re-login).
+func TestIsRefreshRateLimited(t *testing.T) {
+	if !isRefreshRateLimited("ExchangeToken: HTTP 429 too many requests") {
+		t.Fatal("HTTP 429 must be rate-limited")
+	}
+	if isRefreshRateLimited("ExchangeToken: HTTP 401 unauthorized") {
+		t.Fatal("HTTP 401 must not be rate-limited")
 	}
 }
 
@@ -48,6 +161,7 @@ func TestFoldKeepaliveIntoDoc(t *testing.T) {
 		RefreshToken:     "new-refresh",
 		ExpiredAt:        "2030-01-01T00:00:00Z",
 		RefreshExpiredAt: "2031-01-01T00:00:00Z",
+		RefreshedAt:      "2026-12-14T00:00:00Z",
 	}
 	out := foldKeepaliveIntoDoc(base, sa)
 	var m map[string]any
@@ -65,6 +179,9 @@ func TestFoldKeepaliveIntoDoc(t *testing.T) {
 	}
 	if m["refreshExpiredAt"] != "2031-01-01T00:00:00Z" {
 		t.Fatalf("refreshExpiredAt = %v", m["refreshExpiredAt"])
+	}
+	if m["refreshedAt"] != "2026-12-14T00:00:00Z" {
+		t.Fatalf("refreshedAt = %v", m["refreshedAt"])
 	}
 	// Preserved keys.
 	if m["disabled"] != false || m["preserve"] != true || m["success_count"] != float64(3) || m["credential"] != "blob" {

@@ -242,6 +242,11 @@ func mergeAuthDoc(raw []byte, sa *storedAuth) ([]byte, error) {
 	}
 	doc["auth"] = nested["auth"]
 	doc["account"] = nested["account"]
+	// refreshedAt 是 keepalive 的主动续期基准，落在文档顶层；没有值时保留
+	// 磁盘上原值，不能因为一次空写把基准抹掉（抹掉会让账号立刻重刷一轮）。
+	if v, ok := nested["refreshedAt"]; ok {
+		doc["refreshedAt"] = v
+	}
 	return json.Marshal(doc)
 }
 

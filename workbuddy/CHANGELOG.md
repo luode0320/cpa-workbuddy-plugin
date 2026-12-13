@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.1 (2026-12-14)
+
+### 变更：令牌续期改为「每 8 小时主动续一次 + 到期前 24h 临期兜底」
+
+背景：workbuddy 原先是每 4 小时无条件全量刷新。生产实测 access token 有效期约 28 天、refresh token 更长，4 小时全量刷属于过度调用；同时它缺少「续期基准」这一可观测事实，无法回答"上次什么时候续的"。本次与 traework 统一口径：按「距上次成功续期」判定，而不是按固定节奏无脑刷。
+
+- **续期判定**：新增 `keepaliveDue` —— access token 到期前 24h 临期兜底，或距上次成功续期满 8 小时（`keepalive_interval_hours` 可配）即刷新；到期时间未知按保守处理，保持旧的全量刷行为。
+- **续期基准落盘**：新增顶层 `refreshedAt`（unix 秒），续期成功后写盘；`mergeAuthDoc` 保留该键与其它全部顶层键（`disabled`/`note`/`manual_disable` 等不被擦）。
+- **调度不变**：仍每 4 小时（00/04/08/12/16/20）一轮触发，判定在轮内生效；手动「保号刷新」仍强制刷新全部账号。
+- **行为变化提示**：定时刷新频率由每 4 小时降为每 8 小时（上游调用量减半）。若线上出现 Keycloak 12153 离线会话失效变多，把 `keepalive_interval_hours` 调回 4 即可恢复原节奏，无需改代码发版。
+- **可观测**：`/keepalive/status` 增加 `active_interval_hours`。
+- 涉及文件: keepalive.go / main.go / authfile.go / usage_config.go / keepalive_refresh_interval_test.go / VERSION
 ## 1.2.0 (2026-12-14)
 
 ### 变更：账号失败处置从「写盘禁用 + 禁用探活」退役为「纯内存冷却模型」

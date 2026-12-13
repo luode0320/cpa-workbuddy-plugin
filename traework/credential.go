@@ -83,8 +83,12 @@ type traeAuth struct {
 	RefreshToken     string `json:"refreshToken,omitempty"`
 	ExpiredAt        string `json:"expiredAt,omitempty"`
 	RefreshExpiredAt string `json:"refreshExpiredAt,omitempty"`
-	UserID           string `json:"uid,omitempty"`
-	Nickname         string `json:"nickname,omitempty"`
+	// RefreshedAt 是最近一次令牌续期成功的时间（RFC3339）。keepalive 用它
+	// 实现「距上次成功续期满 keepaliveActiveInterval 即主动续期」，让续期
+	// 不再只发生在临近过期时。
+	RefreshedAt string `json:"refreshedAt,omitempty"`
+	UserID      string `json:"uid,omitempty"`
+	Nickname    string `json:"nickname,omitempty"`
 	// Name 承接第三方账号导出格式的展示名（{"name":"用户..."}）。
 	// 这类格式没有 nickname/uid，解析后 Name 提升为 Nickname，uid 由
 	// JWT 兜底；原样保留该键便于导出回灌与回溯。
