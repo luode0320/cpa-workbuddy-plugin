@@ -1962,7 +1962,7 @@
       "logo": "https://developer.huawei.com/favicon.ico",
       "description": "Huawei DevEco Code (the AI coding assistant built into DevEco Studio) provider for CLIProxyAPI: loopback callback authorization login, token exchange and renewal, dynamic model discovery, OpenAI-compatible executor with SSE streaming, usage quota, and a workbuddy-style management panel.",
       "author": "luode0320",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
       "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/deveco",
       "license": "MIT",
@@ -1980,80 +1980,80 @@
           {
             "goos": "darwin",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.4/deveco-provider_0.1.4_darwin_amd64.zip",
-            "sha256": "af1abc89c4bd84355bdda15900b334e37c35415a0c05e70db798e1464cdd2de6",
-            "size": 3021567
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.5/deveco-provider_0.1.5_darwin_amd64.zip",
+            "sha256": "c716c9408a46837a6b467891c210b74c04646c33de1174eae7126ba425edd38d",
+            "size": 3021896
           },
           {
             "goos": "linux",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.4/deveco-provider_0.1.4_linux_amd64.zip",
-            "sha256": "c496bdca3ee8c3052d20d5bb7131d6d09314026c64b56b532d30d04196dfb227",
-            "size": 3180902
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.5/deveco-provider_0.1.5_linux_amd64.zip",
+            "sha256": "0747a0b66624433e5fb5dc6b55a4637163fffa0983b005dedebec06653cda0c0",
+            "size": 3181117
           },
           {
             "goos": "linux",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.4/deveco-provider_0.1.4_linux_arm64.zip",
-            "sha256": "b3c09fa9a65e50cb3febe51cc89c8b6c77b9023b28cf05d14c44d1120a0d6ed0",
-            "size": 2889151
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.5/deveco-provider_0.1.5_linux_arm64.zip",
+            "sha256": "f97b9db0d303e6941c7363093c2c5c6661bb1e693f3f45e70389947f51c18df9",
+            "size": 2889457
           },
           {
             "goos": "windows",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.4/deveco-provider_0.1.4_windows_amd64.zip",
-            "sha256": "bd90441ef7ebd4eb861f79b89328b8350fc06739c2de44eaf9f834dec8465a45",
-            "size": 3086015
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.5/deveco-provider_0.1.5_windows_amd64.zip",
+            "sha256": "a8fb681a1969f36c9acffc84d6cddf66fe767cd86257c08221f2b76f80a5b3a9",
+            "size": 3086290
           },
           {
             "goos": "windows",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.4/deveco-provider_0.1.4_windows_arm64.zip",
-            "sha256": "84626d0114b7aad38bc999100eb66553697bb60a682f2dcf189749e7255c51c9",
-            "size": 2854229
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.5/deveco-provider_0.1.5_windows_arm64.zip",
+            "sha256": "d1de4edbab1ff3c77ba476b678728da45dc3646d2e460855357ea8918569bf6f",
+            "size": 2854661
           }
         ]
       },
       "versions": [
         {
-          "version": "0.1.4",
+          "version": "0.1.5",
           "install": {
             "type": "direct",
             "artifacts": [
               {
                 "goos": "darwin",
                 "goarch": "amd64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.4/deveco-provider_0.1.4_darwin_amd64.zip",
-                "sha256": "af1abc89c4bd84355bdda15900b334e37c35415a0c05e70db798e1464cdd2de6",
-                "size": 3021567
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.5/deveco-provider_0.1.5_darwin_amd64.zip",
+                "sha256": "c716c9408a46837a6b467891c210b74c04646c33de1174eae7126ba425edd38d",
+                "size": 3021896
               },
               {
                 "goos": "linux",
                 "goarch": "amd64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.4/deveco-provider_0.1.4_linux_amd64.zip",
-                "sha256": "c496bdca3ee8c3052d20d5bb7131d6d09314026c64b56b532d30d04196dfb227",
-                "size": 3180902
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.5/deveco-provider_0.1.5_linux_amd64.zip",
+                "sha256": "0747a0b66624433e5fb5dc6b55a4637163fffa0983b005dedebec06653cda0c0",
+                "size": 3181117
               },
               {
                 "goos": "linux",
                 "goarch": "arm64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.4/deveco-provider_0.1.4_linux_arm64.zip",
-                "sha256": "b3c09fa9a65e50cb3febe51cc89c8b6c77b9023b28cf05d14c44d1120a0d6ed0",
-                "size": 2889151
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.5/deveco-provider_0.1.5_linux_arm64.zip",
+                "sha256": "f97b9db0d303e6941c7363093c2c5c6661bb1e693f3f45e70389947f51c18df9",
+                "size": 2889457
               },
               {
                 "goos": "windows",
                 "goarch": "amd64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.4/deveco-provider_0.1.4_windows_amd64.zip",
-                "sha256": "bd90441ef7ebd4eb861f79b89328b8350fc06739c2de44eaf9f834dec8465a45",
-                "size": 3086015
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.5/deveco-provider_0.1.5_windows_amd64.zip",
+                "sha256": "a8fb681a1969f36c9acffc84d6cddf66fe767cd86257c08221f2b76f80a5b3a9",
+                "size": 3086290
               },
               {
                 "goos": "windows",
                 "goarch": "arm64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.4/deveco-provider_0.1.4_windows_arm64.zip",
-                "sha256": "84626d0114b7aad38bc999100eb66553697bb60a682f2dcf189749e7255c51c9",
-                "size": 2854229
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.5/deveco-provider_0.1.5_windows_arm64.zip",
+                "sha256": "d1de4edbab1ff3c77ba476b678728da45dc3646d2e460855357ea8918569bf6f",
+                "size": 2854661
               }
             ]
           }
@@ -2226,6 +2226,49 @@
                 "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.3/deveco-provider_0.1.3_windows_arm64.zip",
                 "sha256": "0edc13200f076e4034b9806b83b28b63c8db6cc65038aac825558015c3cfe54c",
                 "size": 2851949
+              }
+            ]
+          }
+        },
+        {
+          "version": "0.1.4",
+          "install": {
+            "type": "direct",
+            "artifacts": [
+              {
+                "goos": "darwin",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.4/deveco-provider_0.1.4_darwin_amd64.zip",
+                "sha256": "af1abc89c4bd84355bdda15900b334e37c35415a0c05e70db798e1464cdd2de6",
+                "size": 3021567
+              },
+              {
+                "goos": "linux",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.4/deveco-provider_0.1.4_linux_amd64.zip",
+                "sha256": "c496bdca3ee8c3052d20d5bb7131d6d09314026c64b56b532d30d04196dfb227",
+                "size": 3180902
+              },
+              {
+                "goos": "linux",
+                "goarch": "arm64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.4/deveco-provider_0.1.4_linux_arm64.zip",
+                "sha256": "b3c09fa9a65e50cb3febe51cc89c8b6c77b9023b28cf05d14c44d1120a0d6ed0",
+                "size": 2889151
+              },
+              {
+                "goos": "windows",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.4/deveco-provider_0.1.4_windows_amd64.zip",
+                "sha256": "bd90441ef7ebd4eb861f79b89328b8350fc06739c2de44eaf9f834dec8465a45",
+                "size": 3086015
+              },
+              {
+                "goos": "windows",
+                "goarch": "arm64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/deveco-provider-v0.1.4/deveco-provider_0.1.4_windows_arm64.zip",
+                "sha256": "84626d0114b7aad38bc999100eb66553697bb60a682f2dcf189749e7255c51c9",
+                "size": 2854229
               }
             ]
           }
