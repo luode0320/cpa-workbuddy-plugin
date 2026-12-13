@@ -675,8 +675,7 @@ function quotaRow(a){
   if(q.stale&&q.remaining_amount){
     // 陈旧快照必须独占一行后返回：继续往下走会再渲染一条「订阅额度」行，
     // 同一张卡片出现两行同名额度会让用户以为是两个不同的额度。
-    return '<div class="row"><span class="k">订阅额度</span><span class="v warn" title="'+esc("本次刷新失败，显示上次成功抓取的额度"+(q.fetched_at?("（"+q.fetched_at+"）"):""))+
-      (q.error?("；原因："+q.error):""))+'">'+esc(q.remaining_amount)+' <span class="muted">（上次快照）</span></span></div>';
+    return '<div class="row"><span class="k">订阅额度</span><span class="v warn" title="'+esc("本次刷新失败，显示上次成功抓取的额度"+(q.fetched_at?("（"+q.fetched_at+"）"):"")+(q.error?("；原因："+q.error):""))+'">'+esc(q.remaining_amount)+' <span class="muted">（上次快照）</span></span></div>';
   } else if(q.error){
     // 2. 无可用快照且本次失败：只说明失败原因，不显示半截额度，
     //    避免把空值误读成「额度为零」。

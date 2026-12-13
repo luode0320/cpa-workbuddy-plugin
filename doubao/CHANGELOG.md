@@ -1,3 +1,17 @@
+## 1.4.1 (2026-12-13)
+
+### 修复
+
+- **面板内联脚本语法错误导致整页白屏**：`panel.html` 的 `quotaRow` 陈旧快照分支在拼接 `title` 文本时多了一个右括号，整个内联脚本无法被浏览器解析，面板停在「加载中…」，账号列表、额度、总积分卡片全部加载不出来（1.4.0 生产实测）。字符串断言类测试查不出这类错误，1.4.0 的面板契约测试只做了 `strings.Contains` 检查，因此没能拦住。
+- **新增面板脚本语法回归测试**：新增 `panel_script_test.go`，用仓库已有的 `goja` 依赖（`doubao/go.mod` 已有，签名 SDK 本就在里面跑）只编译不执行地解析面板内联脚本，语法错误在 CI 阶段即被拦下。变异验证：重新注入该右括号后 `TestPanelInlineScriptsParse` 如实报 `SyntaxError: Unexpected token )`，恢复后重新变绿。
+
+### 涉及文件
+
+- `doubao/panel.html`（修正陈旧快照分支字符串拼接）
+- `doubao/panel_script_test.go`（新增）
+- `doubao/main.go`（版本号 1.4.0 → 1.4.1）
+- `doubao/VERSION`（1.4.0 → 1.4.1）
+
 ## 1.4.0 (2026-12-13)
 
 ### 新增
