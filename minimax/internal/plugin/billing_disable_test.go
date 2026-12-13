@@ -208,7 +208,10 @@ func TestExecuteOAuthBillingExhaustionDisablesAccount(t *testing.T) {
 	})
 
 	env := decodeEnv(t, mustHandle(t, m, pluginabi.MethodExecutorExecute,
-		billingExecReq("minimax-oauth-e", "minimax/MiniMax-M3.1-Flash", "claude", claudeRequestBody, false, storage)))
+		billingExecReq(billingExecParams{
+			AuthID: "minimax-oauth-e", Model: "minimax/MiniMax-M3.1-Flash", Format: "claude",
+			Body: claudeRequestBody, Stream: false, Storage: storage,
+		})))
 	if env.OK {
 		t.Fatal("1008 response must not be a successful envelope")
 	}
@@ -221,18 +224,36 @@ func TestExecuteOAuthBillingExhaustionDisablesAccount(t *testing.T) {
 	}
 }
 
+// billingExecParams 是构造执行请求所需的参数集合。
+//
+// 同源参数达到 6 个，按 STYLE-04 收敛为结构体，避免平铺成参数列表。
+type billingExecParams struct {
+	// AuthID 是本次执行使用的凭据 ID，必须与宿主账号清单条目一致。
+	AuthID string
+	// Model 是请求的模型 ID。
+	Model string
+	// Format 是源协议标识。
+	Format string
+	// Body 是请求体原文。
+	Body string
+	// Stream 表示是否为流式执行。
+	Stream bool
+	// Storage 是凭据原文。
+	Storage []byte
+}
+
 // billingExecReq 构造一个带指定 AuthID 的授权账号执行请求。
 //
 // 复用 oauthExecReq 的形状，但 AuthID 必须与宿主账号条目一致：
 // 即时停用靠 entry.ID == req.AuthID 定位账号。
 //
-// [参数] authID：凭据 ID；model：模型；format：源协议；body：请求体；stream：是否流式；storage：凭据原文。
+// [参数] params：执行请求的参数集合。
 // [返回] 执行请求字节。
-func billingExecReq(authID, model, format, body string, stream bool, storage []byte) []byte {
+func billingExecReq(params billingExecParams) []byte {
 	req := executorRequest{ExecutorRequest: pluginapi.ExecutorRequest{
-		AuthProvider: ProviderID, AuthID: authID,
+		AuthProvider: ProviderID, AuthID: params.AuthID,
 		AuthAttributes: map[string]string{"region": "cn", "key_type": "oauth"},
-		Model:          model, SourceFormat: format, Payload: []byte(body), Stream: stream, StorageJSON: storage,
+		Model:          params.Model, SourceFormat: params.Format, Payload: []byte(params.Body), Stream: params.Stream, StorageJSON: params.Storage,
 	}, StreamID: "down-billing"}
 	return mustJSON(req)
 }
@@ -299,7 +320,10 @@ func TestExecuteStreamOAuthBillingExhaustionDisablesAccount(t *testing.T) {
 	})
 
 	env := decodeEnv(t, mustHandle(t, m, pluginabi.MethodExecutorExecuteStream,
-		billingExecReq("minimax-oauth-g", "minimax/MiniMax-M3.1-Flash", "openai", ccRequestBody, true, storage)))
+		billingExecReq(billingExecParams{
+			AuthID: "minimax-oauth-g", Model: "minimax/MiniMax-M3.1-Flash", Format: "openai",
+			Body: ccRequestBody, Stream: true, Storage: storage,
+		})))
 	if env.OK {
 		t.Fatal("402 stream open must not be a successful envelope")
 	}

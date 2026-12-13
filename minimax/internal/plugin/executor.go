@@ -154,6 +154,10 @@ func (m *Manager) resolveExecution(req executorRequest) (*resolvedExecution, []b
 
 // handleExecute implements executor.execute (non-stream). Stream-flagged
 // requests are routed to the stream path instead of rejected.
+//
+// [参数] request：宿主传入的执行请求字节。
+// [返回] 宿主可解析的响应封装字节；参数非法时返回错误封装而非 Go error。
+// 最近修改时间：2026-12-13 20:10:00；改动原因：余额耗尽时立即停用本次使用的授权账号。
 func (m *Manager) handleExecute(request []byte) ([]byte, error) {
 	var req executorRequest
 	if err := json.Unmarshal(request, &req); err != nil {
@@ -297,6 +301,10 @@ func (m *Manager) handleExecuteStream(request []byte) ([]byte, error) {
 // On success (upstream HTTP 200 OK), the reading and emitting pump loop runs in
 // a background goroutine and executeStream returns okEnvelope immediately so the
 // host can start draining chunks to the downstream client without buffer deadlocks.
+//
+// [参数] req：已解码的执行请求。
+// [返回] 宿主可解析的响应封装字节；开流失败时返回错误封装而非 Go error。
+// 最近修改时间：2026-12-13 20:10:00；改动原因：开流阶段余额耗尽时立即停用本次使用的授权账号。
 func (m *Manager) executeStream(req executorRequest) ([]byte, error) {
 	res, failEnv := m.resolveExecution(req)
 	if res == nil {
