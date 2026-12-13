@@ -21,7 +21,7 @@ import (
 const (
 	// activeGuardPathPrefix 是宿主 plugins 列表里 path 字段的插件文件名前缀。
 	//
-	// 路径形如 plugins/linux/amd64/deveco-provider-v0.1.5.so，
+	// 路径形如 plugins/linux/amd64/deveco-provider-v0.2.0.so，
 	// 这里只取到版本号之前的稳定部分，避免不同平台的目录差异。
 	activeGuardPathPrefix = "deveco-provider-v"
 	// activeGuardVersionSuffix 是版本号在 .so 文件名里的分隔后缀。
