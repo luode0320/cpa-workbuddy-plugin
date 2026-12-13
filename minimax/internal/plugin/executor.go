@@ -186,10 +186,11 @@ func (m *Manager) handleExecute(request []byte) ([]byte, error) {
 	defer cancel()
 	send := func(key string) (pluginapi.HTTPResponse, error) {
 		return m.bridge.Do(ctx, pluginapi.HTTPRequest{
-			Method:  http.MethodPost,
-			URL:     url,
-			Headers: upstreamAuthHeaders(res.route.Protocol, key),
-			Body:    upstreamBody,
+			Method:      http.MethodPost,
+			URL:         url,
+			Headers:     upstreamAuthHeaders(res.route.Protocol, key),
+			Body:        upstreamBody,
+			WireProfile: upstreamWireProfile(url),
 		})
 	}
 	resp, err := send(res.key)
@@ -339,10 +340,11 @@ func (m *Manager) executeStream(req executorRequest) ([]byte, error) {
 	}()
 	open := func(key string) (int, http.Header, string, error) {
 		return m.bridge.DoStream(ctx, pluginapi.HTTPRequest{
-			Method:  http.MethodPost,
-			URL:     url,
-			Headers: upstreamAuthHeaders(res.route.Protocol, key),
-			Body:    upstreamBody,
+			Method:      http.MethodPost,
+			URL:         url,
+			Headers:     upstreamAuthHeaders(res.route.Protocol, key),
+			Body:        upstreamBody,
+			WireProfile: upstreamWireProfile(url),
 		})
 	}
 	st, headers, id, err := open(res.key)
@@ -707,30 +709,53 @@ func (m *Manager) pumpStreamContext(ctx context.Context, downID, upstreamID, out
 	if !convDone && upstreamClosed {
 		// 上游发出终结事件后可能直接关流且尾行不带换行，收流时补扫一次缓冲区。
 		term.flush()
+		// 1. 先问上游是否真的发过它自己协议的原生终结事件。判据取自旁路
+		//    观测到的原始字节，不依赖转换器对收尾形状的假设。
+		terminalSeen := term.reached()
+		// 2. 转换器在收尾时会把「已见过 stop_reason 但缺终结事件」当成兼容
+		//    形态，自行合成一条成功终结帧（Responses 的 response.completed）
+		//    并返回 nil 错误。这条合成的成功帧不是上游事实：上游这次连接被
+		//    中途掐断，客户端却会看到完整答案与正常终止——这正是「日志无
+		//    报错但会话突然断开」的形态。因此只有在确认上游发过原生终结
+		//    事件之后，才允许把转换器补出来的收尾帧发往客户端。
 		events, finishErr := conv.Finish()
+		if !terminalSeen && finishErr == nil {
+			// 3. 上游没发原生终结事件、转换器却自认收尾成功：这是一次截断，
+			//    且转换器补出来的成功终结帧必须丢弃，不能让客户端以为这次
+			//    推理正常结束。此时不发 events，直接按截断分类关闭下游。
+			// 4. 分类沿用既有 §7 语义：短时断流且未向客户端发过任何事件时归为
+			//    503 可重试，让宿主换号重试而不是把账号冷却掉；已经发过半截
+			//    内容时保留原分类，避免重复投递。
+			short := limits.endsShort() && !emittedAny
+			terminated := errclass.StreamTerminatedUpstream(
+				errclass.UpstreamOverload("upstream stream ended before its terminal event"),
+				short, emittedAny)
+			debugTrace("executor stream truncated class=%s status=%d retryable=%t emitted=%t short=%t",
+				terminated.Class, terminated.StatusCode, terminated.Retryable, emittedAny, short)
+			closeStreams(errclass.Redact(terminated.Message))
+			return
+		}
+		// 5. 其余两种情形都允许把收尾帧发出去：上游已给出原生终结事件，或
+		//    转换器自己报了收尾错误（此时它给的是错误帧而不是成功终结帧，
+		//    已经产出的内容事件也不能被丢弃）。
 		if emitErr := m.emitAll(downID, events); emitErr != nil {
 			closeStreams(errclass.Redact(emitErr.Error()))
 			return
 		}
-		// 0. 上游已经发出客户端协议的原生终结事件：本次交换在语义上完整，转换器
-		//    报出的「缺终结态」是它自己对收尾形状的假设，不能推翻上游的事实。
-		//    此处按正常收口，既不追加错误，也不把账号误判成上游故障。
-		if term.reached() {
-			debugTrace("executor stream terminal observed upstream=%t convDone=%t", upstreamClosed, convDone)
+		if !terminalSeen {
+			// 6. 上游没有原生终结事件且转换器报了「缺终结态」：这是一次截断，
+			//    按上游故障收口，不能当成正常收尾。
+			short := limits.endsShort() && !emittedAny
+			terminated := errclass.StreamTerminatedUpstream(finishErr, short, emittedAny)
+			debugTrace("executor stream terminated class=%s status=%d retryable=%t emitted=%t short=%t",
+				terminated.Class, terminated.StatusCode, terminated.Retryable, emittedAny, short)
+			closeStreams(errclass.Redact(terminated.Message))
 			return
 		}
-		// 1. 只有「上游 200 却提前结束」才是短时断流 / 限流：转换器补齐了终结
-		//    事件时只保留它自己的错误，避免把正常收尾也误判成上游过载。
-		// 2. 短时断流且未向客户端发过任何事件时重新归类为可重试并带 503，让宿主
-		//    换号重试而不是把账号冷却掉；半截流保留原分类，避免重复投递（§7）。
-		// 3. 转换器返回 nil 错误表示终结事件已补齐，本轮正常收口，不能判失败。
-		if finishErr == nil {
-			return
-		}
-		short := limits.endsShort() && !emittedAny
-		terminated := errclass.StreamTerminatedUpstream(finishErr, short, emittedAny)
-		debugTrace("executor stream terminated class=%s status=%d retryable=%t emitted=%t short=%t", terminated.Class, terminated.StatusCode, terminated.Retryable, emittedAny, short)
-		closeStreams(errclass.Redact(terminated.Message))
+		// 7. 上游已经发出原生终结事件：本次交换在语义上完整，转换器补齐收尾
+		//    形状是协议形状要求，不是上游事实。此处按正常收口，既不追加错误，
+		//    也不把账号误判成上游故障。
+		debugTrace("executor stream terminal observed upstream=%t convDone=%t", upstreamClosed, convDone)
 	}
 }
 

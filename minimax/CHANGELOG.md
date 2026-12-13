@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.2.28 (2026-12-13)
+
+### Fix - 会话突然断开双轨修复：账号网关强制 HTTP/1.1 + 截断不再被当成正常收尾
+
+- 生产现象：`minimax-oauth` 推理会话中途断开，且 **CPA 侧无任何报错**（无 5xx、无 `do_stream failed`、无上游错误码，HTTP 层甚至是 200）。
+- 根因一（连接级连坐）：一次事故窗口内 6 条并发流同时失败，**源端口完全相同**（`10.0.74.3:36746`）、HTTP 码同为 200。
+  同源端口相同说明这 6 条流跑在同一条 TCP 连接上，出口为 `agent.minimaxi.com:443`；
+  对端在该 HTTP/2 连接上发 RST 会一次性打掉连接上所有并发流。
+- 根因二（截断被当成功）：上游「有 `stop_reason`、无原生 `message_stop`」时，apix 会自行合成成功终结帧
+  （Responses 路径合成 `response.completed`）并返回 `finishErr == nil`，插件据此判为「正常收尾」，
+  不进入可重试分类，宿主既不换号也不判故障——这正是「日志无报错但会话突然断开」的产品形态。
+- 修复一（传输层隔离）：新增 `minimax/internal/plugin/wire_profile.go`，仅对 `agent.minimaxi.com` / `agent.minimax.io`
+  返回 `HTTP1Only` 线格式；`hostbridge.go` 的 `hostHTTPReq` 增加 `WireProfile`（JSON 标签 `wire_profile`）并在
+  `Do` / `DoStream` 原样透传；`executor.go` 的非流式 `send` 与流式 `open` 均带上 `upstreamWireProfile(url)`。
+  宿主侧 `HTTP1Only` 会禁用 HTTP/2 协商、置空 `TLSNextProto` 并关闭连接复用，一条连接只承载一条流。
+- 修复二（截断判定收紧）：`executor.go` 流尾改为「先判截断，再决定是否发送收尾帧」——
+  先取 `terminalSeen := term.reached()`（上游是否发过它自己协议的原生终结事件），再取 `conv.Finish()`：
+  1. `!terminalSeen && finishErr == nil` ⇒ 判定截断，**丢弃转换器合成的成功终结帧**，按 `StreamTerminatedUpstream` 关闭下游；
+  2. `finishErr != nil` ⇒ 保留转换器已产出的内容事件，按原错误分类关闭；
+  3. `terminalSeen` ⇒ 上游已给出原生终结事件，正常收口。
+- 分类沿用既有 §7 语义：短时断流且尚未发出任何事件 ⇒ 503 可重试（宿主换号重试而非冷却账号）；已发半截内容 ⇒ 不可重试。
+- 修复三（终结事件 JSON 解析）：`stream_terminal.go` 的 `terminalByProtocol` 改用 JSON 解码取 `type`，
+  消除 `"type": "message_stop"` 这类合法空白被判成「无终结事件」的漏判；
+  `nonemptyFinishReason` 改为 JSON 解析并同时支持顶层 `finish_reason` 与 `choices[].finish_reason`，空串不算终结。
+- 测试：新增 `minimax/internal/plugin/executor_truncation_test.go`（4 组用例：三种输出协议截断带错误关闭且无 `response.completed`、
+  带空白终结事件仍正常收尾、`finish_reason` 两种 JSON 形状、`type` 字段 JSON 形状）。
+  `go build ./...`、`go vet ./internal/plugin/`、`go test ./... -count=1` 全绿；
+  两处变异验证（退回「先发 Finish 事件」、退回字节匹配）均被新用例抓住。
+- 说明：本轮**未调整任何余额阈值**，也未改动生产凭据状态；「积分低于 100 提前禁用」方案需单独一轮处理
+  （当前可用账号池极小，直接抬高硬禁用线可能造成无可用账号）。
+
 ## 0.2.27 (2026-12-13)
 
 ### Fix - 执行期余额耗尽立即停用授权账号，不再等待小时级额度快照

@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"bytes"
+	"encoding/json"
 	"sync"
 
 	"github.com/luode0320/cpa-workbuddy-plugin/minimax/internal/catalog"
@@ -118,14 +119,14 @@ func (t *terminalTap) matchLine(line string) bool {
 // [参数] payload：已去掉 data: 前缀与首尾空白的 SSE 载荷。
 // [参数] route：用于匹配的协议。
 // [返回] true 表示该载荷是该协议的终结事件。
-// 最近修改时间：2026-12-12；改动原因：抽出供上游协议与输出协议共用。
+// 最近修改时间：2026-12-13 23:05:00；改动原因：改为按 JSON 解析判定 type，容忍合法 JSON 的空白差异。
 func terminalByProtocol(payload []byte, route catalog.Route) bool {
 	switch route {
 	case catalog.RouteMessages:
-		return bytes.Contains(payload, []byte("\"type\":\"message_stop\""))
+		return payloadHasType(payload, "message_stop")
 	case catalog.RouteResponses:
-		return bytes.Contains(payload, []byte("\"type\":\"response.completed\"")) ||
-			bytes.Contains(payload, []byte("\"type\":\"response.incomplete\""))
+		return payloadHasType(payload, "response.completed") ||
+			payloadHasType(payload, "response.incomplete")
 	case catalog.RouteChatCompletions:
 		if string(payload) == "[DONE]" {
 			return true
@@ -135,21 +136,59 @@ func terminalByProtocol(payload []byte, route catalog.Route) bool {
 	return false
 }
 
+// payloadHasType 判定一段 SSE 载荷的 type 字段取值。
+//
+// 上游 JSON 的空白与键序并不固定："type":"message_stop" 与
+// "type": "message_stop" 都是合法 JSON，按字节匹配会把后者漏判成「没有终结
+// 事件」，进而把一次完整收尾的流误判成断流。这里按 JSON 解码取 type 字段，
+// 与转换库判定终结事件的口径一致。
+//
+// [参数] payload：SSE 载荷。
+// [参数] want：期望的 type 取值。
+// [返回] true 表示该载荷是 type 为 want 的 JSON 对象。
+// 最近修改时间：2026-12-13 23:05:00；改动原因：新增，修复合法 JSON 空白导致终结事件漏判。
+func payloadHasType(payload []byte, want string) bool {
+	var probe struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(payload, &probe) != nil {
+		return false
+	}
+	return probe.Type == want
+}
+
 // nonemptyFinishReason 判定 Chat Completions 载荷是否带非空 finish_reason；
 // 空串表示上游尚未给出终结状态，不能当终结事件。
 //
+// 上游 JSON 的空白并不固定："finish_reason":"stop" 与 "finish_reason": "stop"
+// 都是合法 JSON，按字节匹配会把后者漏判成「没有终结事件」，进而把一次完整
+// 收尾的流误判成断流。这里按 JSON 解码取 finish_reason 字段。
+//
+// Chat Completions 的 finish_reason 挂在 choices 数组的每一项上，不在顶层；
+// 只看顶层字段会把带 choices 的正常 chunk 误判成「没有终结事件」。
+//
 // [参数] payload：SSE data 载荷。
 // [返回] true 表示 finish_reason 有非空取值。
-// 最近修改时间：2026-12-12；改动原因：避免把 "finish_reason":"" 误判为终结。
+// 最近修改时间：2026-12-13 23:05:00；改动原因：改为按 JSON 解析判定，容忍合法 JSON 空白差异。
 func nonemptyFinishReason(payload []byte) bool {
-	const key = "\"finish_reason\":\""
-	i := bytes.Index(payload, []byte(key))
-	if i < 0 {
+	var probe struct {
+		FinishReason *string `json:"finish_reason"`
+		Choices      []struct {
+			FinishReason *string `json:"finish_reason"`
+		} `json:"choices"`
+	}
+	if json.Unmarshal(payload, &probe) != nil {
 		return false
 	}
-	rest := payload[i+len(key):]
-	j := bytes.IndexByte(rest, '"')
-	return j > 0
+	if probe.FinishReason != nil && *probe.FinishReason != "" {
+		return true
+	}
+	for _, choice := range probe.Choices {
+		if choice.FinishReason != nil && *choice.FinishReason != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // outputFallbackRoute 返回客户端输出协议对应的原生上游协议，用作终结事件

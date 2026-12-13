@@ -48,12 +48,18 @@ func NewHostBridge(call RawCaller) *HostBridge {
 
 // hostHTTPReq is the wire shape accepted by host.http.do / do_stream.
 type hostHTTPReq struct {
-	Method         string      `json:"method"`
-	URL            string      `json:"url"`
-	Headers        http.Header `json:"headers"`
-	Body           []byte      `json:"body"`
-	HostCallbackID string      `json:"host_callback_id,omitempty"`
-	OperationID    string      `json:"operation_id,omitempty"`
+	Method  string      `json:"method"`
+	URL     string      `json:"url"`
+	Headers http.Header `json:"headers"`
+	Body    []byte      `json:"body"`
+	// WireProfile 让插件按请求指定传输层线格式（当前用于强制 HTTP/1.1）。
+	// 宿主 RPC 结构体的字段名与 JSON 标签都是 wire_profile，必须原样透传，
+	// 否则该字段会被静默丢弃、请求照旧走 HTTP/2。
+	//
+	// 最近修改时间：2026-12-13 23:05:00；改动原因：打通传输层线格式透传，隔离 HTTP/2 连接级复位。
+	WireProfile    *pluginapi.HTTPWireProfile `json:"wire_profile,omitempty"`
+	HostCallbackID string                     `json:"host_callback_id,omitempty"`
+	OperationID    string                     `json:"operation_id,omitempty"`
 }
 
 type hostAuthListResponse struct {
@@ -349,6 +355,7 @@ func (b *HostBridge) Do(ctx context.Context, req pluginapi.HTTPRequest) (plugina
 	defer op.finish()
 	env, err := b.invoke(ctx, pluginabi.MethodHostHTTPDo, hostHTTPReq{
 		Method: req.Method, URL: req.URL, Headers: req.Headers, Body: req.Body,
+		WireProfile:    req.WireProfile,
 		HostCallbackID: op.callbackID, OperationID: op.id,
 	}, "host http do")
 	if err != nil {
@@ -384,6 +391,7 @@ func (b *HostBridge) DoStream(ctx context.Context, req pluginapi.HTTPRequest) (s
 	}()
 	payloadBytes, _ := json.Marshal(hostHTTPReq{
 		Method: req.Method, URL: req.URL, Headers: req.Headers, Body: req.Body,
+		WireProfile:    req.WireProfile,
 		HostCallbackID: op.callbackID, OperationID: op.id,
 	})
 	raw, late, err := b.callWithTimeoutResult(ctx, pluginabi.MethodHostHTTPDoStream, payloadBytes, streamTimeoutGrace, b.closeLateStream)
