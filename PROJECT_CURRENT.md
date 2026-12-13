@@ -7,6 +7,10 @@
   - **对外介绍口径**：README.md 自 2026-12-12 起只展开六插件 —— `workbuddy-provider`（腾讯 CodeBuddy 国内版 + Global 版）、`traework-provider`（Trae SOLO）、`opencode-provider`（OpenCode Go / Go Plus）、`minimax-provider`（MiniMax 订阅 + API Key）、`lobster-provider`（有道龙虾 LobsterAI）、`workbuddy-token-usage`（统一 Token 用量统计看板）。**其余插件仍在仓库与生产维护中，仅不在 README 展开** —— `qoderwork-provider`、`qoder-ai-provider`、`workbuddy-ai-provider`、`cursor-provider`、`zcode-provider`、`copilot-provider`、`qwenwork-provider`、`coze-provider`、`safeguard-killer`、`doubao-provider`、`glm-provider`、`free-provider`。
 - 非范围：CLIProxyAPI 核心服务本体；跨项目文件修改。
 
+## 项目概况
+
+- 已下线插件：`gemini-provider`（2026-10-11）、`notion-provider`（2026-10-22）。**`doubao-provider` 2026-10-22 下线、2026-11-14 以工作模式 0.1.7 重新上线；0.1.8 面板重写与导入导出、0.1.9 书签一键授权、0.1.11 测试模型改别名目录 + conversation_mode 改整数、0.1.19 出站 session 组过滤（后被 0.1.21 撤销）、0.1.20 错误码文案改写、0.1.21 真实设备指纹 `s_v_web_id` 采集、0.1.22 新增网页链路别名 `doubao/web`、0.1.31~0.1.38 多账号会话粘性/拒答态/封面图/msToken 自动续期/空闲保活、0.1.39 吸收 ChinaCPA 视频生成逻辑 —— 均已上线并热重载，生产 `active_version=0.1.39`（2026-11-25）。**
+
 - **本会话（2026-12-13 13:30 - 14:35）：deveco-provider 0.1.4 折叠共享配额池，消除面板重复条目（已发布上线、热重载生效、未重启容器）**：
   - **需求**：用户原话「这个面板好像有重复, 并且我们好像无法使用: bad response status code 400, message: unknown provider for model test2 … (model_not_found)」。
   - **面板重复根因（生产原始 JSON 全字段探针决定性确认）**：上游 `POST https://cn.devecostudio.huawei.com/sse/codeGenie/queryUsageQuota` 的 `data.userHourly.usage` 是 **25 键 map**；value 字段 union 仅 `["remaining","total","used"]`；25 键的取值签名只有 **1 个**（`{total:100000000, used:282, remaining:99999718}`）；`data.userMonthly.enabled=false`、`data.userWeekly.enabled=false`，只有 `data.userHourly.enabled=true`、`periodHours=24`。即 25 个模型名是**同一个账号级 24 小时配额池的命名变体**，字符归一化无法消除。

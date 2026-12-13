@@ -175,7 +175,6 @@
 > 由 cpa-plugin 本地归档脚本自动迁入，新条目置顶、只保留最近 20 条。当前交接点仍以 `PROJECT_CURRENT.md` 为准。
 
 ### **本会话（2026-12-13 05:00 - 05:10）：deveco-provider 0.1.1 授权修复 + 面板改进，已发布上线并热重载生效（未重启容器）**：
-- **本会话（2026-12-13 05:00 - 05:10）：deveco-provider 0.1.1 授权修复 + 面板改进，已发布上线并热重载生效（未重启容器）**：
   - **需求**：用户四项反馈 —— ①授权回调没成功/登录失败；②面板不再展示「当前配置」；③补插件图标；④面板加导入导出且账号数据持久化。用户明确授权修复方向选「手动复制回调」。
   - **逆向结论**：官方浏览器授权最后一跳把 tempToken 回投到用户**本机** loopback（回调 host 硬编码 `http://localhost:`、port 仅纯数字），华为服务端不会把 tempToken 发到远程服务器；远程部署下插件监听的 loopback 端口用户浏览器不可达，这是原始登录失败根因。tempToken 换取链（temptoken/check → jwToken/check）完全在服务器侧完成，只需人工搬运 tempToken。
   - **实现**：删缺陷桥接（曾把 code 当 tempToken）；新增 `manual_login.go`/`manual_parse.go`/`manual_submit.go` 手动回调链路，支持回调 URL/query/表单/裸 token/temptoken XHR JSON；`checkManualCallback` 校验 siteId 出现必须为 1、code 仅作归属校验绝不当票据；原生 `handleStartLogin`/`handlePollLogin` 改为引导面板（不再监听不可达 loopback），loopback 子系统保留给本地部署；面板加手动 tempToken 粘贴 UI（`login/submit`）、删「当前配置」（后端 `/config` 路由同删）、补导入导出且导出 JSON 用 `exportPayload` 包裹可回灌。
@@ -185,7 +184,6 @@
   - **未验证/遗留**：手动 tempToken 流程尚无真实账号端到端换票成功证据（仅本地编译/单测 + 协议探针验证过换取链）；图标尚无宿主侧栏渲染截图（URL 200 + registry logo 已验证）。工作树含多会话改动，本轮提交只纳入 deveco 文件与 registry。
 
 ### **本会话（2026-12-13 03:41 - 04:55）：doubao-provider 推理模型测试误用视频文案修复（v1.3.1，已完成发布、热重载与生产复验）**：
-- **本会话（2026-12-13 03:41 - 04:55）：doubao-provider 推理模型测试误用视频文案修复（v1.3.1，已完成发布、热重载与生产复验）**：
   - **需求**：用户报「我们用的是推理模型，不是视频生成，不应该出现这个」，截图为生产面板对 `doubao/deepseek-v4-flash` 测试返回「视频两段式…能否真出片」。
   - **根因**：面板测试内核原只为生视频设计，工作模式推理模型加入测试目录后未分流——提示词池只有 video、成功判据是视频专用 ACK、文案写死视频两段式、`testModeForModel` 走 `modeForAlias` 丢失 WorkMode 字段。
   - **实现**：`active_ping.go` 加 text 提示词组 + `isVideo` 分流判据 + `activeTestSuccessMessage`；`models.go` 的 `testModeForModel` 复用 `modeForModel`；`panel.html` 注释改能力中性。
@@ -195,7 +193,6 @@
   - **发布与生产验证（已完成）**：CI dispatch run `49023164448`（`Test (doubao)` success、5 平台构建 success、`darwin/arm64` 按 `allow_partial` cancelled 属常态、Release job success），Release `doubao-provider-v1.3.1` 6 资产 `ALL CHECKSUMS OK`，registry `b88c177` 经 commit SHA 远端核对 version=1.3.1。生产 install 200 `restart_required:false`，日志 `hot reloaded active_version=1.3.1 retired_version=1.3.0`，落盘 `.so` sha256 `cf9c31f4…c77dbb` 与本地 Release zip 逐字节一致；启用态全 true、容器 `RestartCount=0` 未重启。面板资源 200/61772 B。**生产实测复验**：`POST /test-active` 用 `doubao/deepseek-v4-flash` 返回 `ok:true`，文案 `测试成功 (模型: doubao/deepseek-v4-flash, 能力: text, 耗时: 3.878s)：模型已正常返回结果：391**` —— 明确标注「能力: text」，不含「视频/两段式/出片/续接点」，用户报告现象已消除。
 
 ### **本会话（2026-12-13 04:00 - 04:55）：minimax-provider 积分耗尽自动禁用与签到恢复闭环（v0.2.26，已发布上线并热重载生效）**：
-- **本会话（2026-12-13 04:00 - 04:55）：minimax-provider 积分耗尽自动禁用与签到恢复闭环（v0.2.26，已发布上线并热重载生效）**：
   - **需求**：用户原话「MiniMax 积分额度用完就应该禁用账号, 等签到后积分够了再自动开启, 就和workbuddy、trae这些插件一样。」用户问答卡两项均选推荐项（阈值沿用 workbuddy、只管 OAuth 账号），并明确「开始实施」。
   - **实现**：新增 `minimax/internal/plugin/credit_disable.go`（20/50 三档分级 + 归属标记直写物理 auth 文件 + `fetchSignin` 探活恢复 + 2h 陈旧快照校验 + 10min 周期扫描）；新增 `instance_guard.go` 与 `instance_pid_{unix,windows}.go`（tmpfs 标记 `cpa-minimax-provider-instance`，`main.go` init 登记）；`auth.go` 建模三归属键防续期擦除；`oauth_quota.go` 的 `strOrNumField` 兼容数字形态积分（避免积分 0 不禁用）；`plugin.go` 并列启动/注销积分扫描任务。
   - **验证**：`gofmt` + `go build ./...` + `go vet ./...` + `go test ./... -count=1` 全绿（BUILD/VET/TEST_EXIT=0，internal/plugin 15.196s）；新增 `credit_disable_test.go` 12 顶层用例覆盖 VP-2~VP-9 与保活档恢复/陈旧快照/字段保留/归属隔离。
@@ -205,14 +202,12 @@
   - **交接点**：生产真实禁用/恢复行为待自然流量观测（按「等自然流量，先收手」约定，不主动造流量）；本轮临时脚本（本地 10 + 宿主 11）已清理。
 
 ### **本会话（2026-12-13 03:20 - 03:40）：deveco-provider 0.1.0 首次发布 + 生产热重载生效**：
-- **本会话（2026-12-13 03:20 - 03:40）：deveco-provider 0.1.0 首次发布 + 生产热重载生效**：
   - **需求**：用户原话「请按仓库发布链路生成 deveco-provider 产物、补 registry 条目并通过宿主热重载生效」。
   - **发布链**：dispatch CI `plugin=deveco-provider version=0.1.0 allow_partial=true`（run 49015737405，head 9704e724），Release 479768698 建 tag `deveco-provider-v0.1.0`，5 平台 zip + checksums（darwin/arm64 因 runner 取消按 allow_partial 丢弃）；`sha256sum -c` 5/5 OK；registry 条目由本地带真实 sha256 一次写入（`7a92bb3`），远端验证 FINAL ALL PASS。
   - **生产生效**：`plugin-store install` HTTP 200 `restart_required=false`（source `source-636fa01121af` 动态取得）；新插件首次安装走 `plugin loaded` + `plugin registered`（非 hot reloaded 属正常），`configured/registered/enabled/effective_enabled` 全 True；落盘 `.so` sha256 `ba7e1d87…4a5ee` 与 release zip 内逐字节一致；accounts/panel 均 200；容器 RestartCount=0（未重启）。
   - **插曲（已闭环）**：本轮曾误把空 artifacts 的 registry 占位条目推上远端（`7d827d7` 由并发会话修复移除）；生产源经探测（minimax/lobster 0.4.1 install 200）确认未整体失效，仅在 assets 就绪后才写入带真实 sha256 的完整条目，最终态正确。
 
 ### **本会话（2026-12-13 03:30 - 03:55）：lobster-provider 模型别名路由修复（v0.4.2，已发布上线并热重载生效）**：
-- **本会话（2026-12-13 03:30 - 03:55）：lobster-provider 模型别名路由修复（v0.4.2，已发布上线并热重载生效）**：
   - **需求**：用户原话「Lobster-provider的模型别名设置好像有问题, 我们这样设置后, free、deepseek-v4.1-flash好像无法使用。」
     附带检查：用户追问「opencode是不是也有这个别名不生效的问题, 也检查一下」。
   - **根因**：宿主把同名客户端模型合并为跨 provider 候选池，再按凭据级 `auth.Attributes["priority"]` 最高档筛选；
@@ -253,7 +248,6 @@
     早期部分临时脚本曾打印 OAuth token / 客户端 API key 原值（`.tmp_lobster_prio2.py`、`.tmp_lobster_cfgsweep.py`、`.tmp_lobster_aliassweep.py`），**是否轮换凭据待用户决定**。
 
 ### **本会话（2026-12-13 02:56 - 03:26）：minimax 调度器改为全池按积分降序加权轮询（v0.2.25，已发布上线并热重载）**：
-- **本会话（2026-12-13 02:56 - 03:26）：minimax 调度器改为全池按积分降序加权轮询（v0.2.25，已发布上线并热重载）**：
   - **需求**：用户原话「积分高的优先使用，并不是其他账号就不使用了，而是积分高的优先使用，这样改积分前3高的优先使用，不要堆积一个账号使用。」「那我们改成按照积分高到底轮询使用呢?」「不能插件内部控制吗?」「插件内连从积分高的开始轮询都做不到吗?」
     经问答卡确认为**全池按积分加权轮询**（非仅限前 3 名）+ **按积分高低加权**；
     用户后两轮追问针对的是「能否在插件内部完成选号」的**能力可得性**，不是「是否接受占用全局调度槽」的代价取舍。
@@ -292,7 +286,6 @@
     workbuddy / traework 的账号切换行为回落宿主 round-robin 需一并观测；未主动造流量复测（按「等自然流量」约定）。
 
 ### **本会话（2026-12-13 02:10 - 03:15）：新增正式插件 `deveco-provider`（华为 DevEco Code 登录代理）完成实现 + 本地单测全绿**：
-- **本会话（2026-12-13 02:10 - 03:15）：新增正式插件 `deveco-provider`（华为 DevEco Code 登录代理）完成实现 + 本地单测全绿**：
   - **需求**：用户原话「请把已验证的 DevEco 登录流程实现为正式插件，并补齐模型代理接口与本地测试。插件名称 deveco-provider，有账号面板（参考 workbuddy），支持授权登录账号」。
   - **交付**：`deveco/` 38 个 .go（≤200 行基线，总 4231 行）+ panel.html（608 行）+ 根 `test/deveco/` 7 个测试文件（56 用例）+ `.github/workflows/build.yml` 7 处 CI 接入 + `scripts/deveco_login_probe.py` 协议探针；需求主文档 `doc/2-需求/2026-12-13_021000_deveco-provider_需求主文档.md`、实施计划 `doc/3-实施/2026-12-13_021000_deveco-provider_实施总览.md`、测试记录 `doc/5-tests/2026-12-13_021000_deveco-provider_测试记录.md`、6-review `doc/6-review/2026-12-13_021000_deveco-provider_6-review.md` 全部落盘。
   - **能力**：loopback 回调授权登录（GET+POST `/callback`、code/state 校验）+ token 换取/30 天续期 + 模型动态发现（`modelConfig`，静态表仅兜底三模型）+ 流式/非流式代理 + 账号面板（授权登录入口 / 账号卡 / 配额 / 只读配置 / 模型测试 / 删除确认 / 明暗主题）+ 管理路由 `login/start` 与 `login/poll`。
@@ -300,10 +293,7 @@
   - **交接点**：代码与本地测试完成，已提交并推送 `6a3c136`（57 文件显式列出，避开其他会话改动，askpass 用完即删），本地与 `origin/main` 同步（0/0）；最终 shim 复验全绿。`registry.json` 条目延后到产物就绪；本轮未发布、未重启生产容器。生产真实流量项（Session-Id ≤32、并发 1 槽、多模态回退、固定回调端口白名单）待上线后观测。
 - 已下线插件：`gemini-provider`（2026-10-11）、`notion-provider`（2026-10-22）。**`doubao-provider` 2026-10-22 下线、2026-11-14 以工作模式 0.1.7 重新上线；0.1.8 面板重写与导入导出、0.1.9 书签一键授权、0.1.11 测试模型改别名目录 + conversation_mode 改整数、0.1.19 出站 session 组过滤（后被 0.1.21 撤销）、0.1.20 错误码文案改写、0.1.21 真实设备指纹 `s_v_web_id` 采集、0.1.22 新增网页链路别名 `doubao/web`、0.1.31~0.1.38 多账号会话粘性/拒答态/封面图/msToken 自动续期/空闲保活、0.1.39 吸收 ChinaCPA 视频生成逻辑 —— 均已上线并热重载，生产 `active_version=0.1.39`（2026-11-25）。**
 
-## 项目概况
-
 ### **本会话（2026-12-13 00:01 - 00:05）：生产宿主 /tmp 历史探针脚本清理（用户裁定授权）**：
-- **本会话（2026-12-13 00:01 - 00:05）：生产宿主 /tmp 历史探针脚本清理（用户裁定授权）**：
   - **用户指令**：承接上一轮 wrap_up 选择「清理宿主 /tmp 历史探针脚本」。
   - **清理前边界核查（关键，避免误删生产资产）**：
     - 容器 `cli-proxy-api` 的 bind mount 源是 `/usr/local/src/cli-proxy-api/{auths,config,log,static,plugins,gitstore,objectstore,pgstore,mysqlstore}`，**不是** `/tmp`；`/usr/local/src/cli-proxy-api/CLIProxyAPI` **不存在** —— 生产二进制只存在于容器镜像层 + `/tmp/cpa-host-bin/CLIProxyAPI`。
@@ -315,7 +305,6 @@
   - **生产验证（全部通过）**：容器 `restarts=0`、`started` 仍是 `2026-12-11T19:35:17Z`（未重启）；11 个容器全部 Up；`config.yaml` 1141 行可读；tracker 面板 `/v0/resource/plugins/workbuddy-token-usage/stats` 返回 200 且 schema 正常；清理时段 CPA 日志无 error/panic/fatal。
 
 ### **本会话（2026-12-12 22:38 - 23:56）：生产「零零碎碎小输入」请求的只读归因（未改任何生产配置）**：
-- **本会话（2026-12-12 22:38 - 23:56）：生产「零零碎碎小输入」请求的只读归因（未改任何生产配置）**：
   - **用户问题**：面板上看到生产有零散小输入请求，问是什么请求。
   - **结论（高置信度）**：这些是**生产服务器本机上的临时调试/路由探测脚本**发出的测试请求，不是业务流量，也不是面板统计误差。请求体固定为 `{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"hi"}],"max_tokens":8,"stream":false}`（以及 content 为 `ping` / `route-probe-*` 的变体），直连 `http://127.0.0.1:8317/v1/chat/completions`，**绕过 nginx vhost**（22:35 该分钟 nginx 原始 JSON 日志中 `chat/completions` 计数 = 0）。
   - **直接证据**：宿主 `/tmp` 下 `lobster_route.py`（mtime 23:31:56）循环 `['deepseek-v4.1-flash','free','MiniMax-M4']` 各 `post(m, 4)`，请求体 `content:"hi"` + `max_tokens:16`；`lobster_route2.py`（23:32:05）同款并多一个模型。另有 `probe_usage_flow.sh`（content `ping`）、`probe_quotaflow.sh` / `probe_keymatch.sh`（content `hi`）、`probe_collision.sh`（content `route-probe-20261209`）、`cache_probe.py` / `conn_reuse.py` / `h2_probe.py`（`max_tokens:8` + `deepseek-v4.1-flash`）。
@@ -326,7 +315,6 @@
   - **取证纪律**：全程只读；未造流量、未改配置、未重启容器。已删除生产 `/tmp/tt_probe.db`、`/tmp/probe_db.py` 与本地 `.probe_*` 探测文件。宿主 `/tmp` 下大量历史探针脚本（`lobster_*.py`、`probe*.sh`、`f*.py` 等）为用户调试资产，**未擅自删除**，建议用户自行清理。
 
 ### **本会话（2026-12-12 21:26 - 21:50）：minimax 面板统计行新增「可用积分」汇总卡（v0.2.24，已发布上线并热重载）**：
-- **本会话（2026-12-12 21:26 - 21:50）：minimax 面板统计行新增「可用积分」汇总卡（v0.2.24，已发布上线并热重载）**：
   - **需求**：用户原话「可以这一行, 加一个卡片, 展示可用积分, 一行5个卡片。」附面板截图，红框落在顶部统计行（账号总数 / 启用 / 停用 / 授权账号）。经问答卡由用户裁定为「统计行补第 5 张汇总卡」——在原统计行新增第 5 张卡展示全部账号可用积分合计，不新增独立行、不拆成每账号一张卡。
   - **改动落点**：`minimax/internal/plugin/panel.html`（纯前端，后端 `/accounts` 契约未变——积分早已随 `quota.credit` 下发）。`.summary` 栅格由 `repeat(4,…)` 改为 `repeat(5,minmax(0,1fr))`；新增 `.stat .v .unit` 样式；新增前端函数 `sumAvailableCredit(accounts)`；`renderSummary(sum, total, accounts)` 增加 accounts 入参并渲染第 5 项「可用积分 / <合计> 积分」。
   - **汇总口径**：① 只累加未停用账号的积分（停用账号不参与路由，对齐 coze 面板既有 `if(!a.disabled && …)` 过滤）；② 只累加纯数字形态，带单位或说明文字的形态（如签到积分「100 积分」）量纲不同、按未知处理；③ 负数按无效处理；④ 没有任何已知积分时返回 `null`、界面显示「—」，**不伪造 0 积分**（沿用 `panel_snapshot.go` 既有约定）；⑤ 合计保留 3 位小数（`Math.round(sum*1000)/1000`）避免浮点尾数。
@@ -340,7 +328,6 @@
   - **未验证/遗留**：浏览器整页截图未取（生产面板需 management key 才能取数，走「生产真实负载 + 面板原生脚本」等效路径取证）；生产账号 priority 复原（4 个账号原值不可恢复，唯一幸存 kTn=30）仍待用户重新设定；按积分路由的 Scheduler 方向用户已暂缓，其代码（`scheduler.go` / `scheduler_test.go` / `plugin.go` 的 Scheduler 声明）保留在工作树但**本轮未提交**，避免抢占生产 `traework-provider` 的全局调度槽。
 
 ### **本会话（2026-12-12 22:10 - 22:50）：doubao-provider 阶段 2 收口 —— 文档归档补齐、gofmt 修正、面板到期时间补首屏**：
-- **本会话（2026-12-12 22:10 - 22:50）：doubao-provider 阶段 2 收口 —— 文档归档补齐、gofmt 修正、面板到期时间补首屏**：
   - **承接**：阶段 2（菜单驱动目录 + 续期观测）的代码、发布、生产验收在上一轮已全部完成；本轮负责补齐本仓库要求的收口门禁（6-review 归档、文档一致性、风格回归）并修复过程中发现的真实缺陷。
   - **6-review 缺失（已补）**：阶段 2 此前没有 `doc/6-review/` 归档。按 `code-style-consistency-rules` 的静态 Owner 路由（`scripts/static_owner_router.py`，命中 6 步：STYLE-01/02/03/04/08/09）逐步检查后归档为 `doc/6-review/2026-12-12_223000_doubao阶段2_菜单驱动目录与续期观测_6-review.md`，结论 `STYLE: PASS`。
   - **gofmt 对齐不合规（本轮修复）**：`catalog_flex_test.go` / `catalog_test.go` / `completion.go` / `management.go` / `work_model_discovery.go` 在 CRLF 归一后暴露纯空白对齐差异，`management.go` 另缺一个函数间空行。对照父提交 `d2921ed^` 同文件（经 LF 归一后 gofmt-clean）确认是阶段 2 引入而非历史遗留，已按 gofmt 修正并转回 CRLF 落盘；复验全仓 `doubao/*.go` gofmt 不合规文件数 = 0，`build / vet / test` 全绿（104.899s）。提交 `32e5d32`。
@@ -354,7 +341,6 @@
   - **未验证/遗留**：samantha 免签名通道真实出字仍未实测（生产账号已带 `ms_token`，未进入该通道）；浏览器首屏整页截图未取（管理密钥登录墙，未注入凭据）；阶段 3（SDK 升 v8 + 凭证级风控）、阶段 4（面板配额 + 三协议格式）未启动。
 
 ### **本会话（2026-12-12 19:38 - 22:10）：doubao-provider 阶段 2 生产验收收口 —— 菜单驱动目录已生效，解析报错定位为旧实例残留**：
-- **本会话（2026-12-12 19:38 - 22:10）：doubao-provider 阶段 2 生产验收收口 —— 菜单驱动目录已生效，解析报错定位为旧实例残留**：
   - **承接**：阶段 2（服务端菜单驱动目录 + 续期观测）代码已完成（`catalog.go` 345 行 / `catalog_test.go` / `renew_view_test.go`），本轮负责发布到生产并完成验收。
   - **真实缺陷（本轮修复）**：上游 `/alice/slot/action_bar_v3/brief_list` 的 `item_id` 以**数字**返回（`9`/`10001`/`0`），结构体声明成 `string` ⇒ 整份菜单 `json.Unmarshal` 失败，阶段 2 核心功能在生产完全取不到数据。修复：新增 `catalogFlexString`（自定义 `UnmarshalJSON`，兼容 string/number/null，布尔与对象报错），`workMenuEntry.ItemID`/`ModelItemKey`、`workModeGroup.ModeID`、`workModelExtra` 两字段全部改用；新增 `catalog_flex_test.go`（117 行 2 用例）。提交 `da1d215`（版本 1.1.0→1.1.1）。测试二次发现 `mode_id` 兼容缺口（真实返回是字符串，上轮夹具误写数字），一并放宽。
   - **关键定位教训**：报错文案 `of type string` 是 Go 内置 `string` 的专属特征，而自定义 `UnmarshalJSON` 的报错是「无法解析为字符串或数字」——**格式对不上 ⇒ 跑的不是这份代码**。四步排除：生产 `.so` 内 `main.catalogFlexString` 符号在 1.1.1 存在（1.1.0 shadow 为 0）、CI head_sha 与本地提交一致、回归用例 PASS、全仓库仅一处 `workMenuEntry` 定义。**真正根因是旧实例残留 goroutine**：热重载只加载新 `.so`，旧实例代码段仍被映射（maps 里同时驻留 3 个 shadow 文件），其定时任务继续跑到自然结束——最后一条报错停在 20:05:14（= hot reload 后 2 秒），此后 20:09/20:10/20:13 三次拉目录无任何报错。
