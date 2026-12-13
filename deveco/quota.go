@@ -48,31 +48,32 @@ func handleQuotaFetch(raw []byte) ([]byte, error) {
 //
 // [参数] snapshot 配额快照。
 // [返回] pluginapi.QuotaFetchResponse：配额回包。
-// 最近修改时间：2026-12-13 05:40:00；改动原因：新增配额提供者。
+// 最近修改时间：2026-12-13 15:20:00；改动原因：按配额池输出，去掉同池重复条目。
 //
-// 配额键是上游内部模型名（如 DeepSeek_4_1_Flash），与对外 model_id 不同名，
-// 这里原样展示上游键，避免映射错配让用户误读额度归属。
+// 快照里的每个条目是一份真实配额池（上游把同一额度挂在多个模型名下，
+// 已按用量签名折叠）。这里按池输出，避免宿主配额界面出现成片重复行。
 func quotaResponse(snapshot *quotaSnapshot) pluginapi.QuotaFetchResponse {
 	resp := pluginapi.QuotaFetchResponse{}
 	if snapshot == nil {
 		return resp
 	}
 	buckets := make([]pluginapi.QuotaBucket, 0, len(snapshot.Models))
-	for _, usage := range snapshot.Models {
-		remaining, total := 0.0, usage.Total
+	for _, pool := range snapshot.Models {
+		remaining, total := 0.0, pool.Total
 		if total > 0 {
-			remaining = usage.Remaining / total
+			remaining = pool.Remaining / total
 		}
+		label := quotaPoolLabel(pool)
 		buckets = append(buckets, pluginapi.QuotaBucket{
 			Window:            fmt.Sprintf("%dh", snapshot.PeriodHours),
 			RemainingFraction: remaining,
 			ResetTime:         snapshot.NextResetTime,
-			Description:       fmt.Sprintf("%s 剩余 %d/%d", usage.Name, int64(usage.Remaining), int64(total)),
+			Description:       fmt.Sprintf("%s 剩余 %d/%d", label, int64(pool.Remaining), int64(total)),
 		})
 		resp.Summary = append(resp.Summary, pluginapi.QuotaMetric{
-			Key:   "remaining_" + sanitizeKey(usage.Name),
-			Label: usage.Name,
-			Value: usage.Remaining,
+			Key:   "remaining_" + sanitizeKey(pool.Name),
+			Label: label,
+			Value: pool.Remaining,
 			Unit:  "tokens",
 		})
 	}

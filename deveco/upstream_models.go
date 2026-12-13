@@ -130,19 +130,20 @@ func (c *client) fetchQuota(ctx context.Context, sa *storedAuth) (*quotaSnapshot
 	if payload.Code != 0 && payload.Code != 200 {
 		return nil, fmt.Errorf("queryUsageQuota code=%d message=%s", payload.Code, truncate(payload.Message, 120))
 	}
-	snapshot := &quotaSnapshot{
+	usageList := make([]quotaModelUsage, 0, len(payload.Data.UserHourly.Usage))
+	for key, usage := range payload.Data.UserHourly.Usage {
+		usage.Name = key
+		usageList = append(usageList, usage)
+	}
+	return &quotaSnapshot{
 		Enabled:       payload.Data.UserHourly.Enabled,
 		PeriodHours:   payload.Data.UserHourly.PeriodHours,
 		NextResetTime: payload.Data.UserHourly.NextResetTime,
-		Models:        make([]quotaModelUsage, 0, len(payload.Data.UserHourly.Usage)),
-		FetchedAt:     time.Now().UTC(),
-	}
-	for key, usage := range payload.Data.UserHourly.Usage {
-		usage.Name = key
-		snapshot.Models = append(snapshot.Models, usage)
-	}
-	sortQuotaUsage(snapshot.Models)
-	return snapshot, nil
+		// 折叠到真实配额池：上游把同一个额度池挂在多个模型名下，
+		// 原样透传会在面板与宿主配额界面渲染出成片的重复条目。
+		Models:    foldQuotaUsage(usageList),
+		FetchedAt: time.Now().UTC(),
+	}, nil
 }
 
 // quotaPath 是配额查询端点。
@@ -153,8 +154,9 @@ type quotaSnapshot struct {
 	Enabled       bool
 	PeriodHours   int
 	NextResetTime string
-	Models        []quotaModelUsage
-	FetchedAt     time.Time
+	// Models 是折叠后的配额池，按代表名排序。
+	Models    []quotaPool
+	FetchedAt time.Time
 }
 
 // quotaModelUsage 是单个模型在周期内的用量。
@@ -163,19 +165,4 @@ type quotaModelUsage struct {
 	Total     float64 `json:"total"`
 	Used      float64 `json:"used"`
 	Remaining float64 `json:"remaining"`
-}
-
-// sortQuotaUsage 按名称排序，让面板每次渲染顺序稳定。
-//
-// [参数] models 用量列表。
-// [返回] 无。
-// 最近修改时间：2026-12-13 04:45:00；改动原因：新增配额查询。
-func sortQuotaUsage(models []quotaModelUsage) {
-	for i := 0; i < len(models)-1; i++ {
-		for j := i + 1; j < len(models); j++ {
-			if models[j].Name < models[i].Name {
-				models[i], models[j] = models[j], models[i]
-			}
-		}
-	}
 }

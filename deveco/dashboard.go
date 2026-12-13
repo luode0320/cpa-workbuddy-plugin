@@ -23,8 +23,8 @@ type accountRow struct {
 	QuotaPeriodHours int `json:"quota_period_hours,omitempty"`
 	// QuotaResetTime 是配额重置时间。
 	QuotaResetTime string `json:"quota_reset_time,omitempty"`
-	// Models 是按上游键统计的周期用量。
-	Models []quotaModelUsage `json:"models,omitempty"`
+	// Models 是折叠后的配额池，按代表名排序。
+	Models []quotaPool `json:"models,omitempty"`
 	// Stale 标记配额来自缓存而非本次真实回源。
 	Stale bool `json:"stale,omitempty"`
 	// Success / Failed 是宿主统计的调用结果。

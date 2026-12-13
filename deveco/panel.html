@@ -78,6 +78,8 @@ button:disabled{opacity:.5;cursor:default}
 .pb-bar{height:100%;background:var(--ok);border-radius:99px;transition:width .5s ease}
 .pb-bar.warn{background:var(--warn)}.pb-bar.err{background:var(--err)}
 .pb-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,monospace;font-size:11px}
+.pb-alias{font-size:10px;color:var(--mut);font-weight:400;margin-left:4px}
+.pb-alias-list{margin-top:4px;font-size:10px;color:var(--mut);font-family:ui-monospace,monospace;word-break:break-all;line-height:1.5}
 .actions{margin-top:12px;display:flex;gap:8px;flex-wrap:wrap}
 .summary{padding:16px;margin-bottom:14px}
 .summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
@@ -418,13 +420,17 @@ function quotaHTML(a){
     const total=Number(m.total)||0, used=Number(m.used)||0;
     const pct=total>0?Math.min(100,Math.max(0,used/total*100)):0;
     const cls=pct>=90?"err":(pct>=70?"warn":"");
+    const aliases=Array.isArray(m.aliases)?m.aliases:[];
+    const aliasHint=aliases.length?' <span class="pb-alias">共用 '+esc(String(aliases.length))+' 个模型名</span>':'';
+    const aliasList=aliases.length?'<div class="pb-alias-list">'+aliases.map(x=>esc(x)).join("、")+"</div>":"";
     return '<div class="pb"><div class="pb-label"><span class="pb-name">'+esc(m.name)+
-      '</span><span>已用 '+esc(fmtNum(used))+" / "+esc(fmtNum(total))+"</span></div>"+
-      '<div class="pb-track"><div class="pb-bar '+cls+'" style="width:'+pct.toFixed(1)+'%"></div></div></div>';
+      aliasHint+'</span><span>已用 '+esc(fmtNum(used))+" / "+esc(fmtNum(total))+"</span></div>"+
+      '<div class="pb-track"><div class="pb-bar '+cls+'" style="width:'+pct.toFixed(1)+'%"></div></div>'+aliasList+"</div>";
   }).join("");
   const head='<div class="pkgs">周期用量'+
     (a.quota_period_hours?"（"+esc(String(a.quota_period_hours))+" 小时）":"")+
-    (a.stale?' <span class="badge stat">缓存</span>':"")+"</div>";
+    (a.stale?' <span class="badge stat">缓存</span>':"")+
+    (a.models.length===1?' <span class="badge stat">账号级共享额度</span>':"")+"</div>";
   return head+rows;
 }
 
