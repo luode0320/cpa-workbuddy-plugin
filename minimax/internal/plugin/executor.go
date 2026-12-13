@@ -752,9 +752,19 @@ func (m *Manager) pumpStreamContext(ctx context.Context, downID, upstreamID, out
 			closeStreams(errclass.Redact(terminated.Message))
 			return
 		}
-		// 7. 上游已经发出原生终结事件：本次交换在语义上完整，转换器补齐收尾
-		//    形状是协议形状要求，不是上游事实。此处按正常收口，既不追加错误，
-		//    也不把账号误判成上游故障。
+		// 7. 上游已经发出原生终结事件，但转换器仍报了收尾错误：上游事实是完整的，
+		//    但转换器没能把收尾形状补对（例如 Responses 的 response.completed
+		//    合成失败）。此时错误不能被静默吞掉——吞掉会让下游收到一个既没有
+		//    成功终结帧、又没有错误说明的半截流。转换器已产出的内容事件已在上方
+		//    发出，这里只按原错误关闭下游。
+		if finishErr != nil {
+			debugTrace("executor stream finish error after terminal class=%v", finishErr)
+			closeStreams(errclass.Redact(finishErr.Error()))
+			return
+		}
+		// 8. 上游已经发出原生终结事件且转换器没有报错：本次交换在语义上完整，
+		//    转换器补齐收尾形状是协议形状要求，不是上游事实。此处按正常收口，
+		//    既不追加错误，也不把账号误判成上游故障。
 		debugTrace("executor stream terminal observed upstream=%t convDone=%t", upstreamClosed, convDone)
 	}
 }

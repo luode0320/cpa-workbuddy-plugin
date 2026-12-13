@@ -165,3 +165,46 @@ func TestPayloadHasTypeJSONShapes(t *testing.T) {
 		})
 	}
 }
+
+// upstreamTerminalWithoutStopReasonFrames 是「上游发了原生 message_stop，但没给
+// stop_reason」的帧：data 行带 type=message_stop，terminalTap 因此判定终结事件
+// 已到；apix 侧则因为 stopReason 为空而在 Finish() 阶段报「缺终结态」。
+//
+// 这两套判据的差异是真实的：terminalTap 看 data 行的 JSON type，apix 看事件
+// 序列里是否累积到 stop_reason。两者不一致时，收尾阶段必须把转换器的错误
+// 如实上报，不能因为「上游看起来已终结」就把错误静默吞掉。
+const upstreamTerminalWithoutStopReasonFrames = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m2\",\"model\":\"m\",\"usage\":{\"input_tokens\":3}}}\n\n" +
+	"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+	"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"partial\"}}\n\n" +
+	"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
+	"event: message_delta\ndata: {\"type\":\"message_stop\"}\n\n"
+
+// TestExecuteStreamTerminalSeenButFinishErrorIsReported 覆盖「上游已发原生终结
+// 事件、转换器却在收尾时报错」的组合。
+//
+// 判据：下游必须带错误关闭。终结事件已到只说明上游事实完整，不代表转换器
+// 成功补齐了收尾形状；把转换器的错误吞掉会让客户端收到一个既没有成功终结
+// 帧、又没有错误说明的半截流。
+func TestExecuteStreamTerminalSeenButFinishErrorIsReported(t *testing.T) {
+	m, f := newStreamManager(t, streamScript{
+		upstreamID: "up-terminal-no-stopreason",
+		frames:     []string{upstreamTerminalWithoutStopReasonFrames},
+	})
+	resp, err := m.HandleCall("executor.execute_stream",
+		execStreamReqBody("minimax/messages-alt", "claude", []byte(ccRequestBody), "down-terminal-err"))
+	if err != nil {
+		t.Fatalf("execute_stream: %v", err)
+	}
+	if env := decodeEnv(t, resp); !env.OK {
+		t.Fatalf("envelope = %+v", env.Error)
+	}
+	m.bridge.WaitForInFlight(5 * time.Second)
+
+	closes := f.callsOf(pluginabi.MethodHostStreamClose)
+	if len(closes) != 1 {
+		t.Fatalf("downstream closes = %d, want 1", len(closes))
+	}
+	if !strings.Contains(string(closes[0].payload), "ended before a terminal state") {
+		t.Fatalf("downstream close must report the converter error: %s", closes[0].payload)
+	}
+}
