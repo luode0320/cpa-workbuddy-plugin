@@ -6,13 +6,14 @@ import (
 	"strings"
 )
 
-// prepareModelPayload 校正请求体里的 model 字段。
+// prepareModelPayload 校正请求体里的 model 字段，并归一化上游不接受的角色。
 //
 // [参数] raw 客户端请求体；model 宿主选中的模型。
 // [返回] []byte 校正后的请求体；error 解码失败原因。
-// 最近修改时间：2026-12-13 04:50:00；改动原因：新增请求体模型字段校正。
+// 最近修改时间：2026-12-13 15:45:00；改动原因：新增 developer 角色归一化，修复上游 400。
 //
-// 只改 model，其余参数原样透传：显式 max_tokens 一律不抬地板、不预截断。
+// 只改 model 与 messages 里的角色取值，其余参数原样透传：
+// 显式 max_tokens 一律不抬地板、不预截断。
 func prepareModelPayload(raw []byte, model string) ([]byte, error) {
 	if len(raw) == 0 {
 		return nil, errEmptyRequestPayload
@@ -24,6 +25,7 @@ func prepareModelPayload(raw []byte, model string) ([]byte, error) {
 	if trimmed := strings.TrimSpace(model); trimmed != "" {
 		obj["model"] = trimmed
 	}
+	normalizeMessageRoles(obj)
 	return json.Marshal(obj)
 }
 
