@@ -255,7 +255,7 @@ func TestHandleStartLoginReturnsPublicBridgeURL(t *testing.T) {
 
 	raw, err := json.Marshal(pluginapi.AuthLoginStartRequest{
 		Provider: providerName,
-		BaseURL: "http://127.0.0.1:8317/v8/management/oauth/callback",
+		BaseURL:  "http://127.0.0.1:8317/v8/management/oauth/callback",
 	})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
