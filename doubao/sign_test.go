@@ -94,6 +94,48 @@ func TestSignCoversRequestBody(t *testing.T) {
 	}
 }
 
+// TestWebUserAgentMatchesSignerShim 校验请求头 UA 与签名 SDK 内置 UA 逐字节一致。
+//
+// 为什么必须有这条守卫：a_bogus 把 UA 编码进签名，UA 与签名不一致时上游判
+// 「签名伪造」，回 710022004 semantic_reasoning（人机验证），而不是回一个能指错的
+// 错误码——2026-12-14 实测就是这样：请求头 UA=Chrome/131、SDK 内置 UA=Chrome/147，
+// 两个已进风控的账号全部 710022004，把 UA 对齐后立刻正常出字。
+//
+// SDK 升级会改 shim 里的 UA；此测试失败即代表签名与请求头已经漂移，必须同步改
+// webUserAgent，而不是忽略。
+// [参数] t: 测试上下文。
+// [返回] 无。
+// 最近修改时间：2026-12-14 01:20:00；改动原因：新增，防止 UA 与签名 SDK 漂移。
+func TestWebUserAgentMatchesSignerShim(t *testing.T) {
+	shimUA := shimNavigatorUserAgent(t)
+	if shimUA == "" {
+		t.Fatal("未能从签名 shim 里解析出 navigator.userAgent")
+	}
+	if shimUA != webUserAgent {
+		t.Fatalf("请求头 UA 与签名 SDK 内置 UA 不一致，上游会判签名伪造并回 710022004\nshim UA: %s\nwebUserAgent: %s", shimUA, webUserAgent)
+	}
+}
+
+// shimNavigatorUserAgent 从签名 shim 源码里取出 navigator.userAgent 的字面值。
+//
+// [参数] t: 测试上下文。
+// [返回] UA 文本；未解析到时返回空串。
+// 最近修改时间：2026-12-14 01:20:00；改动原因：新增，守卫辅助。
+func shimNavigatorUserAgent(t *testing.T) string {
+	t.Helper()
+	const marker = "userAgent:'"
+	idx := strings.Index(bdmsShimSource, marker)
+	if idx < 0 {
+		return ""
+	}
+	rest := bdmsShimSource[idx+len(marker):]
+	end := strings.Index(rest, "'")
+	if end < 0 {
+		return ""
+	}
+	return rest[:end]
+}
+
 // valueAfter 取 query 里某个键的值（到下一个 & 为止）。
 // [参数] raw: 完整 URL；key: 形如 "a_bogus=" 的键前缀。
 // [返回] 值文本；未命中返回空串。

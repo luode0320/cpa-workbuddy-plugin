@@ -36,10 +36,15 @@ import (
 const (
 	// webUserAgent 是模拟网页端请求的 User-Agent。
 	//
-	// 主版本号必须与内置签名 SDK 的口径一致：签名算法把它们编码进 a_bogus，
-	// 与请求头版本不一致时上游按「协议不符」直接回 -1（2026-11-16 实测：
-	// 改成 Chrome/157 + 3.45.7 后两个账号同时从可用变为 -1）。
-	webUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	// 必须与内置签名 SDK（assets/bdms-shim.js 的 navigator.userAgent）逐字节一致：
+	// 签名算法把 UA 编码进 a_bogus，UA 与签名不一致时上游判「签名伪造」，
+	// 直接回 710022004 semantic_reasoning（人机验证）。
+	//
+	// 2026-12-14 实测（旧值 Chrome/131.0.0.0 与 SDK 的 Chrome/147.0.7727.149 不一致）：
+	//   - 失败账号：请求头 UA=131 → 710022004；UA=147 → 正常出字；两轮 8/8 一致；
+	//   - 正常账号：两种 UA 均出字（说明该账号本身未进风控，仅签名形态决定成败）。
+	// 因此这里对齐 SDK 的 UA，而不是跟随浏览器当前版本——浏览器 UA 变化由 shim 决定。
+	webUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.7727.149 Safari/537.36"
 
 	// doubaoAID 是豆包网页端的应用标识。
 	doubaoAID = "497858"
@@ -48,7 +53,19 @@ const (
 	doubaoVersionCode = "20800"
 
 	// doubaoPCVersion 是网页端版本号，必须与内置签名 SDK 口径一致。
-	doubaoPCVersion = "3.41.4"
+	//
+	// 2026-12-14 取证更新：网页端实测 /chat/completion 的 pc_version 为 3.49.10
+	// （CDP 抓真实请求所得），旧值 3.41.4 已与网页端脱节。上游按 query 里的
+	// 版本号做协议版本判定，过时版本会被计入设备可信度扣分项。
+	doubaoPCVersion = "3.49.10"
+
+	// doubaoOS 是客户端平台标识，网页端真实请求带 os=windows（CDP 抓真实
+	// /chat/completion 所得），缺失会被计入设备可信度扣分项。
+	doubaoOS = "windows"
+
+	// doubaoTZName 是客户端时区标识，网页端真实请求带 tz_name=Asia/Shanghai
+	//（CDP 抓真实 /chat/completion 所得），缺失会被计入设备可信度扣分项。
+	doubaoTZName = "Asia/Shanghai"
 
 	// defaultBotID 是豆包默认助手 ID（realm 级常量）。
 	// 网页客户端从 /alice/basic/launch 响应的 assistant_bot_id 获取，
@@ -297,6 +314,10 @@ func buildBusinessQuery(deviceID, webID, webTabID, fp string, extra map[string]s
 	q.Set("samantha_web", "1")
 	q.Set("web_platform", "browser")
 	q.Set("use-olympus-account", "1")
+	// os 与 tz_name 是网页端真实请求必带的两项（CDP 抓真实 /chat/completion 所得：
+	// os=windows、tz_name=Asia/Shanghai）。缺失会被计入设备可信度扣分项。
+	q.Set("os", doubaoOS)
+	q.Set("tz_name", doubaoTZName)
 	if webTabID != "" {
 		q.Set("web_tab_id", webTabID)
 	}

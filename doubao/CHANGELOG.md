@@ -1,3 +1,18 @@
+## 1.4.3 (2026-12-14)
+
+### 修复
+
+- **请求头 UA 与签名 SDK 不一致，导致人机验证（710022004）误报**：网页端同一账号、同一浏览器、同一出口 IP 正常出字，插件侧却稳定回 `710022004 semantic_reasoning`（语义选图）。2026-12-14 逐层消融定位到根因：`a_bogus` 签名把 User-Agent 编码进签名值，而请求头发的 UA（`Chrome/131.0.0.0`）与内置签名 SDK 的 `navigator.userAgent`（`Chrome/147.0.7727.149`，见 `assets/bdms-shim.js`）**不是同一个字符串**，上游据此判定「签名伪造」并要求人机验证。消融矩阵（同一账号直连上游，两轮重复，8/8 一致）：请求头 UA=131 → 必 `710022004`；请求头 UA=147 → 正常出字；整个签名去掉 → 正常出字；单独带 `msToken` 不带签名 → 正常出字。已失效的「用户35650007802」「欧皇小德子」两个账号均在 UA=147 下恢复正常出字，未进风控的账号在两种 UA 下均正常。修复方式是把 `webUserAgent` 对齐到签名 SDK 的 UA（不跟随浏览器当前版本——浏览器 UA 由 shim 决定）。
+- **query 参数对齐网页端真实请求**：CDP 抓取网页端真实 `/chat/completion` 请求后补齐 `os=windows`、`tz_name=Asia/Shanghai` 两项，并把过时的 `pc_version` 由 `3.41.4` 更新为网页端实测的 `3.49.10`。消融实测这两项均非 710022004 的触发因子（改与不改结果相同），但网页端成功请求确实携带它们，缺失会被计入设备可信度扣分项，故一并对齐。
+
+### 新增
+
+- **UA 漂移守卫测试**：新增 `doubao/sign_test.go` 里的 `TestWebUserAgentMatchesSignerShim`，直接从 `assets/bdms-shim.js` 解析 `navigator.userAgent` 字面值并与 `webUserAgent` 逐字节比对。以后升级签名 SDK 若改了 shim 里的 UA，这条测试即会失败，避免再次出现「签名与请求头漂移 → 全体账号人机验证」这种没有明确错误码指向的静默失效。
+
+### 涉及文件
+
+- 修改：`doubao/protocol.go`（请求头 UA 对齐签名 SDK；补 `os` / `tz_name`；`pc_version` 更新为 3.49.10）、`doubao/sign_test.go`（新增 UA 漂移守卫测试）、`doubao/VERSION`、`doubao/main.go`（版本号 1.4.2 → 1.4.3）
+
 ## 1.4.2 (2026-12-14)
 
 ### 修复
