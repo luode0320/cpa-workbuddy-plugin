@@ -3,10 +3,20 @@ package plugin
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
+
+// schedulerFreshSnapshotAt 返回一个「刚刚刷新」的快照时间戳。
+//
+// 调度路径对快照有 2 小时陈旧门槛（与 creditSnapshotFor 同一口径）：
+// 写死的日期会让夹具随时间推移整体失效，因此这里必须取当前时间。
+// [返回] RFC3339 格式的当前 UTC 时间戳。
+func schedulerFreshSnapshotAt() string {
+	return time.Now().UTC().Format(time.RFC3339)
+}
 
 // schedulerFixture 构造一个带宿主账号列表的 Manager，用于调度器测试。
 // [参数] t：测试句柄；entries：宿主账号列表。
@@ -73,9 +83,9 @@ func TestSchedulerPrefersHighestCreditAccount(t *testing.T) {
 	resetPanelCacheForTest()
 	defer resetPanelCacheForTest()
 	resetSchedulerIndexGuardForTest()
-	setPanelCacheForTest("idx-low", &quotaSnapshot{Credit: "513.742", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
-	setPanelCacheForTest("idx-mid", &quotaSnapshot{Credit: "5227.545", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
-	setPanelCacheForTest("idx-high", &quotaSnapshot{Credit: "12097.519", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
+	setPanelCacheForTest("idx-low", &quotaSnapshot{Credit: "513.742", FetchedAt: schedulerFreshSnapshotAt()}, nil)
+	setPanelCacheForTest("idx-mid", &quotaSnapshot{Credit: "5227.545", FetchedAt: schedulerFreshSnapshotAt()}, nil)
+	setPanelCacheForTest("idx-high", &quotaSnapshot{Credit: "12097.519", FetchedAt: schedulerFreshSnapshotAt()}, nil)
 
 	m := schedulerFixture(t, []pluginapi.HostAuthFileEntry{
 		{ID: "minimax-oauth-low", AuthIndex: "idx-low", Provider: ProviderID},
@@ -112,9 +122,9 @@ func TestSchedulerWeightedRotationSpreadsTraffic(t *testing.T) {
 	resetPanelCacheForTest()
 	defer resetPanelCacheForTest()
 	resetSchedulerIndexGuardForTest()
-	setPanelCacheForTest("idx-low", &quotaSnapshot{Credit: "100", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
-	setPanelCacheForTest("idx-mid", &quotaSnapshot{Credit: "1000", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
-	setPanelCacheForTest("idx-high", &quotaSnapshot{Credit: "10000", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
+	setPanelCacheForTest("idx-low", &quotaSnapshot{Credit: "100", FetchedAt: schedulerFreshSnapshotAt()}, nil)
+	setPanelCacheForTest("idx-mid", &quotaSnapshot{Credit: "1000", FetchedAt: schedulerFreshSnapshotAt()}, nil)
+	setPanelCacheForTest("idx-high", &quotaSnapshot{Credit: "10000", FetchedAt: schedulerFreshSnapshotAt()}, nil)
 
 	m := schedulerFixture(t, []pluginapi.HostAuthFileEntry{
 		{ID: "acct-low", AuthIndex: "idx-low", Provider: ProviderID},
@@ -170,8 +180,8 @@ func TestSchedulerIgnoresManualPriority(t *testing.T) {
 	resetPanelCacheForTest()
 	defer resetPanelCacheForTest()
 	resetSchedulerIndexGuardForTest()
-	setPanelCacheForTest("idx-a", &quotaSnapshot{Credit: "900", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
-	setPanelCacheForTest("idx-b", &quotaSnapshot{Credit: "100", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
+	setPanelCacheForTest("idx-a", &quotaSnapshot{Credit: "900", FetchedAt: schedulerFreshSnapshotAt()}, nil)
+	setPanelCacheForTest("idx-b", &quotaSnapshot{Credit: "100", FetchedAt: schedulerFreshSnapshotAt()}, nil)
 
 	m := schedulerFixture(t, []pluginapi.HostAuthFileEntry{
 		{ID: "acct-a", AuthIndex: "idx-a", Provider: ProviderID},
@@ -202,9 +212,9 @@ func TestSchedulerSpreadsAcrossPriorityTiers(t *testing.T) {
 	resetPanelCacheForTest()
 	defer resetPanelCacheForTest()
 	resetSchedulerIndexGuardForTest()
-	setPanelCacheForTest("idx-p50", &quotaSnapshot{Credit: "5000", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
-	setPanelCacheForTest("idx-p30", &quotaSnapshot{Credit: "3000", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
-	setPanelCacheForTest("idx-p0", &quotaSnapshot{Credit: "1000", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
+	setPanelCacheForTest("idx-p50", &quotaSnapshot{Credit: "5000", FetchedAt: schedulerFreshSnapshotAt()}, nil)
+	setPanelCacheForTest("idx-p30", &quotaSnapshot{Credit: "3000", FetchedAt: schedulerFreshSnapshotAt()}, nil)
+	setPanelCacheForTest("idx-p0", &quotaSnapshot{Credit: "1000", FetchedAt: schedulerFreshSnapshotAt()}, nil)
 
 	m := schedulerFixture(t, []pluginapi.HostAuthFileEntry{
 		{ID: "acct-p50", AuthIndex: "idx-p50", Provider: ProviderID},
@@ -245,8 +255,8 @@ func TestSchedulerRoundRobinsEqualCredit(t *testing.T) {
 	resetPanelCacheForTest()
 	defer resetPanelCacheForTest()
 	resetSchedulerIndexGuardForTest()
-	setPanelCacheForTest("idx-a", &quotaSnapshot{Credit: "500", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
-	setPanelCacheForTest("idx-b", &quotaSnapshot{Credit: "500", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
+	setPanelCacheForTest("idx-a", &quotaSnapshot{Credit: "500", FetchedAt: schedulerFreshSnapshotAt()}, nil)
+	setPanelCacheForTest("idx-b", &quotaSnapshot{Credit: "500", FetchedAt: schedulerFreshSnapshotAt()}, nil)
 
 	m := schedulerFixture(t, []pluginapi.HostAuthFileEntry{
 		{ID: "acct-a", AuthIndex: "idx-a", Provider: ProviderID},
@@ -285,8 +295,8 @@ func TestSchedulerExhaustedAccountGetsMinimalTraffic(t *testing.T) {
 	resetPanelCacheForTest()
 	defer resetPanelCacheForTest()
 	resetSchedulerIndexGuardForTest()
-	setPanelCacheForTest("idx-exhausted", &quotaSnapshot{Credit: "0", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
-	setPanelCacheForTest("idx-healthy", &quotaSnapshot{Credit: "5000", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
+	setPanelCacheForTest("idx-exhausted", &quotaSnapshot{Credit: "0", FetchedAt: schedulerFreshSnapshotAt()}, nil)
+	setPanelCacheForTest("idx-healthy", &quotaSnapshot{Credit: "5000", FetchedAt: schedulerFreshSnapshotAt()}, nil)
 
 	m := schedulerFixture(t, []pluginapi.HostAuthFileEntry{
 		{ID: "acct-exhausted", AuthIndex: "idx-exhausted", Provider: ProviderID},
@@ -327,7 +337,7 @@ func TestSchedulerIncludesUnknownCreditAccounts(t *testing.T) {
 	resetPanelCacheForTest()
 	defer resetPanelCacheForTest()
 	resetSchedulerIndexGuardForTest()
-	setPanelCacheForTest("idx-known", &quotaSnapshot{Credit: "1000", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
+	setPanelCacheForTest("idx-known", &quotaSnapshot{Credit: "1000", FetchedAt: schedulerFreshSnapshotAt()}, nil)
 
 	m := schedulerFixture(t, []pluginapi.HostAuthFileEntry{
 		{ID: "acct-known", AuthIndex: "idx-known", Provider: ProviderID},
@@ -366,7 +376,7 @@ func TestSchedulerIncludesUnknownCreditAccounts(t *testing.T) {
 func TestSchedulerPrefersKnownCreditOverUnknown(t *testing.T) {
 	resetPanelCacheForTest()
 	defer resetPanelCacheForTest()
-	setPanelCacheForTest("idx-known", &quotaSnapshot{Credit: "42", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
+	setPanelCacheForTest("idx-known", &quotaSnapshot{Credit: "42", FetchedAt: schedulerFreshSnapshotAt()}, nil)
 
 	m := schedulerFixture(t, []pluginapi.HostAuthFileEntry{
 		{ID: "acct-known", AuthIndex: "idx-known", Provider: ProviderID},
@@ -421,8 +431,8 @@ func TestSchedulerDefersWhenNoCreditKnown(t *testing.T) {
 func TestSchedulerSkipsDisabledAndForeignCandidates(t *testing.T) {
 	resetPanelCacheForTest()
 	defer resetPanelCacheForTest()
-	setPanelCacheForTest("idx-a", &quotaSnapshot{Credit: "10", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
-	setPanelCacheForTest("idx-b", &quotaSnapshot{Credit: "99", FetchedAt: "2026-12-12T10:00:00Z"}, nil)
+	setPanelCacheForTest("idx-a", &quotaSnapshot{Credit: "10", FetchedAt: schedulerFreshSnapshotAt()}, nil)
+	setPanelCacheForTest("idx-b", &quotaSnapshot{Credit: "99", FetchedAt: schedulerFreshSnapshotAt()}, nil)
 
 	m := schedulerFixture(t, []pluginapi.HostAuthFileEntry{
 		{ID: "acct-a", AuthIndex: "idx-a", Provider: ProviderID},
@@ -501,7 +511,7 @@ func TestRankSchedulerCandidatesGroupsByCredit(t *testing.T) {
 		{ID: "c", Provider: ProviderID},
 	}
 	credits := map[string]float64{"a": 100, "b": 50, "c": 50}
-	ranked := rankSchedulerCandidates(candidates, credits)
+	ranked := rankSchedulerCandidates(candidates, credits, defaultCreditThresholds())
 	if len(ranked) != 3 {
 		t.Fatalf("len(ranked) = %d, want 3", len(ranked))
 	}
@@ -532,5 +542,212 @@ func TestRegistrationDeclaresSchedulerCapability(t *testing.T) {
 	}
 	if !envelope.Result.Capabilities.SchedulerAcrossPriorities {
 		t.Fatal("Capabilities.SchedulerAcrossPriorities = false, want true")
+	}
+}
+
+// TestSchedulerPreserveTierYieldsToNormalTier 验证保活档整体让位：
+// 积分低于保活线 100 但不低于硬禁用线 20 的账号，在正常档候选存在时
+// 完全不参与本次挑选。
+//
+// 这是用户「积分低于 100 就提前禁用」诉求的真实落点：不是踢出池，而是
+// 提前降权、提前让位——生产 49 个账号里 32 个余额已归零，池容量极小，
+// 直接踢出会造成无可用账号。
+// [参数] t：测试句柄。
+// [返回] 无。
+// 最近修改时间：2026-12-14 00:15:00；改动原因：新增，保活档真实降权。
+func TestSchedulerPreserveTierYieldsToNormalTier(t *testing.T) {
+	resetPanelCacheForTest()
+	defer resetPanelCacheForTest()
+	resetSchedulerIndexGuardForTest()
+	// 保活档：35 分（介于硬禁用线 20 与保活线 100 之间）。
+	setPanelCacheForTest("idx-preserve", &quotaSnapshot{Credit: "35", FetchedAt: schedulerFreshSnapshotAt()}, nil)
+	// 正常档：1000 分。
+	setPanelCacheForTest("idx-normal", &quotaSnapshot{Credit: "1000", FetchedAt: schedulerFreshSnapshotAt()}, nil)
+
+	m := schedulerFixture(t, []pluginapi.HostAuthFileEntry{
+		{ID: "acct-preserve", AuthIndex: "idx-preserve", Provider: ProviderID},
+		{ID: "acct-normal", AuthIndex: "idx-normal", Provider: ProviderID},
+	})
+
+	// 连做 30 次调度，保活档账号一次都不能被选中。
+	for i := 0; i < 30; i++ {
+		raw, err := m.handleSchedulerPick(schedulerRequest(t, []pluginapi.SchedulerAuthCandidate{
+			{ID: "acct-preserve", Provider: ProviderID},
+			{ID: "acct-normal", Provider: ProviderID},
+		}))
+		if err != nil {
+			t.Fatalf("handleSchedulerPick() error = %v", err)
+		}
+		resp := schedulerResponse(t, raw)
+		if !resp.Handled {
+			t.Fatalf("round %d: Handled = false, want true", i)
+		}
+		if resp.AuthID == "acct-preserve" {
+			t.Fatalf("round %d: preserve-tier account was picked while a normal-tier account exists", i)
+		}
+		if resp.AuthID != "acct-normal" {
+			t.Fatalf("round %d: AuthID = %q, want acct-normal", i, resp.AuthID)
+		}
+	}
+}
+
+// TestSchedulerPreserveTierTakesOverWhenNoNormalTier 验证正常档为空时保活档兜底：
+// 把池清空会导致无可用账号与 503，保活档必须能承流。
+// [参数] t：测试句柄。
+// [返回] 无。
+// 最近修改时间：2026-12-14 00:15:00；改动原因：新增。
+func TestSchedulerPreserveTierTakesOverWhenNoNormalTier(t *testing.T) {
+	resetPanelCacheForTest()
+	defer resetPanelCacheForTest()
+	resetSchedulerIndexGuardForTest()
+	setPanelCacheForTest("idx-preserve", &quotaSnapshot{Credit: "35", FetchedAt: schedulerFreshSnapshotAt()}, nil)
+
+	m := schedulerFixture(t, []pluginapi.HostAuthFileEntry{
+		{ID: "acct-preserve", AuthIndex: "idx-preserve", Provider: ProviderID},
+	})
+
+	raw, err := m.handleSchedulerPick(schedulerRequest(t, []pluginapi.SchedulerAuthCandidate{
+		{ID: "acct-preserve", Provider: ProviderID},
+	}))
+	if err != nil {
+		t.Fatalf("handleSchedulerPick() error = %v", err)
+	}
+	resp := schedulerResponse(t, raw)
+	if !resp.Handled {
+		t.Fatal("Handled = false, want true")
+	}
+	if resp.AuthID != "acct-preserve" {
+		t.Fatalf("AuthID = %q, want acct-preserve", resp.AuthID)
+	}
+}
+
+// TestSchedulerDropsDepletedTier 验证已知积分为 0 的账号不参与调度。
+//
+// 耗尽档（积分低于硬禁用线 20）与未知档必须分开：
+// 未知档可能只是没取到读数，耗尽档是确定知道没有额度。
+// 宿主正常情况下已按欠费过滤，这里是防御层：万一进了候选集，也不能承流。
+// [参数] t：测试句柄。
+// [返回] 无。
+// 最近修改时间：2026-12-14 01:20:00；改动原因：新增。
+func TestSchedulerDropsDepletedTier(t *testing.T) {
+	resetPanelCacheForTest()
+	defer resetPanelCacheForTest()
+	resetSchedulerIndexGuardForTest()
+
+	// 1. 档位判定：积分为 0 必须归耗尽档，不能与未知档混同。
+	credits := map[string]float64{"acct-depleted": 0, "acct-healthy": 5000}
+	ranked := rankSchedulerCandidates([]pluginapi.SchedulerAuthCandidate{
+		{ID: "acct-depleted", Provider: ProviderID},
+		{ID: "acct-healthy", Provider: ProviderID},
+	}, credits, defaultCreditThresholds())
+	for _, item := range ranked {
+		switch item.candidate.ID {
+		case "acct-depleted":
+			if item.tier != schedulerTierDepleted {
+				t.Fatalf("depleted tier = %d, want %d", item.tier, schedulerTierDepleted)
+			}
+		case "acct-healthy":
+			if item.tier != schedulerTierNormal {
+				t.Fatalf("healthy tier = %d, want %d", item.tier, schedulerTierNormal)
+			}
+		}
+	}
+	// 2. 过滤后耗尽档必须不在候选里：它确定没有额度。
+	kept := filterPreserveTierCandidates(ranked)
+	for _, item := range kept {
+		if item.candidate.ID == "acct-depleted" {
+			t.Fatalf("depleted account survived tier filtering: %+v", kept)
+		}
+	}
+	if len(kept) != 1 || kept[0].candidate.ID != "acct-healthy" {
+		t.Fatalf("kept = %+v, want only acct-healthy", kept)
+	}
+}
+
+// TestSchedulerIgnoresStaleSnapshots 验证陈旧快照不参与调度排序。
+//
+// 面板快照每小时刷新，超过两轮（2 小时）没刷新说明数据已陈旧。
+// 用陈旧余额排档会让已签到回升的账号仍被判成低档，凭空让出流量。
+// 这里锁定与 creditSnapshotFor 同一套门槛。
+// [参数] t：测试句柄。
+// [返回] 无。
+// 最近修改时间：2026-12-14 01:05:00；改动原因：新增。
+func TestSchedulerIgnoresStaleSnapshots(t *testing.T) {
+	resetPanelCacheForTest()
+	defer resetPanelCacheForTest()
+	resetSchedulerIndexGuardForTest()
+	// 陈旧快照：3 小时前。它的余额给足 5000 分——高于新鲜账号，
+	// 如果陈旧校验失效，它会凭虚高读数压过新鲜账号并被判成正常档。
+	stale := time.Now().Add(-3 * time.Hour).UTC().Format(time.RFC3339)
+	setPanelCacheForTest("idx-stale", &quotaSnapshot{Credit: "5000", FetchedAt: stale}, nil)
+	setPanelCacheForTest("idx-fresh", &quotaSnapshot{Credit: "1000", FetchedAt: schedulerFreshSnapshotAt()}, nil)
+
+	m := schedulerFixture(t, []pluginapi.HostAuthFileEntry{
+		{ID: "acct-stale", AuthIndex: "idx-stale", Provider: ProviderID},
+		{ID: "acct-fresh", AuthIndex: "idx-fresh", Provider: ProviderID},
+	})
+
+	raw, err := m.handleSchedulerPick(schedulerRequest(t, []pluginapi.SchedulerAuthCandidate{
+		{ID: "acct-stale", Provider: ProviderID},
+		{ID: "acct-fresh", Provider: ProviderID},
+	}))
+	if err != nil {
+		t.Fatalf("handleSchedulerPick() error = %v", err)
+	}
+	resp := schedulerResponse(t, raw)
+	if !resp.Handled {
+		t.Fatal("Handled = false, want true")
+	}
+	// 陈旧快照的 5 分不能当成真实余额参与排序：它必须被当作未知，
+	// 由新鲜快照的账号承流。
+	if resp.AuthID != "acct-fresh" {
+		t.Fatalf("AuthID = %q, want acct-fresh (stale snapshot must not drive ranking)", resp.AuthID)
+	}
+}
+
+// TestSchedulerUnknownCreditIsNotDowngraded 验证积分未知的账号不被降级剔除：
+// 缺数据不等于没钱，误剔除会让健康账号完全拿不到流量。
+//
+// 口径：未知档既不触发剔除也不被剔除，因此它仍参与轮询，
+// 但权重恒小于任何已知积分账号——「已知积分优先于未知」这条既有口径
+// 不变（由 TestSchedulerPrefersKnownCreditOverUnknown 锁定）。
+// [参数] t：测试句柄。
+// [返回] 无。
+// 最近修改时间：2026-12-14 00:15:00；改动原因：新增。
+func TestSchedulerUnknownCreditIsNotDowngraded(t *testing.T) {
+	resetPanelCacheForTest()
+	defer resetPanelCacheForTest()
+	resetSchedulerIndexGuardForTest()
+	// idx-unknown 没有快照：积分未知。
+	setPanelCacheForTest("idx-normal", &quotaSnapshot{Credit: "1000", FetchedAt: schedulerFreshSnapshotAt()}, nil)
+
+	m := schedulerFixture(t, []pluginapi.HostAuthFileEntry{
+		{ID: "acct-unknown", AuthIndex: "idx-unknown", Provider: ProviderID},
+		{ID: "acct-normal", AuthIndex: "idx-normal", Provider: ProviderID},
+	})
+
+	seen := map[string]int{}
+	const rounds = 200
+	for i := 0; i < rounds; i++ {
+		raw, err := m.handleSchedulerPick(schedulerRequest(t, []pluginapi.SchedulerAuthCandidate{
+			{ID: "acct-unknown", Provider: ProviderID},
+			{ID: "acct-normal", Provider: ProviderID},
+		}))
+		if err != nil {
+			t.Fatalf("handleSchedulerPick() error = %v", err)
+		}
+		resp := schedulerResponse(t, raw)
+		if !resp.Handled {
+			t.Fatalf("round %d: Handled = false, want true", i)
+		}
+		seen[resp.AuthID]++
+	}
+	// 1. 未知档账号必须能承流：缺数据不等于没钱，剔除会让健康号饿死。
+	if seen["acct-unknown"] == 0 {
+		t.Fatalf("unknown-credit account got no traffic, distribution = %v", seen)
+	}
+	// 2. 正常档账号必须拿到更多流量：已知积分优先于未知。
+	if seen["acct-normal"] <= seen["acct-unknown"] {
+		t.Fatalf("distribution = %v, want normal > unknown", seen)
 	}
 }

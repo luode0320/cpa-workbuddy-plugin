@@ -470,8 +470,8 @@ func TestRegisterSuccessPublishesModels(t *testing.T) {
 		t.Fatalf("schema_version = %d, want %d", reg.SchemaVersion, pluginabi.SchemaVersion)
 	}
 	if reg.Metadata.Name != "MiniMax" || reg.Metadata.Version != pluginVersion ||
-		reg.Metadata.Author != "dillonzq" || reg.Metadata.GitHubRepository != "https://github.com/luode0320/cpa-workbuddy-plugin/minimax" ||
-		len(reg.Metadata.ConfigFields) != 13 {
+		reg.Metadata.Author != "dillonzq" || reg.Metadata.GitHubRepository != "https://github.com/luode0320/cpa-workbuddy-plugin" ||
+		len(reg.Metadata.ConfigFields) != 16 {
 		t.Fatalf("metadata wrong: %+v", reg.Metadata)
 	}
 	if !reg.Capabilities.ModelProvider || !reg.Capabilities.AuthProvider {
@@ -556,6 +556,9 @@ func TestRegistrationConfigFields(t *testing.T) {
 		{"max-stream-duration", pluginapi.ConfigFieldTypeString},
 		{"max-response-bytes", pluginapi.ConfigFieldTypeInteger},
 		{"allow-http", pluginapi.ConfigFieldTypeBoolean},
+		{"low-credit-disable-below", pluginapi.ConfigFieldTypeNumber},
+		{"credit-preserve-below", pluginapi.ConfigFieldTypeNumber},
+		{"credit-reenable-below", pluginapi.ConfigFieldTypeNumber},
 	}
 
 	if len(reg.Metadata.ConfigFields) != len(expectedFields) {

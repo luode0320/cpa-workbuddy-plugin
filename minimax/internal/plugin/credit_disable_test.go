@@ -123,6 +123,8 @@ func writeCreditAuthMap(t *testing.T, path string, doc map[string]any) {
 // [参数] t：测试上下文。
 // [返回] 无。
 func TestCreditTierFor(t *testing.T) {
+	// 默认阈值：硬禁用线 20、保活线 100。
+	thresholds := defaultCreditThresholds()
 	cases := []struct {
 		name   string
 		credit string
@@ -132,7 +134,8 @@ func TestCreditTierFor(t *testing.T) {
 		{name: "below disable line", credit: "19.99", want: creditTierDisabled},
 		{name: "exactly disable line", credit: "20", want: creditTierPreserve},
 		{name: "mid preserve", credit: "35", want: creditTierPreserve},
-		{name: "exactly preserve line", credit: "50", want: creditTierNormal},
+		{name: "below preserve line", credit: "99.999", want: creditTierPreserve},
+		{name: "exactly preserve line", credit: "100", want: creditTierNormal},
 		{name: "above preserve line", credit: "1200", want: creditTierNormal},
 		{name: "empty unknown", credit: "", want: creditTierNormal},
 		{name: "with unit unknown", credit: "100 积分", want: creditTierNormal},
@@ -141,10 +144,34 @@ func TestCreditTierFor(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := creditTierFor(tc.credit); got != tc.want {
+			if got := creditTierFor(tc.credit, thresholds); got != tc.want {
 				t.Fatalf("creditTierFor(%q) = %d, want %d", tc.credit, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestCreditTierForHonorsConfiguredThresholds 验证阈值可配：改阈值即改判档边界。
+//
+// 这是「积分低于 100 就禁用」这类运营诉求的落点：保活线可以调，
+// 硬禁用线也可以调，且两者互相独立。
+// [参数] t：测试上下文。
+// [返回] 无。
+func TestCreditTierForHonorsConfiguredThresholds(t *testing.T) {
+	thresholds := creditThresholds{disable: 50, preserve: 200, reenable: 200}
+	cases := []struct {
+		credit string
+		want   creditTier
+	}{
+		{credit: "49", want: creditTierDisabled},
+		{credit: "50", want: creditTierPreserve},
+		{credit: "199", want: creditTierPreserve},
+		{credit: "200", want: creditTierNormal},
+	}
+	for _, tc := range cases {
+		if got := creditTierFor(tc.credit, thresholds); got != tc.want {
+			t.Fatalf("creditTierFor(%q) with thresholds %+v = %d, want %d", tc.credit, thresholds, got, tc.want)
+		}
 	}
 }
 
@@ -224,18 +251,66 @@ func TestGradeCreditForAuthReenableNeedsProbe(t *testing.T) {
 	})
 }
 
-// TestGradeCreditForAuthReenableAtPreserveTier 验证签到把积分拉到 20~50 保活档时也会恢复，
-// 避免只判 normal 档导致账号永久停在禁用态。
+// TestGradeCreditForAuthReenableHysteresis 验证恢复滞回：积分低于恢复线 100 时
+// 账号保持停用，即使探活成功。
+//
+// 为什么必须滞回：硬禁用线是 20、恢复线是 100，快照最长可陈旧 2 小时。
+// 若恢复线等于硬禁用线，一个刚被停用、快照仍显示 21 的账号会在下一轮
+// 立刻恢复，随后又被 402 打回禁用，形成 禁用→恢复→再 402→再禁用 的振荡。
+//
+// 恢复线 100 是可达的：生产实测签到每日可补 400~1000 积分，领取后会员余额
+// 由 0 变 1000。
 // [参数] t：测试上下文。
 // [返回] 无。
-func TestGradeCreditForAuthReenableAtPreserveTier(t *testing.T) {
-	m, entry, path := creditDisableFixture(t, "35")
+func TestGradeCreditForAuthReenableHysteresis(t *testing.T) {
+	cases := []struct {
+		name   string
+		credit string
+		// wantDisabled 是账号在本轮扫描后是否仍处于停用态。
+		wantDisabled bool
+	}{
+		// 35 分落在保活档（20~100）：低于恢复线，保持停用。
+		{name: "preserve tier stays disabled", credit: "35", wantDisabled: true},
+		// 99.999 仍在恢复线之下：即使贴着保活线上沿也不放回。
+		{name: "just below reenable line stays disabled", credit: "99.999", wantDisabled: true},
+		// 100 分到达恢复线：探活通过即恢复。
+		{name: "at reenable line recovers", credit: "100", wantDisabled: false},
+		{name: "above reenable line recovers", credit: "1000", wantDisabled: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, entry, path := creditDisableFixture(t, tc.credit)
+			writeCreditDisabled(t, path)
+			withCreditProbe(t, true)
+			m.gradeCreditForAuth(context.Background(), entry)
+			doc := readCreditAuthMap(t, path)
+			if doc["disabled"] != tc.wantDisabled {
+				t.Fatalf("credit=%s disabled = %v, want %v", tc.credit, doc["disabled"], tc.wantDisabled)
+			}
+			// 保持停用时归属标记必须还在，否则账号会被其它路径接管。
+			if tc.wantDisabled {
+				if _, ok := doc[creditDisableKey]; !ok {
+					t.Fatalf("credit=%s ownership marker lost while still disabled", tc.credit)
+				}
+			} else if _, ok := doc[creditDisableKey]; ok {
+				t.Fatalf("credit=%s ownership marker must be cleared after recovery", tc.credit)
+			}
+		})
+	}
+}
+
+// TestGradeCreditForAuthReenableNeedsReenableLine 验证探活通过但积分未到恢复线时
+// 仍保持停用（滞回判据优先于探活判据）。
+// [参数] t：测试上下文。
+// [返回] 无。
+func TestGradeCreditForAuthReenableNeedsReenableLine(t *testing.T) {
+	m, entry, path := creditDisableFixture(t, "50")
 	writeCreditDisabled(t, path)
 	withCreditProbe(t, true)
 	m.gradeCreditForAuth(context.Background(), entry)
 	doc := readCreditAuthMap(t, path)
-	if doc["disabled"] != false {
-		t.Fatalf("preserve-tier credit should reenable: %+v", doc)
+	if doc["disabled"] != true || doc[creditDisableKey] != true {
+		t.Fatalf("account below reenable line must stay disabled: %+v", doc)
 	}
 }
 

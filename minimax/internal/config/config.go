@@ -53,6 +53,23 @@ const (
 	DefaultStreamIdle       = 5 * time.Minute
 	DefaultMaxStream        = time.Hour
 	DefaultMaxResponseBytes = int64(67108864) // 64 MiB
+	// DefaultLowCreditDisableBelow 是硬禁用线默认值（20 点）。
+	//
+	// 取 20 而不是用户提的 100：2026-12-13 生产取证显示 49 个账号里 32 个
+	// 余额已归零、只剩 16 个可用，池容量极小。硬禁用线抬到 100 会直接移除
+	// 全部可用账号，造成无可用账号与 503。
+	DefaultLowCreditDisableBelow = 20.0
+	// DefaultCreditPreserveBelow 是保活线默认值（100 点）。
+	//
+	// 它承载用户「积分低于 100 就提前禁用」的意图，落点是降权让位而不是
+	// 踢出池：低于该线的账号仍可路由，但正常档候选存在时整体让位。
+	DefaultCreditPreserveBelow = 100.0
+	// DefaultCreditReenableBelow 是恢复滞回线默认值（100 点）。
+	//
+	// 与保活线同值：签到每日可补 400~1000 积分（生产实测领取后余额由 0
+	// 变 1000），回升到 100 是可达的；同时它与硬禁用线 20 形成回差，
+	// 消除「刚被停用 → 下一轮立刻恢复 → 再 402 → 再停用」的振荡。
+	DefaultCreditReenableBelow = 100.0
 	// SubscriptionKeyPrefix is the observed M Plan key prefix. It only
 	// decides the default type; an explicit type always wins.
 	SubscriptionKeyPrefix = "sk-cp-"
@@ -113,6 +130,15 @@ type Config struct {
 	// MaxStreamDuration bounds one stream's whole lifetime, opening included.
 	MaxStreamDuration time.Duration
 	MaxResponseBytes  int64
+	// LowCreditDisableBelow 是硬禁用线：积分低于该值写盘停用账号。
+	// nil 表示「未配置」，回落到 DefaultLowCreditDisableBelow。
+	LowCreditDisableBelow *float64
+	// CreditPreserveBelow 是保活线：低于该值但不低于硬禁用线的账号降权让位。
+	// nil 表示「未配置」。
+	CreditPreserveBelow *float64
+	// CreditReenableBelow 是恢复滞回线：被停用账号须回升到该值以上才恢复。
+	// nil 表示「未配置」。
+	CreditReenableBelow *float64
 }
 
 type ModelOverride struct {
@@ -161,6 +187,14 @@ type rawConfig struct {
 	StreamIdle       *string `yaml:"stream-idle-timeout"`
 	MaxStream        *string `yaml:"max-stream-duration"`
 	MaxResponseBytes *int64  `yaml:"max-response-bytes"`
+	// LowCreditDisableBelow 是硬禁用线：积分低于该值写盘停用账号。
+	LowCreditDisableBelow *float64 `yaml:"low-credit-disable-below"`
+	// CreditPreserveBelow 是保活线（降权线）：积分介于硬禁用线与保活线之间的
+	// 账号仍可路由，但正常档候选存在时整体让位。
+	CreditPreserveBelow *float64 `yaml:"credit-preserve-below"`
+	// CreditReenableBelow 是恢复滞回线：被本机制停用的账号必须回升到该值
+	// 以上才允许恢复。
+	CreditReenableBelow *float64 `yaml:"credit-reenable-below"`
 }
 
 type rawPrefix struct {
@@ -268,11 +302,14 @@ func Load(yamlBytes []byte) (Config, error) {
 			UsageCount: strings.ToLower(strings.TrimSpace(orDefault(raw.Quota.UsageCount, UsageCountRemaining))),
 			Endpoints:  raw.Quota.Endpoints,
 		},
-		AllowHTTP:         raw.AllowHTTP,
-		RequestTimeout:    requestTimeout,
-		StreamIdleTimeout: streamIdle,
-		MaxStreamDuration: maxStream,
-		MaxResponseBytes:  orDefault(raw.MaxResponseBytes, DefaultMaxResponseBytes),
+		AllowHTTP:             raw.AllowHTTP,
+		RequestTimeout:        requestTimeout,
+		StreamIdleTimeout:     streamIdle,
+		MaxStreamDuration:     maxStream,
+		MaxResponseBytes:      orDefault(raw.MaxResponseBytes, DefaultMaxResponseBytes),
+		LowCreditDisableBelow: raw.LowCreditDisableBelow,
+		CreditPreserveBelow:   raw.CreditPreserveBelow,
+		CreditReenableBelow:   raw.CreditReenableBelow,
 	}
 	if c.Quota.Endpoints == nil {
 		c.Quota.Endpoints = slices.Clone(DefaultQuotaEndpoints)
@@ -474,6 +511,10 @@ func (c Config) validate() error {
 			return fmt.Errorf("quota.endpoints[%d]: must start with /", i)
 		}
 	}
+	// 积分三条线的次序必须成立，否则档位语义失效。
+	if _, err := ResolveCreditThresholds(c.LowCreditDisableBelow, c.CreditPreserveBelow, c.CreditReenableBelow); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -566,6 +607,82 @@ func orDefault[T any](p *T, def T) T {
 		return *p
 	}
 	return def
+}
+
+// CreditThresholds 是解析后的三条积分线。
+//
+// [参数] Disable：硬禁用线；Preserve：保活线；Reenable：恢复滞回线。
+// 最近修改时间：2026-12-14 00:20:00；改动原因：新增。
+type CreditThresholds struct {
+	Disable  float64
+	Preserve float64
+	Reenable float64
+}
+
+// ResolveCreditThresholds 把配置里的三条线解析成生效阈值。
+//
+// 未配置（nil）时回落到默认值。显式配置按「线即阈值」解释，语义是：
+//   - 硬禁用线 0：积分为 0 的账号也会被停用（0 积分确实没有额度）；
+//   - 保活线 0：不存在保活档（低于 0 才算保活，而积分为负会被解析成未知），
+//     等价于不做降权让位；
+//   - 恢复线 0：积分回升到 0 即可恢复，滞回回差随之消失。
+//
+// 三条线是「线」不是「开关」：要关闭某一档的机制，用并列的三条线把该档
+// 区间压到不可达（例如保活线与硬禁用线配成同值，保活档即不可达），
+// 不要靠 0 或负值表达「关闭」——负值会被本函数的校验直接拒绝。
+//
+// 三条线的次序必须成立，否则档位语义失效：
+//   - 硬禁用线不得为负；
+//   - 保活线必须不低于硬禁用线，否则保活档不可达；
+//   - 恢复线必须不低于保活线，否则账号还在保活档时就被放回路由。
+//
+// [参数] disable：硬禁用线配置；preserve：保活线配置；reenable：恢复线配置。
+// [返回] 生效阈值；配置非法时返回错误。
+// 最近修改时间：2026-12-14 00:20:00；改动原因：新增，阈值解析与校验唯一入口。
+func ResolveCreditThresholds(disable, preserve, reenable *float64) (CreditThresholds, error) {
+	out := CreditThresholds{
+		Disable:  DefaultLowCreditDisableBelow,
+		Preserve: DefaultCreditPreserveBelow,
+		Reenable: DefaultCreditReenableBelow,
+	}
+	if disable != nil {
+		out.Disable = *disable
+	}
+	if preserve != nil {
+		out.Preserve = *preserve
+	}
+	if reenable != nil {
+		out.Reenable = *reenable
+	}
+	if out.Disable < 0 {
+		return CreditThresholds{}, fmt.Errorf("low-credit-disable-below: must not be negative")
+	}
+	if out.Preserve < out.Disable {
+		return CreditThresholds{}, fmt.Errorf("credit-preserve-below: must be >= low-credit-disable-below")
+	}
+	if out.Reenable < out.Preserve {
+		return CreditThresholds{}, fmt.Errorf("credit-reenable-below: must be >= credit-preserve-below")
+	}
+	return out, nil
+}
+
+// CreditThresholdValues 返回当前配置的生效阈值。
+//
+// 配置非法时回落到默认阈值：阈值配错不该让插件整体起不来，
+// 但也不该悄悄改变判据，因此这里用默认值并在加载期报错。
+// [参数] c：插件配置。
+// [返回] 生效阈值。
+// 最近修改时间：2026-12-14 00:20:00；改动原因：新增。
+func (c Config) CreditThresholdValues() CreditThresholds {
+	out, err := ResolveCreditThresholds(c.LowCreditDisableBelow, c.CreditPreserveBelow, c.CreditReenableBelow)
+	if err != nil {
+		return CreditThresholds{
+			Disable:  DefaultLowCreditDisableBelow,
+			Preserve: DefaultCreditPreserveBelow,
+			Reenable: DefaultCreditReenableBelow,
+		}
+	}
+	return out
 }
 
 // envRef matches only the documented ${NAME} form, so a literal "$" inside a

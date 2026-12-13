@@ -207,30 +207,159 @@ func (m *Manager) fetchSignin(ctx context.Context, record authRecord, claim bool
 }
 
 // normalizeSignin 把上游 data 归一化成面板视图。
+//
+// 上游真实结构（2026-12-13 生产实测 49 个账号逐个取证）：
+//
+//	{
+//	  "scene": 2,
+//	  "days": [
+//	    {"day_no":1,"points":400,"status":3,"is_today":false},
+//	    {"day_no":2,"points":400,"status":2,"is_today":true},
+//	    ...
+//	  ]
+//	}
+//
+// 即「未来 7 天的签到奖励日历」，每个 day 带当天可领积分、领取状态与是否今天。
+// 之前本函数按顶层 {claimable, claimed_today, day_no, points} 解析，
+// 这些顶层字段上游一个都没有，于是恒返回零值：
+//   - 面板永远显示「未签到 / 无积分」；
+//   - oauth_quota.go 的签到积分兜底（snapshot.Credit = "%d 积分"）恒不触发；
+//   - claim 成功后虽然强行置 ClaimedToday，但 Claimable/Points/DayNo 全是假的。
+//
+// 状态码语义（生产实测）：
+//   - status=1 未领取（未来日期）
+//   - status=2 今日可领取
+//   - status=3 已领取
+//
+// scene 为空表示该账号没有签到日历（生产 49 个账号里有 23 个如此）。
+//
 // [参数] raw：上游 data 段；claim：是否为领取请求。
 // [返回] 归一化结果；字段缺失时按不可领取处理。
+// 最近修改时间：2026-12-13 23:55:00；改动原因：按上游真实 {scene,days[]} 结构重写解析，
+// 修复签到状态、面板积分显示与积分兜底三处恒空的死代码。
 func normalizeSignin(raw json.RawMessage, claim bool) signinPanel {
 	var data map[string]any
 	if len(raw) == 0 || json.Unmarshal(raw, &data) != nil {
 		return signinPanel{Message: "签到数据为空"}
 	}
 	panel := signinPanel{}
-	// 上游字段命名可能为 claimable / can_claim / claimed_today 等，逐一兼容。
-	panel.Claimable = boolField(data, "claimable", "can_claim", "can_signin")
-	panel.ClaimedToday = boolField(data, "claimed_today", "signed_today", "signin_today")
-	if panel.ClaimedToday {
-		panel.Claimable = false
+	// 1. 日历为空：上游没有给该账号排签到周期，按「无签到日历」处理。
+	days := signinDays(data)
+	if len(days) == 0 {
+		// 兼容旧形态：上游若仍返回顶层 claimable/claimed_today，按旧字段读。
+		panel.Claimable = boolField(data, "claimable", "can_claim", "can_signin")
+		panel.ClaimedToday = boolField(data, "claimed_today", "signed_today", "signin_today")
+		if panel.ClaimedToday {
+			panel.Claimable = false
+		}
+		panel.DayNo = intField(data, "day_no", "day", "continue_day")
+		panel.Points = intField(data, "points", "award_points", "score")
+		if claim {
+			panel.ClaimedToday = true
+			panel.Claimable = false
+		}
+		if !panel.Claimable && !panel.ClaimedToday {
+			panel.Message = strField(data, "message", "status_msg")
+		}
+		return panel
 	}
-	panel.DayNo = intField(data, "day_no", "day", "continue_day")
-	panel.Points = intField(data, "points", "award_points", "score")
+	// 2. 按日历逐天判定今日状态：优先取 is_today 标记的那天，
+	//    标记缺失时退回「日历中唯一 status=2 的那天」。
+	today, ok := signinTodayDay(days)
+	if !ok {
+		panel.Message = "签到日历中没有今天"
+		return panel
+	}
+	panel.DayNo = today.DayNo
+	panel.Points = today.Points
+	switch today.Status {
+	case signinStatusClaimable:
+		panel.Claimable = true
+	case signinStatusClaimed:
+		panel.ClaimedToday = true
+	default:
+		panel.Message = "今日不可领取"
+	}
 	if claim {
+		// 领取成功后今日状态即为已领取。
 		panel.ClaimedToday = true
 		panel.Claimable = false
 	}
-	if !panel.Claimable && !panel.ClaimedToday {
-		panel.Message = strField(data, "message", "status_msg")
-	}
 	return panel
+}
+
+// 签到日历的单日状态码（生产实测口径）。
+const (
+	// signinStatusPending 未领取（未来日期）。
+	signinStatusPending = 1
+	// signinStatusClaimable 今日可领取。
+	signinStatusClaimable = 2
+	// signinStatusClaimed 今日已领取。
+	signinStatusClaimed = 3
+)
+
+// signinDay 是签到日历中的一天。
+type signinDay struct {
+	DayNo   int
+	Points  int
+	Status  int
+	IsToday bool
+}
+
+// signinDays 解析上游的 days 数组。
+// [参数] data：上游 data 段。
+// [返回] 逐日视图；结构不符时返回空切片。
+// 最近修改时间：2026-12-13 23:55:00；改动原因：新增，解析 days 日历。
+func signinDays(data map[string]any) []signinDay {
+	raw, ok := data["days"]
+	if !ok {
+		return nil
+	}
+	list, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	days := make([]signinDay, 0, len(list))
+	for _, item := range list {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		days = append(days, signinDay{
+			DayNo:   intField(entry, "day_no", "day", "continue_day"),
+			Points:  intField(entry, "points", "award_points", "score"),
+			Status:  intField(entry, "status"),
+			IsToday: boolField(entry, "is_today", "today", "is_current"),
+		})
+	}
+	return days
+}
+
+// signinTodayDay 找出日历中的今天。
+//
+// 优先用 is_today 标记；标记全部缺失时退回「唯一 status=2 的那天」——
+// 那是上游标出的今日可领取日，可领取日有且只有一个。
+// [参数] days：逐日视图。
+// [返回] 今天与是否找到。
+// 最近修改时间：2026-12-13 23:55:00；改动原因：新增。
+func signinTodayDay(days []signinDay) (signinDay, bool) {
+	for _, day := range days {
+		if day.IsToday {
+			return day, true
+		}
+	}
+	var found signinDay
+	hit := 0
+	for _, day := range days {
+		if day.Status == signinStatusClaimable {
+			found = day
+			hit++
+		}
+	}
+	if hit == 1 {
+		return found, true
+	}
+	return signinDay{}, false
 }
 
 // boolField 从 map 中按候选键取布尔值。

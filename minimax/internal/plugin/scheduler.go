@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
@@ -104,7 +105,8 @@ func (m *Manager) handleSchedulerPick(raw []byte) ([]byte, error) {
 	credits := m.creditByAuthID(context.Background())
 
 	// 4. 按积分排序：有积分的在前（积分从高到低），无积分的在后。
-	ranked := rankSchedulerCandidates(candidates, credits)
+	thresholds := currentCreditThresholds(m)
+	ranked := rankSchedulerCandidates(candidates, credits, thresholds)
 	if len(ranked) == 0 {
 		return okEnvelope(pluginapi.SchedulerPickResponse{Handled: false}), nil
 	}
@@ -120,7 +122,23 @@ func (m *Manager) handleSchedulerPick(raw []byte) ([]byte, error) {
 		return okEnvelope(pluginapi.SchedulerPickResponse{Handled: false}), nil
 	}
 
-	// 5. 全池加权轮询：积分越高权重越大，但没有任何账号被排除。
+	// 5. 保活档整体让位：正常档候选存在时，保活档不参与本次挑选。
+	//
+	// 用过滤而非排序：宿主会校验返回的 ID 必须在候选集内，但本插件返回的是
+	// 精确 ID，排序并不能阻止保活号被加权轮询选中；而过滤后保活档只在
+	// 正常档全空时才承流，这才是「积分低的号优先级最低」的确定语义。
+	//
+	// 这一步必须发生在加权轮询之前：加权轮询用池内候选顺序维护权重镜像
+	// （schedulerIndexGuard.current），中途删候选会让镜像与候选错位。
+	//
+	// 未知积分的候选归入未知档：缺数据不等于没钱，误降级会让健康号被
+	// 无谓地排到最后（2026-12-13 生产实测有账号积分未取到）。
+	ranked = filterPreserveTierCandidates(ranked)
+	if len(ranked) == 0 {
+		return okEnvelope(pluginapi.SchedulerPickResponse{Handled: false}), nil
+	}
+
+	// 6. 全池加权轮询：积分越高权重越大，但没有任何账号被排除。
 	picked := pickSchedulerWeighted(ranked)
 	if picked == "" {
 		return okEnvelope(pluginapi.SchedulerPickResponse{Handled: false}), nil
@@ -130,6 +148,65 @@ func (m *Manager) handleSchedulerPick(raw []byte) ([]byte, error) {
 		Handled: true,
 		AuthID:  picked,
 	}), nil
+}
+
+// filterPreserveTierCandidates 实现保活档整体让位。
+//
+// 规则：
+//   - 正常档候选存在时，只保留正常档与未知档，保活档整体让位；
+//   - 正常档为空时，保活档兜底承流（否则池会被清空导致无可用账号）；
+//   - 未知档既不触发剔除也不被剔除：缺数据不等于没钱，且已知 42 分
+//     仍优于完全没数据，因此未知档排在保活档之后。
+//
+// 为什么用过滤而不是给保活档压低权重：权重只是「被选中的概率低」，
+// 而用户要的是「积分低的号明确排在后面」——过滤才是确定语义，权重
+// 只能做到概率层面。workbuddy-provider 的同类实现也是过滤口径。
+//
+// [参数] ranked：按积分降序排好的候选列表。
+// [返回] 让位后的候选列表；入参不被修改。
+// 最近修改时间：2026-12-14 00:10:00；改动原因：新增，保活档真实降权。
+func filterPreserveTierCandidates(ranked []schedulerRankedCandidate) []schedulerRankedCandidate {
+	if len(ranked) == 0 {
+		return ranked
+	}
+	// 1. 正常档：已知积分且不低于保活线。
+	normal := make([]schedulerRankedCandidate, 0, len(ranked))
+	// 2. 保活档：已知积分但低于保活线——正常档存在时整体让位。
+	preserve := make([]schedulerRankedCandidate, 0, len(ranked))
+	// 3. 未知档：没有积分读数。它既不触发剔除，也不被剔除：
+	//    缺数据不等于没钱，误剔除会让健康号无流量；
+	//    已知 42 分仍优于完全没数据，因此未知档排在保活档之后。
+	unknown := make([]schedulerRankedCandidate, 0, len(ranked))
+	// 4. 耗尽档：已知积分低于硬禁用线。确定没有额度，不该承流，
+	//    直接剔除（宿主正常情况下已经过滤过，这里是防御层）。
+	for _, item := range ranked {
+		switch item.tier {
+		case schedulerTierPreserve:
+			preserve = append(preserve, item)
+		case schedulerTierUnknown:
+			unknown = append(unknown, item)
+		case schedulerTierDepleted:
+			// 丢弃：确定没额度。
+		default:
+			normal = append(normal, item)
+		}
+	}
+	if len(normal) > 0 {
+		// 正常档存在：保活档让位，未知档保留（未被排除）。
+		out := make([]schedulerRankedCandidate, 0, len(normal)+len(unknown))
+		out = append(out, normal...)
+		out = append(out, unknown...)
+		return out
+	}
+	if len(preserve) > 0 {
+		// 正常档为空：保活档兜底承流，避免把池清空。
+		out := make([]schedulerRankedCandidate, 0, len(preserve)+len(unknown))
+		out = append(out, preserve...)
+		out = append(out, unknown...)
+		return out
+	}
+	// 只有未知档：全部保留。
+	return unknown
 }
 
 // pickSchedulerWeighted 在按积分降序排好的候选池上做加权轮询，返回选中的
@@ -274,21 +351,63 @@ type schedulerRankedCandidate struct {
 	// credit 是解析出的积分；hasCredit 为 false 表示积分未知。
 	credit    float64
 	hasCredit bool
+	// tier 是该候选的调度档位，决定让位次序。
+	//
+	// 次序是「正常档 > 保活档 > 未知档」：
+	//   - 正常档：已知积分且不低于保活线；
+	//   - 保活档：已知积分但低于保活线（用户「低于 100 提前降权」的落点）；
+	//   - 未知档：没有积分读数。
+	//
+	// 未知档排在保活档之后：已知 42 分仍优于完全没数据——缺数据的账号
+	// 可能是健康号，也可能是刚耗尽的号，而保活档是确定知道余额不足。
+	// 这与既有口径「已知积分优先于未知」一致。
+	tier schedulerTier
 }
+
+// schedulerTier 是调度档位。
+type schedulerTier int
+
+const (
+	// schedulerTierNormal 正常档：已知积分且不低于保活线。
+	schedulerTierNormal schedulerTier = iota
+	// schedulerTierPreserve 保活档：已知积分但低于保活线。
+	schedulerTierPreserve
+	// schedulerTierUnknown 未知档：没有积分读数。
+	schedulerTierUnknown
+	// schedulerTierDepleted 耗尽档：已知积分低于硬禁用线。
+	//
+	// 它与未知档必须分开：未知档可能是健康号（只是没取到读数），
+	// 耗尽档是确定知道没有额度，不该承流。
+	schedulerTierDepleted
+)
 
 // rankSchedulerCandidates 按积分把候选排成若干组，组序号越小积分越高。
 //
 // 无积分的候选统一排在最后，并归入同一组参与轮询。
-// [参数] candidates：宿主下发的候选；credits：候选 ID 到积分的映射。
+//
+// 同时按生效阈值给每个候选打上积分档位：保活档（积分介于硬禁用线与保活线
+// 之间）在正常档候选存在时整体让位。积分未知的候选归入未知档——缺数据
+// 不等于没钱，误降级会让健康号被无谓地排到最后。
+//
+// [参数] candidates：宿主下发的候选；credits：候选 ID 到积分的映射；thresholds：生效阈值。
 // [返回] 排好序的候选列表。
-// 最近修改时间：2026-12-12 20:40:00；改动原因：新增。
-func rankSchedulerCandidates(candidates []pluginapi.SchedulerAuthCandidate, credits map[string]float64) []schedulerRankedCandidate {
+// 最近修改时间：2026-12-14 00:12:00；改动原因：新增档位标注，保活档降权。
+func rankSchedulerCandidates(candidates []pluginapi.SchedulerAuthCandidate, credits map[string]float64, thresholds creditThresholds) []schedulerRankedCandidate {
 	ranked := make([]schedulerRankedCandidate, 0, len(candidates))
 	for _, candidate := range candidates {
-		item := schedulerRankedCandidate{candidate: candidate}
+		item := schedulerRankedCandidate{candidate: candidate, tier: schedulerTierUnknown}
 		if credit, ok := credits[strings.TrimSpace(candidate.ID)]; ok {
 			item.credit = credit
 			item.hasCredit = true
+			// 硬禁用线以下的账号不该出现在候选集里（宿主已按欠费过滤）；
+			// 万一出现，归入耗尽档：确定没有额度，不该承流。
+			if creditTierFor(strconv.FormatFloat(credit, 'f', -1, 64), thresholds) == creditTierDisabled {
+				item.tier = schedulerTierDepleted
+			} else if credit < thresholds.preserve {
+				item.tier = schedulerTierPreserve
+			} else {
+				item.tier = schedulerTierNormal
+			}
 		}
 		ranked = append(ranked, item)
 	}
@@ -380,6 +499,13 @@ func (m *Manager) creditByAuthID(ctx context.Context) map[string]float64 {
 		}
 		snapshot, ok := snapshots[authIndex]
 		if !ok || snapshot == nil {
+			continue
+		}
+		// 陈旧快照按未知处理，与 creditSnapshotFor 同一套门槛：
+		// 面板快照每小时刷新，超过两轮没刷新说明数据已陈旧。
+		// 用陈旧余额排档会让已签到回升的账号仍被判为低档。
+		fetched, err := time.Parse(time.RFC3339, strings.TrimSpace(snapshot.FetchedAt))
+		if err != nil || time.Since(fetched) > creditSnapshotMaxAge {
 			continue
 		}
 		credit, ok := parseCreditValue(snapshot.Credit)

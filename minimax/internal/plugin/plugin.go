@@ -49,7 +49,13 @@ const authIDPrefix = "minimax-key-"
 
 // githubRepoURL satisfies the host's validPlugin gate (host.go
 // validPlugin rejects empty Metadata.GitHubRepository).
-const githubRepoURL = "https://github.com/luode0320/cpa-workbuddy-plugin/minimax"
+//
+// 取仓库根地址，不带插件子目录：宿主面板把它渲染成「插件仓库」链接，
+// 而 github.com/luode0320/cpa-workbuddy-plugin/minimax 并不是一个仓库
+// （实测 HTTP 404），会点开即 404。仓库内其余插件（copilot/coze/glm/
+// workbuddy/traework 等 15 个）统一用这个根地址，本插件此前误把它与 Go
+// module 路径 github.com/luode0320/cpa-workbuddy-plugin/minimax 混为一谈。
+const githubRepoURL = "https://github.com/luode0320/cpa-workbuddy-plugin"
 
 // pluginLogoURL 是面板与插件列表使用的图标地址。
 // 与仓库内其它插件一致，改为本仓库自托管的 PNG（assets/icons 下），
@@ -346,6 +352,21 @@ func pluginConfigFields() []pluginapi.ConfigField {
 			Name:        "allow-http",
 			Type:        pluginapi.ConfigFieldTypeBoolean,
 			Description: "Allow plain http:// base URLs for local testing/mocking (default: false).",
+		},
+		{
+			Name:        "low-credit-disable-below",
+			Type:        pluginapi.ConfigFieldTypeNumber,
+			Description: "Hard disable line: OAuth accounts whose credit balance is below this value are disabled on disk (default: 20). Must not be negative; must be <= credit-preserve-below.",
+		},
+		{
+			Name:        "credit-preserve-below",
+			Type:        pluginapi.ConfigFieldTypeNumber,
+			Description: "Preserve line: accounts below this value but at or above the hard disable line stay routable but yield to healthy accounts during scheduling (default: 100). Must be >= low-credit-disable-below.",
+		},
+		{
+			Name:        "credit-reenable-below",
+			Type:        pluginapi.ConfigFieldTypeNumber,
+			Description: "Re-enable hysteresis line: a disabled account is only restored once its credit reaches this value and a live probe succeeds (default: 100). Must be >= credit-preserve-below.",
 		},
 	}
 }

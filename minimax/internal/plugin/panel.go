@@ -55,8 +55,18 @@ type quotaSnapshot struct {
 	Stale     bool             `json:"stale,omitempty"`
 	// Credit 是授权账号的积分余额，例如 "1200"；空表示上游未返回。
 	Credit string `json:"credit,omitempty"`
-	// CreditNote 说明积分口径，例如「签到积分」。
+	// CreditNote 说明积分口径，例如「待领签到积分」。
 	CreditNote string `json:"credit_note,omitempty"`
+	// SigninPoints 是今日可领的签到积分。
+	//
+	// 它不是余额：生产实测签到积分与会员余额同池（领取后 free_remaining_amount
+	// 由 0 变 1000），但领取前这笔额度尚未入账。写进 Credit 会让禁用判据
+	// 读到虚高读数，402 停用的账号会被立刻判为「已回升」而恢复，滞回失效。
+	SigninPoints int `json:"signin_points,omitempty"`
+	// SigninClaimable 表示今日可领取签到积分。
+	SigninClaimable bool `json:"signin_claimable,omitempty"`
+	// SigninClaimedToday 表示今日已领取签到积分。
+	SigninClaimedToday bool `json:"signin_claimed_today,omitempty"`
 	// ExpiresAt 是授权账号的订阅到期时间（token_plan_expires_at），不是令牌到期。
 	ExpiresAt string `json:"expires_at,omitempty"`
 }

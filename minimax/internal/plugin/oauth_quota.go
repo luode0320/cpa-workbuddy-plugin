@@ -70,7 +70,8 @@ func oauthOpenPlatformOrigin(region string) string {
 // fetchOAuthQuota 查询一个授权账号的积分余额与 Token Plan 剩余额度。
 // [参数] ctx：调用上下文；record：授权账号凭据。
 // [返回] 面板额度快照；账号缺少 access_token 或上游全部不可用时返回错误。
-// 最近修改时间：2026-12-11 16:30:00；改动原因：查询前先按需续期令牌。
+// 最近修改时间：2026-12-14 00:30:00；改动原因：签到积分拆为独立字段不再写入余额，
+// 并修正「无可用额度数据」判定一并看签到字段。
 func (m *Manager) fetchOAuthQuota(ctx context.Context, record authRecord) (*quotaSnapshot, error) {
 	// 1. 令牌临近到期或距上次续期满一天时先续期。
 	record = m.ensureOAuthToken(ctx, record)
@@ -111,12 +112,25 @@ func (m *Manager) fetchOAuthQuota(ctx context.Context, record authRecord) (*quot
 	}
 	if snapshot.Credit == "" {
 		// 会员信息没给积分时，用签到状态补齐，避免面板只剩一个「未查询」。
+		//
+		// 口径（2026-12-13 生产实测）：签到积分与会员余额是同一个池子——
+		// 对一个已停用账号执行一次签到领取，free_remaining_amount 由 0 变成 1000，
+		// total_remaining_amount 同步变成 1000。
+		//
+		// 但「今日可领积分」是尚未入账的额度，不能当成余额写进 Credit：
+		// 写进去会让禁用判据读到虚高读数，402 停用的账号下一轮就被判定为
+		// 「已回升」而恢复，滞回线因此失效。所以这里只填面板展示用的独立字段。
 		if signin, signinErr := m.fetchSignin(ctx, record, false); signinErr == nil && signin.Points > 0 {
-			snapshot.Credit = fmt.Sprintf("%d 积分", signin.Points)
-			snapshot.CreditNote = "签到积分"
+			snapshot.SigninPoints = signin.Points
+			snapshot.SigninClaimable = signin.Claimable
+			snapshot.SigninClaimedToday = signin.ClaimedToday
+			snapshot.CreditNote = "待领签到积分"
 		}
 	}
-	if snapshot.Credit == "" && len(snapshot.Groups) == 0 {
+	// 「无可用额度数据」的判定要一并看签到字段：签到兜底命中时余额为空是
+	// 口径使然（待领积分不入账），但面板已经有可展示的信息，不该被判成
+	// 「什么都没查到」而丢弃整份快照。
+	if snapshot.Credit == "" && len(snapshot.Groups) == 0 && snapshot.SigninPoints == 0 {
 		if memberErr != nil {
 			return nil, memberErr
 		}

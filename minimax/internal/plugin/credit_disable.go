@@ -38,13 +38,35 @@ const (
 	creditDisableBelowKey = "low_credit_disable_below"
 	creditDisableAtKey    = "low_credit_disable_at"
 
-	// creditDisableBelow 是硬禁用线：积分低于该值写盘停用。
-	// 取值与 workbuddy-provider 一致（20），便于两插件口径统一。
+	// creditDisableBelow 是硬禁用线的兜底默认值。
+	//
+	// 生效值以配置为准（config.Config.LowCreditDisableBelow，YAML 键
+	// low-credit-disable-below），这里只在没有 Manager 配置可读时兜底。
+	//
+	// 默认值取 20 而不是用户提的 100：2026-12-13 生产取证显示 49 个账号里
+	// 32 个余额已归零、只剩 16 个可用，池容量极小。硬禁用线抬到 100 会直接
+	// 移除全部可用账号，造成无可用账号与 503。用户提出的「低于 100 提前禁用」
+	// 因此落在保活线（降权让位）而不是硬禁用线。
 	creditDisableBelow = 20.0
 
-	// creditPreserveBelow 是保活线：积分介于硬禁用线与保活线之间的账号仍可路由，
-	// 只在本机制内记为保活档，不写盘也不改路由顺序（排序调度不在本机制范围内）。
-	creditPreserveBelow = 50.0
+	// creditPreserveBelow 是保活线（降权线）的兜底默认值。
+	//
+	// 积分介于硬禁用线与保活线之间的账号仍可路由，不写盘、不移出路由，
+	// 但调度时整体让位：正常档候选存在时保活档不参与本次挑选。
+	//
+	// 取值 100 对应用户提出的「积分低于 100 提前禁用」的意图：实现为「提前
+	// 降权、提前让位」，而不是「提前踢出池」——后者在当前池容量下代价过高。
+	creditPreserveBelow = 100.0
+
+	// creditReenableBelow 是恢复滞回线的兜底默认值。
+	//
+	// 滞回的作用：快照最长可陈旧 2 小时。硬禁用线与恢复线相等时，一个刚被
+	// 停用、快照仍显示略高的账号会在下一轮立刻「恢复」，随后又被 402 打回
+	// 禁用，形成 禁用→恢复→再 402→再禁用 的振荡。
+	//
+	// 恢复线取 100 是可达的：生产实测签到每日可补 400~1000 积分，领取后
+	// 会员余额由 0 变 1000（签到积分与会员余额同池）。
+	creditReenableBelow = 100.0
 
 	// creditDisableInterval 是积分分级扫描周期。
 	// 判据读的是每小时刷新的额度快照，扫描周期短于快照周期以尽快响应积分变化。
@@ -87,21 +109,61 @@ const (
 	creditTierDisabled creditTier = 2
 )
 
+// creditThresholds 是一次判档用到的三条线。
+//
+// [参数] disable：硬禁用线；preserve：保活线；reenable：恢复滞回线。
+// 最近修改时间：2026-12-14 00:05:00；改动原因：新增，阈值参数化。
+type creditThresholds struct {
+	disable  float64
+	preserve float64
+	reenable float64
+}
+
+// defaultCreditThresholds 返回兜底阈值，供没有配置可读时使用。
+// [返回] 三条线的默认取值。
+// 最近修改时间：2026-12-14 00:05:00；改动原因：新增。
+func defaultCreditThresholds() creditThresholds {
+	return creditThresholds{disable: creditDisableBelow, preserve: creditPreserveBelow, reenable: creditReenableBelow}
+}
+
+// currentCreditThresholds 读取当前生效的积分阈值。
+//
+// 阈值来自插件配置（YAML），读不到配置时回落到默认常量。
+// [参数] m：管理器；可为 nil。
+// [返回] 三条线的生效取值。
+// 最近修改时间：2026-12-14 00:05:00；改动原因：新增，阈值可配。
+func currentCreditThresholds(m *Manager) creditThresholds {
+	thresholds := defaultCreditThresholds()
+	if m == nil {
+		return thresholds
+	}
+	m.mu.RLock()
+	cfg := m.cfg
+	m.mu.RUnlock()
+	// 配置未显式给出时由 config 包回落默认值；配置非法时同样回落默认值，
+	// 不让阈值配错改变判据。
+	values := cfg.CreditThresholdValues()
+	thresholds.disable = values.Disable
+	thresholds.preserve = values.Preserve
+	thresholds.reenable = values.Reenable
+	return thresholds
+}
+
 // creditTierFor 按阈值把积分余额判成一档。纯函数，边界语义由测试锁定。
 //
 // 未知积分不降级：没有数据不等于没钱，误判会把健康账号踢出路由。
-// [参数] credit：积分余额原文；可能为空、带单位或非法数值。
+// [参数] credit：积分余额原文；可能为空、带单位或非法数值；thresholds：生效阈值。
 // [返回] 该积分所属档位。
-// 最近修改时间：2026-12-13 03:30:00；改动原因：新增，积分分档判定。
-func creditTierFor(credit string) creditTier {
+// 最近修改时间：2026-12-14 00:05:00；改动原因：阈值参数化，档位判定不再依赖常量。
+func creditTierFor(credit string, thresholds creditThresholds) creditTier {
 	value, ok := parseCreditAmount(credit)
 	if !ok {
 		return creditTierNormal
 	}
-	if value < creditDisableBelow {
+	if value < thresholds.disable {
 		return creditTierDisabled
 	}
-	if value < creditPreserveBelow {
+	if value < thresholds.preserve {
 		return creditTierPreserve
 	}
 	return creditTierNormal
@@ -209,7 +271,7 @@ func (m *Manager) disableForLowCredits(ctx context.Context, target pluginapi.Hos
 	}
 	doc["disabled"] = true
 	doc[creditDisableKey] = true
-	doc[creditDisableBelowKey] = creditDisableBelow
+	doc[creditDisableBelowKey] = currentCreditThresholds(m).disable
 	doc[creditDisableAtKey] = time.Now().UTC().Format(time.RFC3339)
 	updated, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
@@ -391,7 +453,8 @@ func (m *Manager) gradeCreditForAuth(ctx context.Context, entry pluginapi.HostAu
 	if quota == nil || quota.Credit == "" {
 		return
 	}
-	tier := creditTierFor(quota.Credit)
+	thresholds := currentCreditThresholds(m)
+	tier := creditTierFor(quota.Credit, thresholds)
 	switch tier {
 	case creditTierDisabled:
 		// 3. 低积分：停用账号。已停用的号不重复处理。
@@ -407,20 +470,27 @@ func (m *Manager) gradeCreditForAuth(ctx context.Context, entry pluginapi.HostAu
 			debugTrace("credit disable write failed index=%s err=%v", entry.AuthIndex, err)
 			return
 		}
-		debugTrace("credit disable applied index=%s credit=%s below=%v", entry.AuthIndex, quota.Credit, creditDisableBelow)
+		debugTrace("credit disable applied index=%s credit=%s below=%v", entry.AuthIndex, quota.Credit, thresholds.disable)
 	case creditTierPreserve, creditTierNormal:
 		// 4. 积分回到硬禁用线以上：探活通过才恢复。保活档也要走恢复判定。
-		m.reenableCreditIfRecoverable(ctx, entry)
+		m.reenableCreditIfRecoverable(ctx, entry, quota.Credit, thresholds)
 	}
 }
 
 // reenableCreditIfRecoverable 在积分回升且探活成功时解除本机制写入的停用。
 //
-// 探活失败时保持停用：积分回升只说明账户里有钱，不代表这个账号还能用。
-// [参数] ctx：调用上下文；entry：宿主账号条目。
+// 恢复条件有三项，缺一不可：
+//  1. 账号确实是本机制停用的（其它机制的停用不接管）；
+//  2. 当前积分读数达到恢复滞回线 creditReenableBelow——这是滞回的关键：
+//     禁用线是 20、恢复线是 100，快照陈旧时不会在「刚被禁用、快照仍显示略高」
+//     的下一轮立刻恢复，从而避免 禁用→恢复→再 402→再禁用 的振荡；
+//  3. 探活成功——探活失败时保持停用：积分回升只说明账户里有钱，
+//     不代表这个账号还能用。
+//
+// [参数] ctx：调用上下文；entry：宿主账号条目；credit：当前积分读数原文。
 // [返回] 无。
-// 最近修改时间：2026-12-13 04:00:00；改动原因：恢复后清探活缓存。
-func (m *Manager) reenableCreditIfRecoverable(ctx context.Context, entry pluginapi.HostAuthFileEntry) {
+// 最近修改时间：2026-12-13 23:20:00；改动原因：恢复加滞回线与滞回读数判据，消除禁用/恢复振荡。
+func (m *Manager) reenableCreditIfRecoverable(ctx context.Context, entry pluginapi.HostAuthFileEntry, credit string, thresholds creditThresholds) {
 	raw, err := os.ReadFile(entry.Path)
 	if err != nil {
 		debugTrace("credit reenable read failed index=%s err=%v", entry.AuthIndex, err)
@@ -428,6 +498,16 @@ func (m *Manager) reenableCreditIfRecoverable(ctx context.Context, entry plugina
 	}
 	// 1. 只有本机制停用的账号才考虑恢复；其它机制的停用不接管。
 	if !lowCreditDisableFromAuthJSON(raw) {
+		return
+	}
+	// 2. 滞回判据：积分必须回升到恢复线以上才允许重新参与路由。
+	value, ok := parseCreditAmount(credit)
+	if !ok {
+		debugTrace("credit reenable deferred index=%s reason=credit unknown", entry.AuthIndex)
+		return
+	}
+	if value < thresholds.reenable {
+		debugTrace("credit reenable deferred index=%s credit=%v below=%v", entry.AuthIndex, value, thresholds.reenable)
 		return
 	}
 	if !m.creditProbeOK(ctx, entry) {
