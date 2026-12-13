@@ -31,6 +31,9 @@ const (
 	panelSnapshotInterval = time.Hour
 	// panelSnapshotTaskTimeout 限定单次刷新遍历的总时长。
 	panelSnapshotTaskTimeout = 5 * time.Minute
+	// panelSnapshotListTimeout 限定读取宿主账号清单的等待上限。
+	// 清单读取只走宿主内存，秒级即可返回；上限取小值，避免拖住面板响应。
+	panelSnapshotListTimeout = 5 * time.Second
 )
 
 // panelSnapshotEntry 是单个账号持久化的面板数据。
@@ -358,8 +361,13 @@ func (m *Manager) closePanelSnapshotTask() chan struct{} {
 // runPanelSnapshotTask 刷新全部账号的额度快照并落盘。
 // [参数] 无。
 // [返回] 无。
-// 最近修改时间：2026-12-12 00:40:00；改动原因：新增，定时刷新持久化面板数据。
+// 最近修改时间：2026-12-13 20:20:00；改动原因：新增实例守卫，避免热重载后旧实例继续写盘。
 func (m *Manager) runPanelSnapshotTask() {
+	// 1. 已被新实例取代时退出本轮：宿主热重载不调用 plugin_shutdown，
+	//    旧实例的 goroutine 会一直跑到进程结束，多代实例同时写盘会互相覆盖。
+	if retireIfSuperseded("panel snapshot loop") {
+		return
+	}
 	ctx, cancel := context.WithTimeout(m.workContext(), panelSnapshotTaskTimeout)
 	defer cancel()
 	entries, err := m.minimaxAuthEntries(ctx)

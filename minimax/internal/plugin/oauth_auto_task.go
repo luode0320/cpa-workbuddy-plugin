@@ -63,9 +63,15 @@ func (m *Manager) closeOAuthAutoTask() chan struct{} {
 // runOAuthAutoTask 对所有授权账号执行一次保活：先按需续期，再签到领取。
 // [参数] 无
 // [返回] 无
-// 最近修改时间：2026-12-11 19:40:00；改动原因：新增，启动时立即并每 8 小时自动续期签到。
+// 最近修改时间：2026-12-13 20:20:00；改动原因：新增实例守卫，避免热重载后旧实例继续保活。
 func (m *Manager) runOAuthAutoTask() {
-	// 1. 取本次遍历的上下文并拉取账号列表。
+	// 1. 已被新实例取代时退出本轮：宿主热重载不调用 plugin_shutdown，
+	//    旧实例的 goroutine 会一直跑到进程结束，多代实例会同时续期同一账号，
+	//    互相作废 refresh_token。
+	if retireIfSuperseded("oauth auto loop") {
+		return
+	}
+	// 2. 取本次遍历的上下文并拉取账号列表。
 	ctx, cancel := context.WithTimeout(m.workContext(), oauthAutoTaskTimeout)
 	defer cancel()
 	entries, err := m.minimaxAuthEntries(ctx)
@@ -73,7 +79,7 @@ func (m *Manager) runOAuthAutoTask() {
 		debugTrace("oauth auto task list failed err=%v", err)
 		return
 	}
-	// 2. 逐个授权账号执行保活，失败只记日志不影响其余账号。
+	// 3. 逐个授权账号执行保活，失败只记日志不影响其余账号。
 	for _, entry := range entries {
 		record := readAuthRecord(entry.Path)
 		if !isOAuthRecord(record) {

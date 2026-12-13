@@ -205,10 +205,15 @@ func (m *Manager) handleExecute(request []byte) ([]byte, error) {
 	}
 	debugTrace("executor received non-stream status=%d body_len=%d", resp.StatusCode, len(resp.Body))
 	if resp.StatusCode >= 400 {
-		return classEnvelope(errclass.UpstreamStatusError(resp.StatusCode, resp.Body)), nil
+		eErr := errclass.UpstreamStatusError(resp.StatusCode, resp.Body)
+		// 1. 上游报余额耗尽时立即停用本次账号，不等小时级额度快照与 10 分钟扫描。
+		m.disableAccountOnBillingExhausted(req.AuthID, eErr)
+		return classEnvelope(eErr), nil
 	}
 	// MiniMax can report failures in base_resp under a successful status.
 	if eErr := errclass.BaseRespError(resp.Body); eErr != nil {
+		// 2. 200 响应里的 base_resp 同样可能报余额耗尽，走同一条即时停用路径。
+		m.disableAccountOnBillingExhausted(req.AuthID, eErr)
 		return classEnvelope(eErr), nil
 	}
 	// Parse/envelope guard only; true OOM prevention belongs to the host transport's byte cap.
@@ -354,7 +359,10 @@ func (m *Manager) executeStream(req executorRequest) ([]byte, error) {
 		if cause := openLimitCause(ctx); cause != nil {
 			return classEnvelope(errclass.FromNetwork(cause)), nil
 		}
-		return classEnvelope(errclass.UpstreamStatusError(st, body)), nil
+		// 1. 开流时上游报余额耗尽：立即停用本次账号。
+		eErr := errclass.UpstreamStatusError(st, body)
+		m.disableAccountOnBillingExhausted(req.AuthID, eErr)
+		return classEnvelope(eErr), nil
 	}
 	// MiniMax can answer a stream request with a plain JSON base_resp error
 	// under HTTP 200. Classify it before the first byte so CPA can cool the
@@ -365,6 +373,8 @@ func (m *Manager) executeStream(req executorRequest) ([]byte, error) {
 			return classEnvelope(errclass.FromNetwork(cause)), nil
 		}
 		if eErr := errclass.BaseRespError(body); eErr != nil {
+			// 2. 开流时收到 JSON base_resp 错误：同样走即时停用。
+			m.disableAccountOnBillingExhausted(req.AuthID, eErr)
 			return classEnvelope(eErr), nil
 		}
 		return classEnvelope(errclass.UpstreamFallback("stream request returned a JSON body instead of an event stream")), nil

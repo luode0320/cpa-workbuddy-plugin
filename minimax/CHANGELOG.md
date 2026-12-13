@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.2.27 (2026-12-13)
+
+### Fix - 执行期余额耗尽立即停用授权账号，不再等待小时级额度快照
+
+- 生产根因（2026-12-13 实测取证）：现有低积分自动禁用只读「每小时刷新的额度快照」+ 10 分钟扫描周期，
+  执行期收到上游 402/1008 时没有任何即时凭据处置，导致余额已耗尽的账号长期留在路由里持续承接请求。
+- 48 小时窗口实测（`provider=minimax-oauth` 且 `402 |` 精确匹配，已剥离 `traework-provider` 的
+  `model=minimax-m4` 噪声）：**66 条事件、涉及 11 个账号**；11/11 账号当前均带 `low_credit_disable` 标记，
+  额度快照 `credit` 已降至 0 ~ 0.812。首次 402 到停用标记的延迟区间为 **14 分 37 秒 ~ 5 小时 15 分 08 秒**。
+- 实现落点：`minimax/internal/plugin/billing_disable.go`（新增，执行期即时停用）、
+  `minimax/internal/plugin/executor.go`（四个失败点挂载：非流式 HTTP>=400、非流式 200 的 `base_resp`、
+  流式开流 HTTP>=400、流式开流 JSON `base_resp`）。
+- 处置口径：
+  1. 只认 `errclass.ClassBilling`（1008 与 HTTP 402 经同一内核归一），401/500 等一律不停用，避免误停健康账号；
+  2. 用 `m.workContext()` + 10 秒独立有界上下文执行，不复用发起请求的 ctx（后者常已超时或被宿主取消）；
+  3. 用宿主完整账号清单按 `entry.ID == req.AuthID` 定位物理凭据，路径取自条目本身，不猜路径；
+  4. 路径必须是绝对路径且真实存在；读物理凭据原文确认是登录授权账号；
+  5. 已被停用的账号不重复写盘；其余复用既有 `disableForLowCredits` 写盘。
+- 只停用 OAuth 账号：API Key 按量付费、没有签到通道，误写 `low_credit_disable*` 会让它失去恢复路径。
+- 复用既有归属键 `low_credit_disable` / `low_credit_disable_below` / `low_credit_disable_at`，
+  不新建 reason 键空间，不另建写盘机制；恢复链路（积分回升 + 探活成功）照常生效。
+
+### Fix - 面板快照写盘不再写回已删除账号的旧条目
+
+- 生产 `/CLIProxyAPI/data/minimax-panel.json` 曾出现 1 个宿主早已不存在的孤儿键，
+  根因是 `handleRefresh` / `handleTest` 以 `persistPanelSnapshot(nil)` 落盘，而 `nil` 的语义是「不剔除」。
+- 实现落点：`minimax/internal/plugin/panel_persist.go`（新增，`persistPanelSnapshotForLive`）、
+  `minimax/internal/plugin/panel.go`（两处调用点改用 live 集合）。
+- 取不到宿主账号清单时**跳过落盘**，绝不退回 `nil`；清单读取超时 5 秒（`panelSnapshotListTimeout`）。
+
+### Fix - 快照任务与 OAuth 保活循环补实例守卫
+
+- 宿主热重载只把旧 `.so` 记入 retired 列表、不调用 `plugin_shutdown`，旧实例 goroutine 会跑到进程结束，
+  多代实例同时写凭据会让同一账号反复禁用/恢复、账号池震荡。
+- 实现落点：`minimax/internal/plugin/panel_snapshot.go`、`minimax/internal/plugin/oauth_auto_task.go`，
+  各自补 `retireIfSuperseded` 守卫，与既有 `runCreditDisableTask` 写法一致。
+
+### 测试
+
+- 新增 `minimax/internal/plugin/billing_disable_test.go`（8 个用例）与
+  `minimax/internal/plugin/panel_persist_test.go`（2 个用例），全部使用内存凭据夹具与注入的宿主账号清单，
+  **不连生产、不连上游**。
+- `go build ./...` / `go vet ./internal/plugin/` / `go test ./... -count=1` 全绿。
+- 变异验证 3 个变异体全部 KILLED：移除分类把关、移除 OAuth 校验、移除 executor 四处挂载。
+
 ## 0.2.26 (2026-12-13)
 
 ### Feature - OAuth 授权账号积分耗尽自动禁用、签到积分回升后自动恢复

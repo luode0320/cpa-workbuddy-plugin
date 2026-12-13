@@ -211,6 +211,7 @@ func (m *Manager) buildDashboard() dashboardResponse {
 // handleRefresh 刷新额度：未指定 auth_index 时刷新全部账号。
 // [参数] req：管理请求，body 形如 {"auth_index":"..."}。
 // [返回] 成功与失败的账号计数。
+// 最近修改时间：2026-12-13 20:15:00；改动原因：落盘改为按宿主账号清单过滤，避免写回已删除账号条目。
 func (m *Manager) handleRefresh(req pluginapi.ManagementRequest) map[string]any {
 	var body struct {
 		AuthIndex string `json:"auth_index"`
@@ -231,16 +232,16 @@ func (m *Manager) handleRefresh(req pluginapi.ManagementRequest) map[string]any 
 		okCount++
 	}
 	// 1. 刷新完成后统一落盘一次，避免逐账号写盘放大 IO。
-	if err := persistPanelSnapshot(nil); err != nil {
-		debugTrace("panel refresh persist failed err=%v", err)
-	}
+	//    必须按宿主当前账号清单过滤：以 nil 落盘会把已删除账号的旧条目写回，
+	//    sidecar 里就会残留宿主早已不存在的孤儿键。
+	m.persistPanelSnapshotForLive()
 	return map[string]any{"ok": true, "refreshed": okCount, "failed": failed}
 }
 
 // handleTest 对一个账号发起一次最小推理探活。
 // [参数] req：管理请求，body 形如 {"auth_index":"...","model":"..."}；model 为空时按默认策略挑选。
 // [返回] 探活结果或错误。
-// 最近修改时间：2026-12-11 17:30:00；改动原因：支持面板「测试模型」弹窗指定模型。
+// 最近修改时间：2026-12-13 20:15:00；改动原因：落盘改为按宿主账号清单过滤，避免写回已删除账号条目。
 func (m *Manager) handleTest(req pluginapi.ManagementRequest) map[string]any {
 	var body struct {
 		AuthIndex string `json:"auth_index"`
@@ -258,9 +259,8 @@ func (m *Manager) handleTest(req pluginapi.ManagementRequest) map[string]any {
 	panelCache.test[target.AuthIndex] = &result
 	panelCache.mu.Unlock()
 	// 1. 探活结果一并落盘，重启后仍能看到最近一次检查时间。
-	if err := persistPanelSnapshot(nil); err != nil {
-		debugTrace("panel test persist failed err=%v", err)
-	}
+	//    与刷新路径同样按宿主账号清单过滤，避免写回已删除账号的旧条目。
+	m.persistPanelSnapshotForLive()
 	return map[string]any{"ok": result.OK, "result": result}
 }
 
