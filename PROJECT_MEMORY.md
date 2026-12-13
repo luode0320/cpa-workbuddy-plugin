@@ -119,6 +119,12 @@
 
 ### 关键设计决策
 
+- **workbuddy-provider 账号失败处置退役为纯内存冷却模型（2026-12-14 v1.2.0 已发布，热重载生效）**：账号失败**不再写盘 `disabled:true`**，只写**内存阶梯冷却**（账号级 / 账号×模型级双层），冷却到期**自动回路由**，**不引入探活**。阶梯参数保持不变（10 分钟基数 / 60 分钟封顶 / cap 6），失败分类 `classifyUpstreamFailure` 与 `isTransientUpstreamFailure` 判据**不改**。**三条不可回退的约定**：① **永久封禁（11140）取 A 语义**——人工启用**不**解除插件侧路由排除，直到用户显式清除（面板「清除永久封禁标记」入口）；② **sidecar 文件保留但语义收窄为仅承载 permanent**，`failoverStateEntry.Disabled` → `Permanent`，路由排除不再读 sidecar 的 disabled 字段；③ **账号键唯一口径是归一化后的 `Account.UID`**（`f.ID` 归一化后与之同键），**令牌形态既不得作账号键、也不得落进 sidecar**（`accountKeyLooksLikeToken` / `accountKeyAllowed` 统一把关）。
+  - **永久判据的锁序约定**：`isAccountCoolingDown` 的 permanent 判据放在**取 `failoverMu` 之前**——它只读独立的内存集合，不引入 `failoverMu → failoverStateMu` 的未约定嵌套；`isAccountCooldownLevel` / `coolingDownLocked` 的分层锁结构是 2026-12-11 修掉的自锁死锁结构，**不得回退**。
+  - **退役后必须自己挡住冷却的判据**：写盘禁用退役后，**宿主选择器看不见插件的内存冷却**——宿主直接指定账号时，插件的流式与非流式入口都**必须**自己做前置冷却拦截（流式路径原为缺口，本轮补齐 `rotationCoolingDown` 拦截）。同理，**低积分自动禁用机制必须同时让路于存量 `failover_disable` 与 `failover_permanent` 两种归属**，否则会抢占他人禁用职责。
+  - **生产遗留口径**：生产 `config.yaml` 里的 `failover_disable_enabled` / `failover_disable_min_count` 被**静默忽略**（不报错、不生效）；存量**孤儿禁用**（盘上 `disabled:true` 但无归属标记）**不自动启用**，只在面板暴露可读提示交人工决定。
+
+
 - **凭据文件「持久化结构体」漏字段 = 每次整文件重写都擦一次用户设置（2026-12-12 minimax 0.2.22 定案，可迁移判据）**：minimax 面板「调用优先级」长期被用户反馈「经常恢复为 0」，根因是**两个独立缺陷叠加**，只修任一都仍表现为「不持久化」：
   - **缺陷 A（真丢）**：`minimax/internal/plugin/auth.go` 的 `authRecord` 是凭据文件的**序列化载体**（`accountops.go:116` 导入 / `oauth_refresh.go:277 saveOAuthRecord` / `oauth.go:338 completeDeviceLogin` / `accountops.go:185` 导出 zip 全部以它为 Marshal 源），但它**未建模 `priority`**。「读文件 → Unmarshal → Marshal 写回」每走一次就擦一次；OAuth 续期是 **8 小时自动任务**，用户完全不操作也会在一天内归零。**通用判据**：任何「读整文件→改几个字段→写回」的路径，凡序列化用的是**窄结构体**而非 `map[string]any`，未建模字段必然静默丢失。**排查指纹**：幸存文件与丢失文件的**字段集合差异**能直接指认——本例幸存者含 `priority` 且 `type=minimax-oauth`，丢失者 `priority` 消失且 `type` 退回旧名 `minimax`（旧结构体整体重写的铁证）。**修法**：补 `Priority *int \`json:"priority,omitempty"\``（用指针区分「用户设为 0」与「从未设定」，后者才回落类型默认值）+ 同源缺失的 `Disabled bool`（不建模会让「导出再导入」复活停用账号）。
   - **缺陷 B（假丢）**：`panel.go` 的 `resolvePanelPriority` 注释写「配置优先，其次记录内值」，实现里**根本没读记录值**，对无 API Key 的 OAuth 账号恒定返回 `config.DefaultPriority["oauth"]`=0。**判据**：宿主 `ApplyAuthPriorityMetadata`（`sdk/auth/filestore.go:307`、`internal/pluginhost/auth_callbacks.go:413`）**以凭据文件 priority 覆盖插件属性值** ⇒ 真正生效的是文件值 ⇒ 面板展示必须**文件值优先**，否则面板显示与真实调度永远不一致。

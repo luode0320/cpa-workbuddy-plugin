@@ -152,6 +152,23 @@
 - 2026-11-28：glm-provider 0.2.9 / 0.2.10 —— 面板测试可选模型 + 积分展示**：GLM 积分端点只有 `GET /chatglm/user-api/user/info` 命中（`result.member_info.left_score`），无 workbuddy 那套 billing API ⇒ 照搬「懒加载 + 卡片形态」；`/credits?auth_id=` 恒报 `auth_id required`——`normalizeMgmtSubPath` 只从 `url.Parse(req.Path)` 取查询串，宿主可能只下发纯路径、查询在 `req.Query` ⇒ 0.2.10 加 `mergeRequestQuery` 合并两源。后端 `handleMgmtTest` 早已支持 `model` 字段，只是面板没传 ⇒ 加 `.modelsel` 下拉随 `/test-active` 提交。**注意**：积分实时回源未缓存，账号多时会并发请求，量大需加短 TTL。
 
 ## 交接档案（自 PROJECT_CURRENT 迁入）
+
+> 按 `context-recovery-rules` 的归档口径迁入（新条目置顶、只保留最近 20 条；本项目无本地归档脚本，迁移由人工按同一格式执行）。当前交接点仍以 `PROJECT_CURRENT.md` 为准。
+
+### **本会话（2026-12-13 15:45 - 16:35）：deveco-provider 0.1.5 归一化 developer 角色，修掉 MCode 会话 `mvs_ad58f35348b8499792b227a8659c2345` 的 503 + 上游 400（已发布上线、热重载生效、未重启容器）**：
+  - **需求**：用户报错外层 503 `auth_unavailable: no auth available (providers=deveco-provider, model=test2; last upstream error: upstream http 400: {"message":"Parameter is not valid for operation [...]. Parameter is [chatCompletion]. Processor is [body]. Message is [Cannot deserialize value of ty`。
+  - **根因（上游 Jackson 报错 reference chain 决定性确认）**：华为上游 `com.huawei.codecopilot.model.maas.ChatCompletionCommonDTO$Role` 枚举只接受 `[function, user, assistant, system, tool]`，而宿主 `CLIProxyAPI/v8 v8.1.17` 的 Responses→Chat 转换**明确保留 `developer` 角色**（`internal/translator/openai/openai/responses/openai_openai-responses_request.go:275` 注释："Chat Completions supports developer messages. Preserve their role and position"）。因此 MCode 走 `openai-responses` 入口时插件必收 `developer`，直发上游必然 400。
+  - **已排除**：`tools[].function.parameters` 字符串化（抓包显示 20 个 parameters 全为 dict，上游对对象形态 200；字符串形态的报错是 `Cannot construct instance of java.util.LinkedHashMap`，reference chain 指向 `Function["parameters"]`，与生产截断文本不吻合）；`unknown provider for model test2`（宿主别名异步传播窗口，非插件侧）。
+  - **实现**：新增 `deveco/upstream_roles.go`（36 行）—— 常量 `upstreamDeveloperRole`/`upstreamSystemRole` + `normalizeMessageRoles(obj map[string]any) int`，只把 `messages[].role == "developer"` 改成 `system`；接入点 `deveco/upstream_decode.go` 的 `prepareModelPayload()` 在 `json.Marshal` 前调用，位于**共享请求体准备层**，流式与非流式两条路径（`deveco/executor.go:81` / `deveco/executor.go:134`）同时生效。只改 `role` 取值，内容 / tools / schema / 模型 / token 参数原样透传；不引入 v8 translator 依赖，deveco 继续用 v7 SDK。
+  - **验证**：新增 `test/deveco/upstream_roles_test.go`（124 行，6 用例）；`python -X utf8 scripts/cgo-shim-build.py deveco` 全绿（build / vet / test，`all green (deveco)`）；**变异验证**（移除归一化调用）→ `TestPrepareModelPayloadNormalizesDeveloperRole` 立即 FAIL（`role = developer, want system`），恢复后全量测试重新通过，证明用例有判别力。6-review `doc/6-review/2026-12-13_164500_deveco上游角色归一化_6-review.md` → **STYLE: PASS**。
+  - **发布链路**：代码 commit `bc01b38`（7 路径）已推送 → tag `deveco-provider-v0.1.5` 已推送 → CI run `49084065575`（`Test (deveco)` success、5 平台 success、`darwin/arm64` runner 缺失被 cancelled 属常态、**Release job success**）→ Release 5 平台 zip + checksums，`sha256sum -c` **ALL CHECKSUMS OK** → `publish-assets.py deveco-provider 0.1.5 --allow-missing` 写 registry（`validate-registry.py` 19 插件通过）→ registry commit `fbae6b7` 已推送 → 远端校验 version=0.1.5、5 平台 size/sha256 全 OK、无 0.1.4 残留。
+  - **生产生效（未重启容器）**：install `restart_required:false` → 日志 `plugin hot reloaded plugin_id=deveco-provider active_version=0.1.5 retired_version=0.1.4` → 落盘 `.so` sha256 `ecc265e18898dbfd0a6be6f42a4cb474ae45a285c5d66108f4a1787505d874b8` 与 Release zip 内 `deveco-provider.so` **逐字节一致** → 启用态 install 前后逐字段不变（8 插件全 True）→ `accounts` 200 / `panel` 200 → `RestartCount=0`、`StartedAt=2026-12-11T19:35:17Z` 未变 → `login/start` 返回公网 `https://cpa.luode.vip/v0/resource/plugins/deveco-provider/login?state=…`，该桥接页 HTTP 200 / 6,244 B / `<title>DevEco 账号授权</title>`。
+  - **生产真实场景验收**：`/v1/responses`（`https://api.luode.vip/v1/responses`）带 developer 消息 + function tool、`model=test2` → HTTP 200、模型 `DeepSeek-V4.1-Flash-1017`、输出 `pong`；对照 `role=developer` / `role=system` 交替各 2 次共 4 次全 200。安装后窗口（自 `2026-12-13T08:02:40Z`）内 `auth_unavailable|Cannot deserialize|upstream http 400` 命中 **0**，任意 provider `upstream execution failed` **0**，deveco 成功用量记录 5 条。
+  - **收尾（本轮 16:00-16:35）**：① 按 `PROJECT_STYLE.md`「超过 5 行的流程块使用就近 `1.`、`2.` 编号」补 3 行步骤注释（文件 33 → 36 行），**实测机器码等价**（带/不带注释两版 `-trimpath -ldflags "-s -w"` 构建：`go tool nm` 符号表一致、`.rdata`/`.data`/段 sha256 一致、`.text` 去文件头 128 字节后 sha256 一致，60 字节差异全在 PE 头 Go build ID 区）→ **不需重新发版**，生产 0.1.5 与仓库 HEAD 行为严格等价；② 两份文档的"未验证项"改为实际发布与验收证据、修正行数（40→36、126→124）；③ 清理本轮临时文件：本地 13 个 `.tmp_dc_*` + 远端 126 个 `/tmp/dc_*`（含 `dc_key.txt` 明文密钥与 `dc_cfg.yaml` config 副本）已按字面量路径全删，远端 `/tmp/dc_*` 残留 0。
+  - **文档**：Bug 主文档 `doc/4-bugs/2026-12-13_164000_deveco上游400角色反序列化失败根因与修复.md`、6-review `doc/6-review/2026-12-13_164500_deveco上游角色归一化_6-review.md`。
+  - **遗留**：仍缺真实华为账号在浏览器侧完成「打开桥接页 → 安装书签 → 华为页面取票 → 换票落盘」的端到端成功证据（需用户实际点击）；生产 API key 明文位于公开仓库 4 个文件（历史遗留，非本轮引入），轮换需用户决策。
+
+
 ### **本会话（2026-12-13 15:20 - 15:45）：生产插件目录历史 `.so` 清理（全部插件历史版本 + shadow 副本，容器未重启）**：
   - **需求**：用户原话「清理历史，apikey 不轮换」。经用户选项确认，清理范围为**全部插件的历史版本**（不只是 doubao）。
   - **判据（先取证再删）**：当前生效版本一律取 `docker logs cli-proxy-api | grep "hot reloaded"` 的最后一跳（`active_version=`），**不采信** `config.yaml` 的 `plugins.configs.<id>.store.version`（显示旧元数据 1.0.0）与文件 mtime。清理前逐条比对主目录 `.so` 与 `.shadow/` 副本的 sha256，确认 shadow 为**内容寻址**（`cliproxy-plugin-<id>-<sha256前32位>.so`，与主文件同 sha256）。
@@ -203,7 +220,7 @@
   - **生产生效（未重启）**：install 200 `restart_required:false`，日志 `hot reloaded active_version=1.3.2 retired_version=1.3.1`，落盘 `.so` sha256 `84bb7a57…f05f` 与本地 Release zip 内 `.so` 逐字节一致；启用态全 true，容器 `RestartCount=0`。
   - **生产复验**：宿主 `/v1/models` 修复前 doubao 前缀 28 个（含 17 个乱码代号），修复后仅 2 个干净条目、`garbled_codes=0`；插件 `/models` 返回 19 个干净别名、`garbled_in_clickable=0`、`upstream_models` 保留 26 条。用户报告现象已消除。
 
-> 由 cpa-plugin 本地归档脚本自动迁入，新条目置顶、只保留最近 20 条。当前交接点仍以 `PROJECT_CURRENT.md` 为准。
+> 按 `context-recovery-rules` 的归档口径迁入（新条目置顶、只保留最近 20 条；本项目无本地归档脚本，迁移由人工按同一格式执行）。当前交接点仍以 `PROJECT_CURRENT.md` 为准。
 
 ### **本会话（2026-12-13 05:00 - 05:10）：deveco-provider 0.1.1 授权修复 + 面板改进，已发布上线并热重载生效（未重启容器）**：
   - **需求**：用户四项反馈 —— ①授权回调没成功/登录失败；②面板不再展示「当前配置」；③补插件图标；④面板加导入导出且账号数据持久化。用户明确授权修复方向选「手动复制回调」。
