@@ -286,35 +286,22 @@ func nowMillis() int64 {
 
 // buildCompletionRequest 组装一轮对话的请求体。
 //
-// 只有一条上游管线：网页端技能模式（agent_mode=2），靠 mention_skill_list 触发
-// 生视频。会话续接点照常透传——视频要做「首轮确认 + 次轮出片」，第二轮
-// 必须能指回同一个 conversation 与 section，否则上游只当新对话处理。
+// 请求形态由请求阶段决定，不由续接点是否存在决定：工作模式与文本模式在任何
+// 阶段都走自己的管线，只有视频确认轮才换形态。详见 request_stage.go。
 //
-// 续接点非空即认定为视频确认轮（confirm=true），此时改用确认轮形态：option 走
-// buildConfirmOption、ext 走 confirmExt、client_meta 不带 local_conversation_id。
-// 调用方若确实要在既有会话里发普通技能请求，用 buildCompletionRequestWith 显式
-// 指定 confirm=false。
-// [参数] sa: 账号（提供 bot_id）；text: 用户文本；mode: 生成模式；
-// conversationID / lastSectionID / lastMessageIndex: 会话续接点；
-// needCreate: 是否请求上游分配新会话；params: 视频参数（可变，缺省即不传）。
+// [参数] input: 请求输入（账号、文本、模式、续接点、意图、视频参数）。
 // [返回] 请求体。
-// 最近修改时间：2026-11-17 21:52:00；改动原因：新增视频参数可变入参并向下透传。
-func buildCompletionRequest(sa *StoredAuth, text string, mode generationMode, conversationID, lastSectionID string, lastMessageIndex int64, needCreate bool, params ...videoParams) *completionRequest {
-	resume := resumePoint{ConversationID: conversationID, SectionID: lastSectionID, MessageIndex: lastMessageIndex}
-	return buildCompletionRequestWith(sa, text, mode, resume, needCreate, !resume.isZero(), params...)
-}
-
-// buildCompletionRequestWith 组装请求体，并显式指定是否为确认轮。
-//
-// params 只有视频确认轮用得上（进 chat_ability），所以用变参表达「可选」：
-// 签名里写死一个 videoParams 会逼所有只关心提示词的调用点补一个空结构，
-// 那种噪音会让真正的改动看不见。
-// [参数] sa: 账号；text: 用户文本；mode: 生成模式；resume: 会话续接点；
-// needCreate: 是否新建会话；confirm: 是否使用视频确认轮形态；
-// params: 视频参数（可变，缺省即按 protocol.go 的默认档）。
-// [返回] 请求体。
-// 最近修改时间：2026-11-17 21:52:00；改动原因：确认轮改用调用方给定的视频参数。
-func buildCompletionRequestWith(sa *StoredAuth, text string, mode generationMode, resume resumePoint, needCreate bool, confirm bool, params ...videoParams) *completionRequest {
+// 最近修改时间：2026-12-13 16:15:00；改动原因：入参收敛为单一结构体，消除阶段与续接点并存的陷阱。
+func buildCompletionRequest(input requestInput) *completionRequest {
+	sa := input.Account
+	text := input.Text
+	mode := input.Mode
+	resume := input.Resume
+	confirm := input.Intent.Stage == stageVideoConfirm
+	needCreate := input.Intent.NeedCreate
+	// 视频参数在这里归一：调用方漏填时零值必须回落缺省档，
+	// 否则确认轮的 chat_ability 会提交 0 秒空档，上游不认。
+	video := normalizeVideoParams(input.Video.Duration, input.Video.Resolution, input.Video.Ratio)
 	botID := strings.TrimSpace(sa.BotID)
 	if botID == "" {
 		botID = defaultBotID
@@ -368,7 +355,7 @@ func buildCompletionRequestWith(sa *StoredAuth, text string, mode generationMode
 		// 交给调用方手工挂会漏，漏了就只剩一段确认文本、不产生任何产物。
 		// 参数取调用方给的那一份，与首轮提示词同源——两处各读一遍入参是 0.1.27
 		// 出现「承诺 5 秒、提交 10 秒」的直接原因。
-		body.ChatAbility = buildVideoConfirmAbility(text, videoParamsOf(params), videoConfirmModel)
+		body.ChatAbility = buildVideoConfirmAbility(text, video, videoConfirmModel)
 		return body
 	}
 	if mode.WorkMode {
@@ -707,21 +694,6 @@ func buildVideoConfirmAbility(text string, params videoParams, model string) *ch
 		AbilityType:  abilityTypeVideoGen,
 		AbilityParam: string(param),
 	}
-}
-
-// videoParamsOf 取变参里的第一个，没有就用缺省值。
-//
-// 用变参表达「可选」的取舍见 buildCompletionRequestWith 的注释；这里负责把
-// 「没传」翻译成与 protocol.go 默认档完全一致的 videoParams，任何调用方都不
-// 需要自己拼一份缺省结构。
-// [参数] params: 变参，最多取第一个。
-// [返回] 归一后的参数（缺省时即默认档）。
-// 最近修改时间：2026-11-17 21:52:00；改动原因：新增，收敛变参取值。
-func videoParamsOf(params []videoParams) videoParams {
-	if len(params) > 0 {
-		return params[0]
-	}
-	return normalizeVideoParams(0, "", "")
 }
 
 // appendVideoParamHint 把目标参数追加到首轮提示词末尾。
@@ -1415,13 +1387,21 @@ func (r *completionResult) resumePointOf() resumePoint {
 // 这是 collectCompletionWithResume 的新会话特例：不带续接点、要求上游新建会话。
 // 保留这个签名是因为大量用例与测试替身只关心「发一句话拿回复」，让它们也被迫
 // 构造空续接点没有收益。
+//
+// 新建会话开关由续接点推导，不再单独传入：两个来源可以互相矛盾，矛盾一旦
+// 被表达出来就说明语义没定下来。
+//
 // [参数] ctx: 上下文；sa: 账号；text: 用户文本；mode: 生成模式；
-// conversationID: 会话 id（空表示新会话）；needCreate: 是否要求上游新建会话；
-// onDelta: 文本增量回调。
+// conversationID: 会话 id（空表示新会话）；onDelta: 文本增量回调。
 // [返回] 聚合结果与错误。
-// 最近修改时间：2026-11-17 01:32:00；改动原因：新增续接点版主函数，本函数改为委托。
-func collectCompletion(ctx context.Context, sa *StoredAuth, text string, mode generationMode, conversationID string, needCreate bool, onDelta func(string)) (*completionResult, error) {
-	return collectCompletionWithResume(ctx, sa, text, mode, resumePoint{ConversationID: conversationID}, needCreate, onDelta)
+// 最近修改时间：2026-12-13 16:30:00；改动原因：删除失效的 needCreate 入参。
+func collectCompletion(ctx context.Context, sa *StoredAuth, text string, mode generationMode, conversationID string, onDelta func(string)) (*completionResult, error) {
+	return collectCompletionWithResume(ctx, completionRequestParams{
+		Account: sa,
+		Text:    text,
+		Mode:    mode,
+		Resume:  resumePoint{ConversationID: conversationID},
+	}, onDelta)
 }
 
 // samantha 通道的事件类型码（对方 go/doubao.go:280-341 同源）。
@@ -1774,6 +1754,24 @@ func collectSamanthaWithResume(ctx context.Context, sa *StoredAuth, text string,
 	}, nil
 }
 
+// completionRequestParams 是一次聚合请求的入参。
+//
+// 收敛成结构体的原因：阶段与新建会话开关原本一个由续接点推导、一个由调用方
+// 传入，续接场景下调用方传的值会被静默丢弃——正是本次缺陷的同类反模式。
+// 合成一个结构体后，请求语义只有一个来源。
+type completionRequestParams struct {
+	// Account 是执行账号。
+	Account *StoredAuth
+	// Text 是本轮用户文本。
+	Text string
+	// Mode 是生成模式。
+	Mode generationMode
+	// Resume 是会话续接点（零值表示新会话）。
+	Resume resumePoint
+	// Video 是视频参数（可选，缺省即按默认档）。
+	Video videoParams
+}
+
 // collectCompletionWithResume 执行一轮对话并聚合完整结果。
 //
 // 文本聚合口径（2026-10-17 实测确认）：回复正文分散在多种事件里，必须按到达顺序
@@ -1788,20 +1786,36 @@ func collectSamanthaWithResume(ctx context.Context, sa *StoredAuth, text string,
 // 变成一条孤立的新消息，参数确认永远等不到「开始生成」。
 //
 // onDelta 非空时，每收到一段文本增量回调一次（流式调用方使用）。
-// [参数] ctx: 上下文；sa: 账号；text: 用户文本；mode: 生成模式；
-// resume: 会话续接点（零值表示新会话）；needCreate: 是否要求上游新建会话；
-// onDelta: 文本增量回调。
+// [参数] ctx: 上下文；params: 本次请求入参；onDelta: 文本增量回调。
 // [返回] 聚合结果与错误。
-// 最近修改时间：2026-11-17 01:32:00；改动原因：新增，会话续接点贯穿。
-func collectCompletionWithResume(ctx context.Context, sa *StoredAuth, text string, mode generationMode, resume resumePoint, needCreate bool, onDelta func(string), params ...videoParams) (*completionResult, error) {
-	// 0. 免签名通道分流。判据集中在 useSamanthaDialog：视频与续接请求一律不走
+// 最近修改时间：2026-12-13 16:20:00；改动原因：入参收敛为结构体，请求语义只留一个来源。
+func collectCompletionWithResume(ctx context.Context, params completionRequestParams, onDelta func(string)) (*completionResult, error) {
+	sa := params.Account
+	text := params.Text
+	mode := params.Mode
+	resume := params.Resume
+
+	// 1. 请求意图：阶段由模型能力与续接点决定，形态由阶段决定。
+	intent := newRequestIntent(mode, resume)
+	if errIntent := validateRequestIntent(intent, resume); errIntent != nil {
+		return nil, errIntent
+	}
+
+	// 2. 免签名通道分流。判据集中在 useSamanthaDialog：视频与续接请求一律不走
 	//    samantha，因为本通道没有 chat_ability，也接不住三段续接点。
 	if useSamanthaDialog(mode, resume) {
 		return collectSamanthaWithResume(ctx, sa, text, mode, onDelta)
 	}
 
-	// 1. 组装请求体：mode 决定激活视频 skill。
-	body := buildCompletionRequest(sa, text, mode, resume.ConversationID, resume.SectionID, resume.MessageIndex, needCreate, params...)
+	// 3. 组装请求体：阶段决定形态，mode 决定激活视频 skill。
+	body := buildCompletionRequest(requestInput{
+		Account: sa,
+		Text:    text,
+		Mode:    mode,
+		Resume:  resume,
+		Intent:  intent,
+		Video:   params.Video,
+	})
 
 	var (
 		textBuf   strings.Builder

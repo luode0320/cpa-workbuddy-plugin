@@ -381,9 +381,13 @@ func fetchChainAssets(ctx context.Context, sa *StoredAuth, conversationID string
 // exceeded 而不是业务文案。
 // [参数] sa: 账号；mode: 生成模式；resume: 本次请求的续接点；res: 待补齐的执行结果。
 // [返回] 错误（视频等不到成品时返回）。
-// 最近修改时间：2026-11-21 13:30:00；改动原因：跳过条件改用 hasPlayableAsset，占位块不再短路回灌。
+// 最近修改时间：2026-12-13 15:30:00；改动原因：判据改用显式请求阶段，不再靠续接点非空。
 func ensureVideoAsset(sa *StoredAuth, mode generationMode, resume resumePoint, res *completionResult) error {
-	if res == nil || mode.Kind != "video" || resume.isZero() || hasPlayableAsset(res.Assets) || res.ConversationID == "" {
+	if res == nil || mode.Kind != "video" || hasPlayableAsset(res.Assets) || res.ConversationID == "" {
+		return nil
+	}
+	// 只有视频确认轮会产生产物：首轮上游根本没开跑，去轮询只会白等满超时。
+	if newRequestIntent(mode, resume).Stage != stageVideoConfirm {
 		return nil
 	}
 	pollTimeout := videoPollTimeoutValue()

@@ -108,11 +108,19 @@ func collectStreamResponse(run streamRunParams) ([]byte, error) {
 	params := run.video
 	var chunks []pluginapi.ExecutorStreamChunk
 	first := true
-	res, used, errRun := runWithFailover(sa, time.Duration(currentConfig().StreamTimeoutSeconds)*time.Second, mode, prompt, resume, func(delta string) {
-		payload := streamDelta(chat.Model, delta, first)
-		first = false
-		chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: payload})
-	}, params)
+	res, used, errRun := runWithFailover(failoverParams{
+		Account: sa,
+		Timeout: time.Duration(currentConfig().StreamTimeoutSeconds) * time.Second,
+		Mode:    mode,
+		Prompt:  prompt,
+		Resume:  resume,
+		Video:   params,
+		OnDelta: func(delta string) {
+			payload := streamDelta(chat.Model, delta, first)
+			first = false
+			chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: payload})
+		},
+	})
 	if errRun != nil {
 		return nil, errRun
 	}
@@ -153,11 +161,19 @@ func pumpCompletionStream(run streamRunParams) {
 	defer streamClose(streamID)
 
 	first := true
-	res, used, errRun := runWithFailover(sa, time.Duration(currentConfig().StreamTimeoutSeconds)*time.Second, mode, prompt, resume, func(delta string) {
-		payload := streamDelta(chat.Model, delta, first)
-		first = false
-		translator.emit(streamID, payload)
-	}, params)
+	res, used, errRun := runWithFailover(failoverParams{
+		Account: sa,
+		Timeout: time.Duration(currentConfig().StreamTimeoutSeconds) * time.Second,
+		Mode:    mode,
+		Prompt:  prompt,
+		Resume:  resume,
+		Video:   params,
+		OnDelta: func(delta string) {
+			payload := streamDelta(chat.Model, delta, first)
+			first = false
+			translator.emit(streamID, payload)
+		},
+	})
 	if errRun != nil {
 		// 错误明细带上凭证级冷却字段。
 		streamEmitErrorDetail(streamID, errRun.Error(), pluginabiErrorOf(errRun))

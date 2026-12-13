@@ -412,11 +412,11 @@ func TestPostChainJSONSendsIMContentType(t *testing.T) {
 
 // videoConfirmResume 是确认轮的续接点夹具。
 //
-// 用真实形态的三个字段：只要有一个非空，resume.isZero() 就是 false，
+// 用真实形态的三个字段：视频链路带会话 id 即进入确认轮阶段，
 // 插件据此认定「这一次是确认轮」。
 //
 // [返回] 续接点。
-// 最近修改时间：2026-11-17 02:38:00；改动原因：新增，回灌判据从「视频模式」改成「确认轮」。
+// 最近修改时间：2026-12-13 15:30:00；改动原因：改用阶段模型描述判据，不再以续接点非空反推确认轮。
 func videoConfirmResume() resumePoint {
 	return resumePoint{
 		ConversationID: "38454121040780034",

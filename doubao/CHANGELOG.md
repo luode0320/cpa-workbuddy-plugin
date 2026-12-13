@@ -1,3 +1,13 @@
+## 1.3.3 (2026-12-13)
+
+### 修复
+
+- **推理请求带续接字段即被拼成视频确认形态，上游回 710020202 表现为 503 auth_unavailable**：旧实现用 `!resume.isZero()` 反推「这一次是视频确认轮」，只要客户端带了任意续接字段，文本与工作模式请求就被换成确认轮形态（option 换成空路径参数、ext 换成确认轮那套、client_meta 丢掉 local_conversation_id），上游回 `710020202 common invalid param`，宿主统一归为 `503 auth_unavailable` 且错误文案误指 Content-Type 与请求体结构。改为引入显式请求阶段模型：形态只由阶段决定，续接点只做透传；工作模式与文本模式在任何阶段都走自己的管线。
+- **确认形态的续接点硬校验**：上游对缺 `conversation_id` 的确认轮请求回 710020202，而 `section_id` 与 `last_message_index` 由上游按会话自行补齐。插件改为在本地就校验并返回可操作错误（提示带上一轮响应里的 conversation_id 重新发起），不再静默降级为新会话——降级会让「参数确认」重复出现且已烧额度取不回。
+- **needCreate 与阶段收敛为单一意图**：阶段原先由续接点推导、needCreate 由调用方传入，两个来源可互相打架，且续接场景下调用方传的 needCreate 会被静默丢弃。现由 `requestIntent` 统一承载，请求入参收敛为结构体（`requestInput` / `completionRequestParams` / `failoverParams`），矛盾无法被表达。
+- 形态判据在 `useSamanthaDialog` 与 `ensureVideoAsset` 两处改用阶段模型；`resumePoint.isZero()` 的原语义（新会话判断、会话粘性、failover 禁止换号、视频回灌、响应回填）保持不变。
+- 涉及文件: request_stage.go / request_stage_test.go / completion.go / executor_failover.go / video_chain.go / protocol.go / active_ping.go / executor.go / executor_stream.go / request_test.go / completion_test.go / workmode_test.go / failover_test.go / session_sticky_test.go / active_ping_test.go / creation_test.go / creation_live_test.go / completion_live_test.go / video_chain_test.go / VERSION / main.go / CHANGELOG.md
+
 ## 1.3.2 (2026-12-13)
 
 ### 修复

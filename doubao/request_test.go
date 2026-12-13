@@ -38,7 +38,7 @@ func requestTestAccount() *StoredAuth {
 // 最近修改时间：2026-11-18 23:30:00；改动原因：图片能力删除，用例改用生视频。
 func TestBuildSkillOptionKeepsWebPipeline(t *testing.T) {
 	sa := requestTestAccount()
-	body := buildCompletionRequest(sa, "生成一段海浪短视频", generationMode{Skill: skillVideoGen, Kind: "video"}, "", "", 0, false)
+	body := buildCompletionRequest(newRequestInput(requestInput{Account: sa, Text: "生成一段海浪短视频", Mode: generationMode{Skill: skillVideoGen, Kind: "video"}}))
 
 	if body.Option.AgentMode != 2 {
 		t.Errorf("技能管线 agent_mode 应为 2，实际 %d", body.Option.AgentMode)
@@ -67,7 +67,13 @@ func TestBuildConfirmOptionMatchesWebShape(t *testing.T) {
 	resume := resumePoint{ConversationID: "38454121040780034", SectionID: "38454121040780290", MessageIndex: 5}
 	mode := generationMode{Skill: skillVideoGen, Kind: "video"}
 
-	body := buildCompletionRequestWith(sa, "确认，开始生成", mode, resume, false, true)
+	body := buildCompletionRequest(requestInput{
+		Account: sa,
+		Text:    "确认，开始生成",
+		Mode:    mode,
+		Resume:  resume,
+		Intent:  requestIntent{Stage: stageVideoConfirm},
+	})
 
 	// 1. 路径参数必须全空：照首轮填满会被当成新的一轮对话。
 	paths := body.Option.AggregateParams
@@ -229,7 +235,14 @@ func TestBuildConfirmOptionUsesRequestedParams(t *testing.T) {
 	mode := generationMode{Skill: skillVideoGen, Kind: "video"}
 	params := normalizeVideoParams(5, "1080p", "9:16")
 
-	body := buildCompletionRequestWith(sa, "确认，开始生成", mode, resume, false, true, params)
+	body := buildCompletionRequest(requestInput{
+		Account: sa,
+		Text:    "确认，开始生成",
+		Mode:    mode,
+		Resume:  resume,
+		Intent:  requestIntent{Stage: stageVideoConfirm},
+		Video:   params,
+	})
 	if body.ChatAbility == nil {
 		t.Fatal("确认轮必须带 chat_ability")
 	}
@@ -248,7 +261,13 @@ func TestBuildConfirmOptionUsesRequestedParams(t *testing.T) {
 	}
 
 	// 不传参数时回落缺省，与 0.1.27 完全一致。
-	fallback := buildCompletionRequestWith(sa, "确认，开始生成", mode, resume, false, true)
+	fallback := buildCompletionRequest(requestInput{
+		Account: sa,
+		Text:    "确认，开始生成",
+		Mode:    mode,
+		Resume:  resume,
+		Intent:  requestIntent{Stage: stageVideoConfirm},
+	})
 	var plain map[string]any
 	if errUnmarshal := json.Unmarshal([]byte(fallback.ChatAbility.AbilityParam), &plain); errUnmarshal != nil {
 		t.Fatalf("默认 ability_param 不是合法 JSON：%v", errUnmarshal)
@@ -270,7 +289,7 @@ func TestBuildConfirmOptionUsesRequestedParams(t *testing.T) {
 // 最近修改时间：2026-11-17 01:36:00；改动原因：新增，防止两轮形态互相污染。
 func TestBuildSkillOptionOmitsConfirmOnlyFields(t *testing.T) {
 	sa := requestTestAccount()
-	body := buildCompletionRequest(sa, "帮我生成一段海浪拍打礁石的短视频", generationMode{Skill: skillVideoGen, Kind: "video"}, "", "", 0, true)
+	body := buildCompletionRequest(newRequestInput(requestInput{Account: sa, Text: "帮我生成一段海浪拍打礁石的短视频", Mode: generationMode{Skill: skillVideoGen, Kind: "video"}}))
 
 	if body.ChatAbility != nil {
 		t.Error("首轮不得带 chat_ability：带上就会立刻开跑，跳过参数确认与额度确认")
@@ -471,7 +490,7 @@ func TestFingerprintOfReadsAccountField(t *testing.T) {
 // 最近修改时间：2026-11-17 01:02:00；改动原因：工作模式删除，用例迁到技能管线。
 func TestSkillOptionCarriesWebDefaults(t *testing.T) {
 	sa := requestTestAccount()
-	body := buildCompletionRequest(sa, "生成一段海浪短视频", generationMode{Skill: skillVideoGen, Kind: "video"}, "", "", 0, true)
+	body := buildCompletionRequest(newRequestInput(requestInput{Account: sa, Text: "生成一段海浪短视频", Mode: generationMode{Skill: skillVideoGen, Kind: "video"}}))
 	raw, errMarshal := json.Marshal(body)
 	if errMarshal != nil {
 		t.Fatalf("序列化失败：%v", errMarshal)

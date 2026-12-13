@@ -404,7 +404,7 @@ func TestRunActiveTestTimeoutIsBounded(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- streamCompletion(ctx, completionTestAccount(), buildCompletionRequest(
-			completionTestAccount(), testPingPromptFor("video"), textMode(), "", "", 0, true,
+			newRequestInput(requestInput{Account: completionTestAccount(), Text: testPingPromptFor("video"), Mode: textMode()}),
 		), func(completionEvent) bool { return true })
 	}()
 

@@ -68,7 +68,7 @@ func TestCompletionLiveTextSmoke(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 
-	res, errRun := collectCompletion(ctx, sa, "1+1=?", textMode(), "", true, nil)
+	res, errRun := collectCompletion(ctx, sa, "1+1=?", textMode(), "", nil)
 	if errRun != nil {
 		t.Fatalf("真实对话失败：%v", errRun)
 	}
@@ -101,7 +101,7 @@ func TestCompletionLiveStreamDeltas(t *testing.T) {
 	defer cancel()
 
 	var deltas int
-	res, errRun := collectCompletion(ctx, sa, "请用一句话介绍你自己", textMode(), "", true, func(string) {
+	res, errRun := collectCompletion(ctx, sa, "请用一句话介绍你自己", textMode(), "", func(string) {
 		deltas++
 	})
 	if errRun != nil {
@@ -135,7 +135,7 @@ func TestCompletionLiveReplyNotTruncated(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	res, errRun := collectCompletion(ctx, sa, "请只输出 1 到 5 这五个数字，用空格分隔，不要任何其他文字", textMode(), "", true, nil)
+	res, errRun := collectCompletion(ctx, sa, "请只输出 1 到 5 这五个数字，用空格分隔，不要任何其他文字", textMode(), "", nil)
 	if errRun != nil {
 		t.Fatalf("真实对话失败：%v", errRun)
 	}

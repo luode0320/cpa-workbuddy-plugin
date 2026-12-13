@@ -229,7 +229,14 @@ func executorExecute(raw []byte) ([]byte, error) {
 	params := normalizeVideoParams(chat.VideoDuration, chat.VideoResolution, chat.VideoRatio)
 	prompt = appendVideoParamHint(prompt, mode, params)
 
-	res, used, errRun := runWithFailover(sa, time.Duration(currentConfig().TimeoutSeconds)*time.Second, mode, prompt, chat.resumePointOf(), nil, params)
+	res, used, errRun := runWithFailover(failoverParams{
+		Account: sa,
+		Timeout: time.Duration(currentConfig().TimeoutSeconds) * time.Second,
+		Mode:    mode,
+		Prompt:  prompt,
+		Resume:  chat.resumePointOf(),
+		Video:   params,
+	})
 	if errRun != nil {
 		return nil, errRun
 	}

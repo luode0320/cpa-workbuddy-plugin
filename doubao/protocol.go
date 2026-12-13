@@ -172,8 +172,8 @@ func useSamanthaDialog(mode generationMode, resume resumePoint) bool {
 	if mode.Kind == "video" || mode.Skill == skillVideoGen {
 		return false
 	}
-	// 2. 续接请求同样只能走 /chat/completion。
-	if !resume.isZero() {
+	// 2. 既有会话里的续接请求同样只能走 /chat/completion。
+	if newRequestIntent(mode, resume).Stage != stageFirstTurn {
 		return false
 	}
 	// 3. 其余按显式配置决定。

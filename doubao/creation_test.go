@@ -192,7 +192,7 @@ func TestCollectCompletionExtractsAssets(t *testing.T) {
 	defer cleanup()
 	sa.PhysicalPath = ""
 
-	res, err := collectCompletion(t.Context(), sa, "生成一段海浪短视频", generationMode{Skill: skillVideoGen, Kind: "video"}, srv.URL, true, nil)
+	res, err := collectCompletion(t.Context(), sa, "生成一段海浪短视频", generationMode{Skill: skillVideoGen, Kind: "video"}, srv.URL, nil)
 	if err != nil {
 		t.Fatalf("聚合失败：%v", err)
 	}

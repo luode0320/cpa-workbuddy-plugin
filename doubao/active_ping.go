@@ -272,7 +272,7 @@ func runActiveTest(sa *StoredAuth, model string) map[string]any {
 
 	start := time.Now()
 	// 提示词按能力取，避免用视频任务去测文本模型。
-	body := buildCompletionRequest(sa, testPingPromptFor(mode.Kind), mode, "", "", 0, true)
+	body := buildCompletionRequest(newRequestInput(requestInput{Account: sa, Text: testPingPromptFor(mode.Kind), Mode: mode}))
 
 	ctx, cancel := context.WithTimeout(context.Background(), activeTestTimeout)
 	defer cancel()

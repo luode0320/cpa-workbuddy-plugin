@@ -33,7 +33,7 @@ func TestCreationLiveControlWithoutSkill(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	res, errRun := collectCompletion(ctx, sa, "生成一段海浪拍打礁石的短视频", textMode(), "", true, nil)
+	res, errRun := collectCompletion(ctx, sa, "生成一段海浪拍打礁石的短视频", textMode(), "", nil)
 	if errRun != nil {
 		t.Fatalf("对照组请求失败：%v", errRun)
 	}
@@ -77,7 +77,7 @@ func TestCreationLiveVideo(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 540*time.Second)
 	defer cancel()
 
-	res, errRun := collectCompletion(ctx, sa, "生成一段海浪拍打礁石的短视频", generationMode{Skill: skillVideoGen, Kind: "video"}, "", true, nil)
+	res, errRun := collectCompletion(ctx, sa, "生成一段海浪拍打礁石的短视频", generationMode{Skill: skillVideoGen, Kind: "video"}, "", nil)
 	if errRun != nil {
 		t.Fatalf("真实生视频失败：%v", errRun)
 	}

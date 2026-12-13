@@ -203,7 +203,12 @@ func TestRunWithFailoverBindsSessionOnFirstTurn(t *testing.T) {
 		WebID:        "7300000000000000002",
 		WebTabID:     "00000000-0000-4000-8000-000000000001",
 	}
-	if _, _, errRun := runWithFailover(first, 5*time.Second, textMode(), "生成一段短视频", resumePoint{}, nil); errRun != nil {
+	if _, _, errRun := runWithFailover(failoverParams{
+		Account: first,
+		Timeout: 5 * time.Second,
+		Mode:    textMode(),
+		Prompt:  "生成一段短视频",
+	}); errRun != nil {
 		t.Fatalf("首轮应成功：%v", errRun)
 	}
 	if got := lookupSessionAuth("conv-bind"); got != "doubao-aaa" {
@@ -252,8 +257,13 @@ func TestRunWithFailoverNeverRotatesOnResume(t *testing.T) {
 		WebID:        "7300000000000000002",
 		WebTabID:     "00000000-0000-4000-8000-000000000001",
 	}
-	_, _, errRun := runWithFailover(first, 5*time.Second, textMode(), "确认，开始生成",
-		resumePoint{ConversationID: "conv-resume", SectionID: "sec-1", MessageIndex: 1}, nil)
+	_, _, errRun := runWithFailover(failoverParams{
+		Account: first,
+		Timeout: 5 * time.Second,
+		Mode:    textMode(),
+		Prompt:  "确认，开始生成",
+		Resume:  resumePoint{ConversationID: "conv-resume", SectionID: "sec-1", MessageIndex: 1},
+	})
 	if errRun == nil {
 		t.Fatal("429 应原样返回失败")
 	}

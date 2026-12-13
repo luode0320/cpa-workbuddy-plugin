@@ -35,7 +35,7 @@ func completionTestAccount() *StoredAuth {
 // 最近修改时间：2026-10-17；改动原因：新增，锁定请求体契约。
 func TestBuildCompletionRequestContract(t *testing.T) {
 	sa := completionTestAccount()
-	body := buildCompletionRequest(sa, "1+1=?", textMode(), "", "", 0, true)
+	body := buildCompletionRequest(newRequestInput(requestInput{Account: sa, Text: "1+1=?", Mode: textMode()}))
 
 	if body.Option.AggregateParams.ModeID != "1" {
 		t.Fatalf("mode_id 必须为 \"1\"，实际 %q（缺失会退回纯聊天路径）", body.Option.AggregateParams.ModeID)
@@ -81,12 +81,12 @@ func TestBuildCompletionRequestContract(t *testing.T) {
 func TestBuildCompletionRequestSkill(t *testing.T) {
 	sa := completionTestAccount()
 
-	plain := buildCompletionRequest(sa, "你好", textMode(), "", "", 0, false)
+	plain := buildCompletionRequest(newRequestInput(requestInput{Account: sa, Text: "你好", Mode: textMode()}))
 	if plain.Option.AggregateParams.MentionSkillList != "[]" {
 		t.Errorf("普通对话的 mention_skill_list 应为空列表，实际 %q", plain.Option.AggregateParams.MentionSkillList)
 	}
 
-	video := buildCompletionRequest(sa, "生成一段海浪短视频", generationMode{Skill: skillVideoGen, Kind: "video"}, "", "", 0, false)
+	video := buildCompletionRequest(newRequestInput(requestInput{Account: sa, Text: "生成一段海浪短视频", Mode: generationMode{Skill: skillVideoGen, Kind: "video"}}))
 	if video.Option.AggregateParams.MentionSkillList != "[5]" {
 		t.Errorf("生视频请求的 mention_skill_list 应为 [5]，实际 %q", video.Option.AggregateParams.MentionSkillList)
 	}
@@ -201,7 +201,7 @@ func TestCollectCompletionAssemblesDeltas(t *testing.T) {
 	defer cleanup()
 	sa.PhysicalPath = ""
 
-	res, err := collectCompletion(context.Background(), sa, "1+1=?", textMode(), srv.URL, false, nil)
+	res, err := collectCompletion(context.Background(), sa, "1+1=?", textMode(), srv.URL, nil)
 	if err != nil {
 		t.Fatalf("聚合失败：%v", err)
 	}
@@ -238,7 +238,7 @@ func TestCollectCompletionPrefersAssistantFullMessage(t *testing.T) {
 	defer cleanup()
 	sa.PhysicalPath = ""
 
-	res, err := collectCompletion(context.Background(), sa, "你好", textMode(), srv.URL, false, nil)
+	res, err := collectCompletion(context.Background(), sa, "你好", textMode(), srv.URL, nil)
 	if err != nil {
 		t.Fatalf("聚合失败：%v", err)
 	}
@@ -262,7 +262,7 @@ func TestCollectCompletionReportsStreamError(t *testing.T) {
 	defer cleanup()
 	sa.PhysicalPath = ""
 
-	_, err := collectCompletion(context.Background(), sa, "你好", textMode(), srv.URL, false, nil)
+	_, err := collectCompletion(context.Background(), sa, "你好", textMode(), srv.URL, nil)
 	if err == nil {
 		t.Fatal("流内错误帧必须被识别为失败")
 	}
@@ -284,7 +284,7 @@ func TestCollectCompletionRejectsEmptyReply(t *testing.T) {
 	defer cleanup()
 	sa.PhysicalPath = ""
 
-	if _, err := collectCompletion(context.Background(), sa, "你好", textMode(), srv.URL, false, nil); err == nil {
+	if _, err := collectCompletion(context.Background(), sa, "你好", textMode(), srv.URL, nil); err == nil {
 		t.Fatal("上游无内容时必须报错，不能返回空回复当成功")
 	}
 }
@@ -309,7 +309,7 @@ func TestStreamCompletionUsesPlainJSONContentType(t *testing.T) {
 	defer restore()
 
 	sa := completionTestAccount()
-	body := buildCompletionRequest(sa, "你好", textMode(), "", "", 0, false)
+	body := buildCompletionRequest(newRequestInput(requestInput{Account: sa, Text: "你好", Mode: textMode()}))
 	_ = streamCompletion(context.Background(), sa, body, func(completionEvent) bool { return true })
 
 	if gotCT != "application/json" {
@@ -540,7 +540,12 @@ func TestCollectCompletionPassesResumePoint(t *testing.T) {
 	sa.PhysicalPath = ""
 	resume := resumePoint{ConversationID: "38454121040780034", SectionID: "38454121040780290", MessageIndex: 5}
 
-	if _, errRun := collectCompletionWithResume(context.Background(), sa, "确认，开始生成", generationMode{Skill: skillVideoGen, Kind: "video"}, resume, false, nil); errRun != nil {
+	if _, errRun := collectCompletionWithResume(context.Background(), completionRequestParams{
+		Account: sa,
+		Text:    "确认，开始生成",
+		Mode:    generationMode{Skill: skillVideoGen, Kind: "video"},
+		Resume:  resume,
+	}, nil); errRun != nil {
 		t.Fatalf("聚合失败：%v", errRun)
 	}
 
@@ -584,7 +589,7 @@ func TestCollectCompletionNewSessionOmitsResumePoint(t *testing.T) {
 	sa := completionTestAccount()
 	sa.PhysicalPath = ""
 
-	if _, errRun := collectCompletion(context.Background(), sa, "生成一段海浪短视频", generationMode{Skill: skillVideoGen, Kind: "video"}, "", true, nil); errRun != nil {
+	if _, errRun := collectCompletion(context.Background(), sa, "生成一段海浪短视频", generationMode{Skill: skillVideoGen, Kind: "video"}, "", nil); errRun != nil {
 		t.Fatalf("聚合失败：%v", errRun)
 	}
 
@@ -657,7 +662,12 @@ func TestCollectCompletionKeepsSectionIDWhenAckEmpty(t *testing.T) {
 	sa.PhysicalPath = ""
 	resume := resumePoint{ConversationID: "38454121040780034", SectionID: "38454121040780290", MessageIndex: 5}
 
-	res, errRun := collectCompletionWithResume(context.Background(), sa, "确认，开始生成", generationMode{Skill: skillVideoGen, Kind: "video"}, resume, false, nil)
+	res, errRun := collectCompletionWithResume(context.Background(), completionRequestParams{
+		Account: sa,
+		Text:    "确认，开始生成",
+		Mode:    generationMode{Skill: skillVideoGen, Kind: "video"},
+		Resume:  resume,
+	}, nil)
 	if errRun != nil {
 		t.Fatalf("聚合失败：%v", errRun)
 	}
@@ -702,7 +712,7 @@ func streamWithMsTokenHeader(t *testing.T, headerValue string) string {
 	restore := swapCompletionEndpoint(srv.URL)
 	defer restore()
 
-	body := buildCompletionRequest(loaded, "你好", textMode(), "", "", 0, false)
+	body := buildCompletionRequest(newRequestInput(requestInput{Account: loaded, Text: "你好", Mode: textMode()}))
 	if errRun := streamCompletion(context.Background(), loaded, body, func(completionEvent) bool { return true }); errRun != nil {
 		t.Fatalf("流式请求失败：%v", errRun)
 	}

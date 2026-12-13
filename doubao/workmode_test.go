@@ -50,7 +50,7 @@ func TestBuildWorkOptionContract(t *testing.T) {
 	if !ok {
 		t.Fatal("doubao/deepseek-v4-flash 应可解析")
 	}
-	body := buildCompletionRequest(sa, "整理这份纪要", mode, "", "", 0, true)
+	body := buildCompletionRequest(newRequestInput(requestInput{Account: sa, Text: "整理这份纪要", Mode: mode}))
 
 	if body.Option.AgentMode != 1 {
 		t.Fatalf("工作模式 agent_mode 必须为 1，实际 %d", body.Option.AgentMode)
@@ -119,7 +119,7 @@ func TestBuildWorkOptionModelKeyConsistent(t *testing.T) {
 	if !ok {
 		t.Fatal("doubao/kimi-k3 应可解析")
 	}
-	body := buildCompletionRequest(sa, "你好", mode, "", "", 0, true)
+	body := buildCompletionRequest(newRequestInput(requestInput{Account: sa, Text: "你好", Mode: mode}))
 
 	option := body.Option
 	if option.ConversationInitExt == nil {
@@ -295,7 +295,7 @@ func TestWorkOptionJSONShape(t *testing.T) {
 	if !ok {
 		t.Fatal("doubao/deepseek-v4-flash 应可解析")
 	}
-	body := buildCompletionRequest(sa, "你好", mode, "", "", 0, true)
+	body := buildCompletionRequest(newRequestInput(requestInput{Account: sa, Text: "你好", Mode: mode}))
 	raw, errMarshal := json.Marshal(body)
 	if errMarshal != nil {
 		t.Fatalf("序列化失败：%v", errMarshal)
@@ -373,7 +373,7 @@ func TestWorkOptionCarriesWebDefaults(t *testing.T) {
 	if !ok {
 		t.Fatal("doubao/deepseek-v4-flash 应可解析")
 	}
-	body := buildCompletionRequest(sa, "你好", mode, "", "", 0, true)
+	body := buildCompletionRequest(newRequestInput(requestInput{Account: sa, Text: "你好", Mode: mode}))
 	raw, errMarshal := json.Marshal(body)
 	if errMarshal != nil {
 		t.Fatalf("序列化失败：%v", errMarshal)

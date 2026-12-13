@@ -25,13 +25,41 @@ import (
 //   - 返回值带上实际执行成功的账号。产物回灌必须用这个账号，不能用调用方给的
 //     首选账号 —— 换号后两者可能不同。
 //
-// [参数] sa: 首选账号；timeout: 单次尝试超时；mode: 生成模式；prompt: 提示词；
-// resume: 会话续接点（零值表示新会话）；onDelta: 文本增量回调。
+// failoverParams 是一次带故障转移的对话执行入参。
+//
+// 收敛成结构体的原因：入参原本有七个，其中续接点与视频参数分属两套语义，
+// 调用方很容易只填一半。
+type failoverParams struct {
+	// Account 是首选账号。
+	Account *StoredAuth
+	// Timeout 是单次尝试超时。
+	Timeout time.Duration
+	// Mode 是生成模式。
+	Mode generationMode
+	// Prompt 是本轮提示词。
+	Prompt string
+	// Resume 是会话续接点（零值表示新会话）。
+	Resume resumePoint
+	// Video 是视频参数（缺省即按默认档）。
+	Video videoParams
+	// OnDelta 是文本增量回调。
+	OnDelta func(string)
+}
+
+// [参数] params: 本次执行的入参。
 // [返回] 聚合结果、实际执行成功的账号与错误；全部尝试失败时账号为 nil。
-// 最近修改时间：2026-11-21 00:22:00；改动原因：续接请求禁止换号，并回传实际执行账号供回灌使用。
-func runWithFailover(sa *StoredAuth, timeout time.Duration, mode generationMode, prompt string, resume resumePoint, onDelta func(string), params ...videoParams) (*completionResult, *StoredAuth, error) {
+// 最近修改时间：2026-12-13 16:50:00；改动原因：入参收敛为结构体。
+func runWithFailover(params failoverParams) (*completionResult, *StoredAuth, error) {
 	const maxAttempts = 3
 
+	sa := params.Account
+	mode := params.Mode
+	resume := params.Resume
+	prompt := params.Prompt
+	onDelta := params.OnDelta
+
+	// 1. 请求语义只由生成模式与续接点决定，重试时两者都不变：
+	//    换号不能把一次请求换成另一种形态的问题。
 	current := sa
 	var lastErr error
 	// riskErr 单独保留风控错误：换号后新账号若因别的原因失败，lastErr 会被覆盖，
@@ -44,8 +72,14 @@ func runWithFailover(sa *StoredAuth, timeout time.Duration, mode generationMode,
 			break
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		res, errRun := collectCompletionWithResume(ctx, current, prompt, mode, resume, resume.isZero(), onDelta, params...)
+		ctx, cancel := context.WithTimeout(context.Background(), params.Timeout)
+		res, errRun := collectCompletionWithResume(ctx, completionRequestParams{
+			Account: current,
+			Text:    prompt,
+			Mode:    mode,
+			Resume:  resume,
+			Video:   params.Video,
+		}, onDelta)
 		cancel()
 
 		if errRun == nil {
