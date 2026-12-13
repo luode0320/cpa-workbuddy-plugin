@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 	"gopkg.in/yaml.v3"
 )
 
@@ -26,6 +27,17 @@ func resetConfigForTest() {
 	cfgMu.Lock()
 	activeCfg = defaultFeatureConfig()
 	cfgMu.Unlock()
+}
+
+// executorRequestForTest 构造一条最小可用的执行请求。
+//
+// 目的：冷却状态机只关心凭据标识与模型名，不依赖真实上游调用，
+// 所以测试里只需要这两个字段被正确读取。
+func executorRequestForTest(authID, model string) pluginapi.ExecutorRequest {
+	return pluginapi.ExecutorRequest{
+		AuthID: authID,
+		Model:  model,
+	}
 }
 
 // mustJSON 序列化失败时直接终止测试。

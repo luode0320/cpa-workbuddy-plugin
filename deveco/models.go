@@ -19,6 +19,8 @@ type modelSpec struct {
 	outputLimit int64
 	// modalities 是上游支持的输入模态。
 	modalities []string
+	// thinkingSupported 表示该模型是否支持思考推理。
+	thinkingSupported bool
 }
 
 // staticModels 是最后的兜底清单，只在上游完全不可达时使用。
@@ -26,9 +28,9 @@ type modelSpec struct {
 // 它必须覆盖上游当前真实提供的模型，否则宿主会把真实模型判为不可选。
 // 兜底表只保留实测存在的三个模型，不猜测未验证的名字。
 var staticModels = []modelSpec{
-	{modelID: "DeepSeek-V4.1-Flash-1017", displayName: "DeepSeek-V4.1-Flash", contextLength: 1048576, outputLimit: 131072},
-	{modelID: "GLM-5.3", displayName: "GLM-5.3", contextLength: 170000, outputLimit: 32000},
-	{modelID: "Qwen3_5_397B_A17B_w8a8_single", displayName: "Qwen3.5-397B-A17B", contextLength: 32768, outputLimit: 8192},
+	{modelID: "DeepSeek-V4.1-Flash-1017", displayName: "DeepSeek-V4.1-Flash", contextLength: 1048576, outputLimit: 131072, thinkingSupported: true},
+	{modelID: "GLM-5.3", displayName: "GLM-5.3", contextLength: 170000, outputLimit: 32000, thinkingSupported: true},
+	{modelID: "Qwen3_5_397B_A17B_w8a8_single", displayName: "Qwen3.5-397B-A17B", contextLength: 32768, outputLimit: 8192, thinkingSupported: true},
 }
 
 // modelCacheEntry 是一份按账号缓存的模型清单。

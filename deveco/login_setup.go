@@ -54,9 +54,12 @@ func buildLoginURL(cfg featureConfig, port int, secret string) string {
 
 // handleRefreshAuth 用已存的 jwtToken 续期 accessToken。
 //
+// 连续失败时按失败次数递增退避，避免宿主高频空打上游；
+// 成功一次即清零退避计数。
+//
 // [参数] raw 宿主请求字节。
 // [返回] []byte 回包字节；error 续期失败原因。
-// 最近修改时间：2026-12-13 04:30:00；改动原因：新增 DevEco 凭据续期入口。
+// 最近修改时间：2026-12-13 23:30:00；改动原因：接入续期退避闸门。
 func handleRefreshAuth(raw []byte) ([]byte, error) {
 	var req pluginapi.AuthRefreshRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
@@ -69,13 +72,24 @@ func handleRefreshAuth(raw []byte) ([]byte, error) {
 	if strings.TrimSpace(sa.Auth.JWTToken) == "" {
 		return nil, fmt.Errorf("refresh: credential has no jwtToken")
 	}
+	authID := refreshAuthID(sa)
+	if allowed, remaining := renewAttemptGate(authID); !allowed {
+		logInfo("renew deferred by backoff gate", map[string]any{
+			"auth_id":   authID,
+			"remaining": remaining.String(),
+		})
+		return nil, fmt.Errorf("refresh: deferred by backoff gate, retry in %s", remaining)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
+	markRenewAttempt(authID)
 	if err := newClient(currentConfig()).refreshCredential(ctx, sa); err != nil {
+		recordRenewFailure(authID)
 		return nil, fmt.Errorf("refresh: %w", err)
 	}
+	clearRenewFailure(authID)
 	return okEnvelope(pluginapi.AuthRefreshResponse{
 		Auth:             toAuthData(sa),
-		NextRefreshAfter: nextRefreshAfter(sa),
+		NextRefreshAfter: nextRefreshAfterWithBackoff(renewScheduleParams{Auth: sa, AuthID: authID}),
 	})
 }

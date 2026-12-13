@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"strings"
@@ -16,17 +15,34 @@ import (
 // 但也不能无限等待，否则下游断开后上游连接会一直挂着。
 const streamTimeout = 30 * time.Minute
 
+// pumpStreamParams 是流式转发所需的全部输入。
+type pumpStreamParams struct {
+	// StreamID 是宿主持有的流 id。
+	StreamID string
+	// Auth 是本次使用的凭据。
+	Auth *storedAuth
+	// Body 是转发给上游的请求体。
+	Body []byte
+	// Request 是宿主下发的执行请求，用于记录模型级冷却结果。
+	Request pluginapi.ExecutorRequest
+}
+
 // pumpStream 读取上游 SSE 并把清洗后的分片推给宿主持有的流。
 //
-// [参数] streamID 宿主流 id；sa 凭据；body 请求体。
+// [参数] params 流式转发的全部输入。
 // [返回] 无。
-// 最近修改时间：2026-12-13 05:25:00；改动原因：新增流式推理转发。
-func pumpStream(streamID string, sa *storedAuth, body []byte) {
+// 最近修改时间：2026-12-13 23:45:00；改动原因：新增模型级冷却记录。
+func pumpStream(params pumpStreamParams) {
+	streamID := params.StreamID
+	sa := params.Auth
+	body := params.Body
+	req := params.Request
 	ctx, cancel := context.WithTimeout(context.Background(), streamTimeout)
 	defer cancel()
 	upstream := newClient(currentConfig())
 	stream, err := upstream.postChatStream(ctx, sa, body)
 	if err != nil {
+		recordExecutorOutcome(req, err)
 		streamEmitError(streamID, err.Error())
 		streamClose(streamID)
 		return
@@ -39,6 +55,7 @@ func pumpStream(streamID string, sa *storedAuth, body []byte) {
 			return
 		}
 	}
+	recordExecutorOutcome(req, nil)
 	streamClose(streamID)
 }
 
@@ -78,118 +95,4 @@ func collectStream(sa *storedAuth, body []byte) ([]pluginapi.ExecutorStreamChunk
 		chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: []byte(frame)})
 	}
 	return chunks, nil
-}
-
-// scanStreamFrames 读取一条 SSE 流并返回可直接转发的分片。
-//
-// [参数] stream 上游流。
-// [返回] []string：分片正文。
-// 最近修改时间：2026-12-13 05:25:00；改动原因：新增 SSE 分帧读取。
-//
-// 上游实测是 5 个 data 块加一个 [DONE]；这里按 data: 前缀取正文，
-// 并丢掉空值 delta 字段，避免严格 OpenAI 客户端拒绝。
-func scanStreamFrames(stream interface{ Read([]byte) (int, error) }) []string {
-	frames := make([]string, 0, 16)
-	scanner := bufio.NewScanner(stream)
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "event:") {
-			// event: done 与 data: [DONE] 同为终止信号，必须立即退出读取循环，
-			// 否则会死等在 Keep-Alive 空闲连接上直到上游超时。
-			if strings.Contains(strings.ToLower(line), "done") {
-				break
-			}
-			continue
-		}
-		payload := stripDataPrefix(line)
-		if payload == "" {
-			continue
-		}
-		if payload == "[DONE]" {
-			break
-		}
-		if err := decodeStreamError(payload); err != nil {
-			frames = append(frames, errorFrame(err))
-			continue
-		}
-		cleaned := cleanChunkJSON(payload)
-		if cleaned == "" {
-			continue
-		}
-		frames = append(frames, "data: "+cleaned+"\n\n")
-	}
-	return frames
-}
-
-// stripDataPrefix 去掉 SSE 的 data: 前缀。
-//
-// [参数] s 原始行。
-// [返回] string：正文。
-// 最近修改时间：2026-12-13 05:25:00；改动原因：新增 SSE 前缀处理。
-func stripDataPrefix(s string) string {
-	s = strings.TrimSpace(s)
-	for strings.HasPrefix(s, "data:") {
-		s = strings.TrimSpace(strings.TrimPrefix(s, "data:"))
-	}
-	return s
-}
-
-// cleanChunkJSON 丢掉空值字段，避免严格客户端拒绝。
-//
-// [参数] s 一帧正文。
-// [返回] string：清洗后的正文；无法解析时原样返回。
-// 最近修改时间：2026-12-13 05:25:00；改动原因：新增流式分帧清洗。
-func cleanChunkJSON(s string) string {
-	var obj map[string]any
-	if json.Unmarshal([]byte(s), &obj) != nil {
-		return s
-	}
-	for _, key := range []string{"usage", "service_tier"} {
-		if value, ok := obj[key]; ok && value == nil {
-			delete(obj, key)
-		}
-	}
-	choices, ok := obj["choices"].([]any)
-	if !ok {
-		return s
-	}
-	for _, item := range choices {
-		choice, isMap := item.(map[string]any)
-		if !isMap {
-			continue
-		}
-		delta, isDelta := choice["delta"].(map[string]any)
-		if !isDelta {
-			continue
-		}
-		for key, value := range delta {
-			if isEmptyValue(value) {
-				delete(delta, key)
-			}
-		}
-	}
-	out, err := json.Marshal(obj)
-	if err != nil {
-		return s
-	}
-	return string(out)
-}
-
-// errorFrame 把上游业务错误包成一帧 SSE 错误。
-//
-// [参数] err 上游错误。
-// [返回] string：SSE 帧正文。
-// 最近修改时间：2026-12-13 05:25:00；改动原因：新增流式错误帧构造。
-func errorFrame(err error) string {
-	payload, marshalErr := json.Marshal(map[string]any{
-		"error": map[string]any{"message": err.Error()},
-	})
-	if marshalErr != nil {
-		return "data: {}\n\n"
-	}
-	return "data: " + string(payload) + "\n\n"
 }

@@ -1,0 +1,103 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"sync"
+
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+)
+
+// 本文件负责宿主 scheduler.pick 接线与账号候选剔除。
+//
+// 宿主下发的候选集是唯一取号来源：插件不能返回候选集之外的 AuthID，
+// 否则宿主会以 unknown auth id 拒绝整份回包。
+
+var (
+	// schedulerIndex 是候选集内的轮转游标，让流量在健康账号间平摊。
+	schedulerIndex int
+	// schedulerMu 保护 schedulerIndex。
+	schedulerMu sync.Mutex
+)
+
+// candidateDisabled 判断宿主下发的候选是否已被宿主标记为禁用。
+//
+// [参数] c 宿主调度候选。
+// [返回] bool：true 表示该候选禁用、不应承载流量。
+// 最近修改时间：2026-12-13 21:45:00；改动原因：新增，对齐宿主候选禁用语义。
+func candidateDisabled(c pluginapi.SchedulerAuthCandidate) bool {
+	if strings.EqualFold(strings.TrimSpace(c.Status), "disabled") {
+		return true
+	}
+	if c.Metadata == nil {
+		return false
+	}
+	value, ok := c.Metadata["disabled"]
+	if !ok {
+		return false
+	}
+	switch typed := value.(type) {
+	case bool:
+		return typed
+	case string:
+		return strings.EqualFold(strings.TrimSpace(typed), "true")
+	default:
+		return false
+	}
+}
+
+// schedulerCandidates 挑出本 provider 内可承载流量的候选。
+//
+// 剔除两类候选：宿主已禁用的，与「该账号该模型正在冷却」的。
+// 模型级冷却只否掉同一模型，同账号的其它模型仍留在候选集里。
+//
+// [参数] req 宿主调度请求。
+// [返回] []pluginapi.SchedulerAuthCandidate：可用候选。
+// 最近修改时间：2026-12-13 21:45:00；改动原因：新增模型级冷却剔除。
+func schedulerCandidates(req pluginapi.SchedulerPickRequest) []pluginapi.SchedulerAuthCandidate {
+	model := strings.TrimSpace(req.Model)
+	candidates := make([]pluginapi.SchedulerAuthCandidate, 0, len(req.Candidates))
+	for _, candidate := range req.Candidates {
+		if candidate.Provider != providerName {
+			continue
+		}
+		if candidateDisabled(candidate) {
+			continue
+		}
+		if model != "" && isModelCoolingDown(candidate.ID, model) {
+			continue
+		}
+		candidates = append(candidates, candidate)
+	}
+	return candidates
+}
+
+// handleSchedulerPick 响应宿主的 scheduler.pick 请求。
+//
+// 只在宿主下发的候选集内取号并原样返回候选 ID：宿主按候选 ID 逐字校验。
+// 剔除后没有可用候选时返回 Handled:false，让宿主内建调度器把请求改派给
+// 其它 provider，而不是把请求钉死在本 provider 的死账号上。
+//
+// [参数] raw 宿主调度请求字节。
+// [返回] []byte 回包字节；error 处理失败原因。
+// 最近修改时间：2026-12-13 21:45:00；改动原因：新增 scheduler.pick 接线。
+func handleSchedulerPick(raw []byte) ([]byte, error) {
+	var req pluginapi.SchedulerPickRequest
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+	}
+	candidates := schedulerCandidates(req)
+	if len(candidates) == 0 {
+		return okEnvelope(pluginapi.SchedulerPickResponse{Handled: false})
+	}
+	schedulerMu.Lock()
+	idx := schedulerIndex % len(candidates)
+	schedulerIndex++
+	schedulerMu.Unlock()
+	return okEnvelope(pluginapi.SchedulerPickResponse{
+		Handled: true,
+		AuthID:  candidates[idx].ID,
+	})
+}

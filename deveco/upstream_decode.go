@@ -26,6 +26,7 @@ func prepareModelPayload(raw []byte, model string) ([]byte, error) {
 		obj["model"] = trimmed
 	}
 	normalizeMessageRoles(obj)
+	injectThinking(obj, strings.TrimSpace(model))
 	return json.Marshal(obj)
 }
 

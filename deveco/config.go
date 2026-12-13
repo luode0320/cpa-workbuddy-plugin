@@ -37,6 +37,10 @@ const (
 	defaultModelCacheSecs = 30 * 60
 	// defaultRequestTimeoutSecs 是普通上游调用的超时。
 	defaultRequestTimeoutSecs = 120
+	// defaultBalanceCheckIntervalSecs 是余额轮询周期。
+	defaultBalanceCheckIntervalSecs = 10 * 60
+	// minBalanceCheckIntervalSecs 拒绝会让上游高频被打的畸形轮询配置。
+	minBalanceCheckIntervalSecs = 60
 )
 
 // featureConfig 是插件自己拥有的配置切片，对应 plugins.configs.deveco-provider。
@@ -65,6 +69,16 @@ type featureConfig struct {
 	ExcludeModels []string `yaml:"exclude_models"`
 	// PublicBaseURL 是用户浏览器可访问的插件公网基址，留空则回退观测到的外部 origin。
 	PublicBaseURL string `yaml:"public_base_url"`
+	// BalanceGuardEnabled 控制是否启用余额耗尽自动禁用与恢复。
+	BalanceGuardEnabled *bool `yaml:"balance_guard_enabled"`
+	// BalanceCheckIntervalSecs 是余额轮询周期（秒）。
+	BalanceCheckIntervalSecs *int `yaml:"balance_check_interval_seconds"`
+	// ModelCooldownEnabled 控制是否启用模型级失败冷却。
+	ModelCooldownEnabled *bool `yaml:"model_cooldown_enabled"`
+	// CPAManagementURL 是宿主管理 API 地址，留空用默认值。
+	CPAManagementURL string `yaml:"cpa_management_url"`
+	// CPAManagementKey 是宿主管理 API 密钥，留空则不做管理 API 同步。
+	CPAManagementKey string `yaml:"cpa_management_key"`
 }
 
 var (

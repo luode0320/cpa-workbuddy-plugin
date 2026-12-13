@@ -91,11 +91,12 @@ func specFromEntry(entry modelConfigEntry) modelSpec {
 		outputLimit = 8192
 	}
 	return modelSpec{
-		modelID:       modelID,
-		displayName:   modelID,
-		contextLength: contextLength,
-		outputLimit:   outputLimit,
-		modalities:    entry.InputModalities,
+		modelID:           modelID,
+		displayName:       modelID,
+		contextLength:     contextLength,
+		outputLimit:       outputLimit,
+		modalities:        entry.InputModalities,
+		thinkingSupported: thinkingSupportedByMode(entry.ThinkingMode),
 	}
 }
 

@@ -56,7 +56,7 @@ func toAuthData(sa *storedAuth) pluginapi.AuthData {
 		Label:            strings.TrimSpace(sa.displayName()),
 		StorageJSON:      storage,
 		Metadata:         metadata,
-		NextRefreshAfter: nextRefreshAfter(sa),
+		NextRefreshAfter: nextRefreshAfterWithBackoff(renewScheduleParams{Auth: sa, AuthID: fileName}),
 	}
 }
 
@@ -69,6 +69,7 @@ func toAuthData(sa *storedAuth) pluginapi.AuthData {
 // access token 有效期未实测，因此调度不贴到期时间，而是按固定节奏续期：
 // 每轮续期都会拿到新 token，即使上游给的期限比预期长也不影响正确性。
 // 无法续期的凭据（缺 jwtToken）被排到远期，避免宿主空转。
+// 连续续期失败时的退避叠加在固定节奏之上，见 nextRefreshAfterWithBackoff。
 func nextRefreshAfter(sa *storedAuth) time.Time {
 	now := time.Now().UTC()
 	if sa == nil {

@@ -30,10 +30,28 @@ func toModelInfos(specs []modelSpec) []pluginapi.ModelInfo {
 			SupportedGenerationMethods: []string{"chat"},
 			ContextLength:              m.contextLength,
 			MaxCompletionTokens:        m.outputLimit,
+			Thinking:                   thinkingSupport(m),
 			UserDefined:                true,
 		})
 	}
 	return out
+}
+
+// thinkingSupport 描述一个模型的思考推理控制能力。
+//
+// 上游只接受「开 / 不开」两态，没有档位与预算概念，
+// 因此这里只声明开关本身，不虚构档位。
+//
+// [参数] spec 模型描述。
+// [返回] *pluginapi.ThinkingSupport：思考能力描述；不支持时为 nil。
+// 最近修改时间：2026-12-13 19:40:00；改动原因：新增思考能力声明。
+func thinkingSupport(spec modelSpec) *pluginapi.ThinkingSupport {
+	if !spec.thinkingSupported {
+		return nil
+	}
+	return &pluginapi.ThinkingSupport{
+		ZeroAllowed: true,
+	}
 }
 
 // widestCachedModels 返回最完整的一份未过期缓存清单。

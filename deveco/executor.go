@@ -87,12 +87,15 @@ func handleExecExecute(raw []byte) ([]byte, error) {
 	upstream := newClient(currentConfig())
 	completion, err := upstream.postChatJSON(ctx, sa, nonStreamChatPath, body)
 	if err != nil {
+		recordExecutorOutcome(req, err)
 		return nil, err
 	}
 	if businessErr := decodeStreamError(string(completion)); businessErr != nil {
+		recordExecutorOutcome(req, businessErr)
 		return nil, businessErr
 	}
 	releaseUpstreamSession(upstream, sa, req.Model)
+	recordExecutorOutcome(req, nil)
 	return okEnvelope(pluginapi.ExecutorResponse{
 		Payload: completion,
 		Headers: jsonHeaders(),
@@ -138,11 +141,18 @@ func handleExecStream(raw []byte) ([]byte, error) {
 	if strings.TrimSpace(req.StreamID) == "" {
 		chunks, errCollect := collectStream(sa, body)
 		if errCollect != nil {
+			recordExecutorOutcome(req.ExecutorRequest, errCollect)
 			return nil, errCollect
 		}
+		recordExecutorOutcome(req.ExecutorRequest, nil)
 		return okEnvelope(executorStreamResponse{Headers: sseHeaders(), Chunks: chunks})
 	}
-	go pumpStream(req.StreamID, sa, body)
+	go pumpStream(pumpStreamParams{
+		StreamID: req.StreamID,
+		Auth:     sa,
+		Body:     body,
+		Request:  req.ExecutorRequest,
+	})
 	return okEnvelope(executorStreamResponse{Headers: sseHeaders()})
 }
 

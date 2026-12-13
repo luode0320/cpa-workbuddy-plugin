@@ -17,9 +17,11 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 	switch method {
 	case pluginabi.MethodPluginRegister, pluginabi.MethodPluginReconfigure:
 		loadConfig(registrationConfigYAML(request))
+		startBalanceLoop()
 		return okEnvelope(pluginRegistration())
 
 	case pluginabi.MethodPluginQuiesce, pluginabi.MethodPluginShutdown:
+		stopBalanceLoop()
 		closeAllLoginSessions()
 		return okEnvelope(map[string]any{"ok": true})
 
@@ -38,6 +40,9 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 		return handlePollLogin(request)
 	case pluginabi.MethodAuthRefresh:
 		return handleRefreshAuth(request)
+
+	case pluginabi.MethodSchedulerPick:
+		return handleSchedulerPick(request)
 
 	case pluginabi.MethodExecutorIdentifier:
 		return okEnvelope(identifierResponse{Identifier: providerName})
