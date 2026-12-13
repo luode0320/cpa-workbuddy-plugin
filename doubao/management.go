@@ -363,22 +363,35 @@ func authStateOf(sa *StoredAuth) string {
 //
 // 请求体：{cookie, label?}、{raw} 或 {json:{cookie_header:...}} 三种形态。
 // cookie 是用户在浏览器中复制的完整 Cookie header；后两种由面板的批量导入与
-// 「导出凭证」文件回灌产生，统一交给 extractImportPayload 下钻提取。
-// 处理链路：载荷提取 → 解析 → 字段齐备性校验 → 判据端点确认登录态 → 落盘。
+// 「导出凭证」文件回灌产生，统一交给 importCredentialFromJSON 下钻定位。
+//
+// 处理链路：载荷定位凭据节点 → 解析 → 字段齐备性校验 → 判据端点确认登录态 →
+// 保真合并落盘。落盘走 saveImportedCredentials：它读线上原始 JSON map 做
+// map 级合并，因此导出文件里的设备指纹与 ms_token 会被原样保留，宿主写入的
+// 未知字段也不会被削掉——这正是旧实现「导出后再导入把账号降级」的修复点。
 // [参数] body: 请求体字节。
 // [返回] 管理响应。
-// 最近修改时间：2026-11-14 02:50:00；改动原因：兼容批量导入与导出文件回灌载荷。
+// 最近修改时间：2026-12-14 01:20:00；改动原因：导入改为保真合并落盘，不再丢失指纹与签名令牌。
 func handleImportCredentials(body []byte) ([]byte, error) {
 	// 请求体兼容三种形态：{cookie,label}、{raw}、{json:{cookie_header:...}}。
-	// 后两种来自面板的批量导入与导出文件回灌，解析交给 extractImportPayload。
+	// 后两种来自面板的批量导入与导出文件回灌，解析交给 importCredentialFromJSON。
+	imported := importCredentialFromBody(body)
 	cookie, label := extractImportPayload(body)
 	cookie = strings.TrimSpace(cookie)
 	if cookie == "" {
 		return makeHTTPResponse(http.StatusBadRequest, []byte(`{"error":"cookie 不能为空"}`))
 	}
+	// 凭据节点已定位时以节点里的 Cookie 为准：它与指纹、令牌同源，
+	// 外层包装里的 Cookie 可能来自别的包装层。
+	if imported != nil && strings.TrimSpace(imported.CookieHeader) != "" {
+		cookie = strings.TrimSpace(imported.CookieHeader)
+	}
+	if imported != nil && strings.TrimSpace(imported.Label) != "" {
+		label = imported.Label
+	}
 
 	timeout := time.Duration(currentConfig().TimeoutSeconds) * time.Second
-	sa, errSave := saveCredentials(cookie, strings.TrimSpace(label), timeout)
+	sa, errSave := saveImportedCredentials(cookie, strings.TrimSpace(label), imported, timeout)
 	if errSave != nil {
 		// 校验失败是预期路径（垃圾 Cookie / 缺字段 / 会话过期），返回 400 并给出可操作提示。
 		msg, _ := json.Marshal(map[string]any{"error": errSave.Error()})

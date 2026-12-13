@@ -473,65 +473,16 @@ func dedupeAuthByID(accounts []*StoredAuth) []*StoredAuth {
 // 流程：解析 Cookie header → 字段齐备性校验 → 判据端点确认登录态 → 落盘。
 // 判据不通过时**不落盘**，避免把垃圾凭据写成可用账号（实测伪造 Cookie 仍能
 // 让 /alice/basic/launch 返回 code:0，故不能只看业务端点的 code）。
+//
+// 落盘委托给 saveImportedCredentials：它按线上原始 JSON map 做保真合并，
+// 因此同账号再次登录不会把线上的设备指纹、ms_token 与 Cookie 快照换成
+// 派生值或空值。本函数是「只有 Cookie、没有任何兄弟字段」的那条入口
+// （一次性令牌换发、纯文本粘贴），落盘后由首次请求播种 Cookie 快照。
 // [参数] header: 用户粘贴的 Cookie header；label: 备注名（可空）；timeout: 判据请求超时。
 // [返回] 落盘后的账号结构与错误。
-// 最近修改时间：2026-10-17；改动原因：新增，导入主链路（解析 → 校验 → 探测 → 落盘）。
+// 最近修改时间：2026-12-14 01:20:00；改动原因：改为保真合并落盘，消除「登录即降级」的第二处入口。
 func saveCredentials(header, label string, timeout time.Duration) (*StoredAuth, error) {
-	creds, errParse := parseCredentials(header)
-	if errParse != nil {
-		return nil, errParse
-	}
-
-	probed, errProbe := probeAccountInfo(creds, timeout)
-	if errProbe != nil {
-		return nil, errProbe
-	}
-
-	authID := authIDFor(probed)
-	if authID == "" {
-		return nil, fmt.Errorf("无法派生账号标识：凭据缺少 sec_user_id 与 flow_cur_user_sec_id")
-	}
-	fileName := authFileNameFor(probed)
-	fullPath := filepath.Join(getAccountsDir(), fileName)
-
-	if strings.TrimSpace(label) == "" {
-		label = strings.TrimSpace(probed.ScreenName)
-	}
-	if label == "" {
-		label = "豆包 " + maskIdentifier(authID)
-	}
-
-	now := time.Now().Format(time.RFC3339)
-	sa := &StoredAuth{
-		Type:          providerName,
-		Provider:      providerName,
-		AuthID:        authID,
-		CookieHeader:  probed.CookieHeader,
-		FlowSecUserID: probed.FlowSecUserID,
-		SecUserID:     probed.SecUserID,
-		UserID:        probed.UserID,
-		ScreenName:    probed.ScreenName,
-		Mobile:        probed.Mobile,
-		BotID:         defaultBotID,
-		// 设备指纹从凭据里就地采集：s_v_web_id 是浏览器 tea SDK 写的设备级
-		// Cookie，导入时若带了就必须原样保留，它是推理链路能否出字的必需项
-		// （见 fingerprintOf）。老凭据里没有该字段时留空，由重新授权补采。
-		SVWebID:   cookieValue(probed.CookieHeader, "s_v_web_id"),
-		Label:     label,
-		Disabled:  false,
-		CreatedAt: now,
-		UpdatedAt: now,
-	}
-	// 设备标识必须在账号生命周期内保持不变：每次请求都要带 device_id /
-	// tea_uuid，同一账号换标识会被上游按多设备登录归因，必须与账号一起持久化
-	// （派生规则见 deviceIDFor）。
-	sa.DeviceID = deviceIDFor(sa)
-	sa.WebID = strings.TrimSpace(sa.WebID)
-	sa.WebTabID = randomUUID()
-	if errWrite := writeAuthFileDirect(fullPath, sa); errWrite != nil {
-		return nil, errWrite
-	}
-	return sa, nil
+	return saveImportedCredentials(header, label, nil, timeout)
 }
 
 // maskIdentifier 对账号标识做安全脱敏，供展示与默认备注名使用。

@@ -496,7 +496,11 @@ func handleLoginBridgeImport(req pluginapi.ManagementRequest) pluginapi.Manageme
 	}
 
 	timeout := time.Duration(currentConfig().TimeoutSeconds) * time.Second
-	sa, errSave := saveCredentials(cookie, "", timeout)
+	// 桥接页导入是「用户显式重新登录」：Cookie 刚从浏览器取来，必然比线上新。
+	// 标记它可让会话组不被「线上更新更近则保留线上」的规则挡住，
+	// 否则用户刚重新登录却看到旧会话被保留，等于白登录一次。
+	explicit := &importCredential{ExplicitLogin: true}
+	sa, errSave := saveImportedCredentials(cookie, "", explicit, timeout)
 	if errSave != nil {
 		return jsonManagementResponse(http.StatusBadRequest, map[string]any{"error": errSave.Error()})
 	}
