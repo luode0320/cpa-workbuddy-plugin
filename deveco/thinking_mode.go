@@ -10,6 +10,12 @@ const (
 	thinkingModeConfigurable = "configurable"
 	// thinkingModeOff 表示上游不支持思考推理。
 	thinkingModeOff = "off"
+	// thinkingModeAuto 表示插件不干预思考开关，由上游自行决定。
+	//
+	// 这是插件侧的默认策略：上游在未声明 thinking 时会自行选择，
+	// 实测该形态响应稳定、无思维链、耗时与显式开启相当；
+	// 插件无条件注入 enabled 反而让每个请求都背上最重的推理开销。
+	thinkingModeAuto = "auto"
 )
 
 // upstreamThinkingEnabled 是上游唯一接受的思考开关取值。

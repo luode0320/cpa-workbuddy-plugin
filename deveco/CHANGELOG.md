@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.3.1 (2026-12-14)
+
+### Fix - 502 与超时风暴：失败分类、响应头超时、错误状态码透传、调度拒绝
+
+针对生产实测「错误率与延迟惨不忍睹」的根因链修复（详见 `doc/4-bugs/2026-12-14_001500_deveco面板不可见与推理巨慢根因分析.md`）。
+
+- **失败分类补全**：新增 `deveco/failure_class_transient.go`，5xx 一律判为瞬时故障，
+  连接层超时（`timeout awaiting response headers` / `TLS handshake timeout` /
+  `use of closed network connection` 等）也判为瞬时故障；`deveco/failure_class.go`
+  的 `classifyFailure` 改为「状态码 → 正文 → 网络错误」三级判定。
+- **请求体错误不再冻账号**：新增 `isRequestFaultStatus`（400/409/413/422），
+  判定顺序前置于正文关键词匹配。上游 400 正文常含 `invalid request`/`parameter`/`model`，
+  原实现会误判成模型级故障，把健康账号冻掉。
+- **冷却接线**：`deveco/executor_cooldown.go` 放行 `failureClassTransient`，
+  502 与超时从此进入模型级冷却表。
+- **响应头超时可配置**：`deveco/upstream.go` 移除硬编码的 60 秒，
+  改为读取 `response_header_timeout_seconds`（新增配置项，默认 180 秒）。
+  60 秒硬编码会在拿到响应之前掐断慢请求，把本可成功的请求变成超时失败。
+- **thinking 注入改为可配置**：新增 `thinking_mode` 配置项（`auto` 默认不注入 /
+  `on` 注入 enabled / `off` 不注入），`deveco/thinking_inject.go` 按配置决定。
+  原实现无条件注入 `enabled`，让每个请求都背上最重的推理开销。
+- **错误状态码透传宿主**：`deveco/envelope.go` 的错误信封新增 `http_status`，
+  `deveco/executor_error.go`（新增）把上游真实状态码带回宿主。
+  缺省状态码时宿主只能按 500 处理，会把请求体错误也轮换一遍账号。
+- **调度在候选全冷却时显式拒绝**：`deveco/scheduler.go` 返回 `Reject`
+  而不是 `Handled:false`。后者会让宿主回退到内建调度器，而内建调度器不认插件冷却表，
+  刚冷却掉的账号会被立刻重新选中。
+- **余额落盘幂等性修复**（既有缺陷）：`deveco/balance_write.go` 原先每次写入都把
+  `ExhaustedAt` 刷成当前时间，而落盘精度是 RFC3339 秒级，跨秒时同一状态的内容
+  必然不同，幂等写入被误判成「内容已变化」。改为只在首次判定为耗尽时写入该时刻，
+  重复写入保留首次判定的时刻。
+
 ## 0.3.0 (2026-12-14)
 
 ### Feat - 面板配额持久化：进入面板不再回源上游

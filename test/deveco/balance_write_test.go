@@ -373,6 +373,62 @@ func TestWriteAuthFileAtomicKeepsOwnerOnlyPermission(t *testing.T) {
 	}
 }
 
+// TestApplyBalanceStateKeepsFirstExhaustedAt 验证重复写入保留首次耗尽时刻。
+//
+// 耗尽时刻记录的是首次判定时刻；若每次落盘都刷新成当前时间，
+// 同一状态的内容会在跨秒后变成不同正文，幂等写入被误判成已变化。
+// 用例不依赖真实时钟：先落一次耗尽，再读回正文比对 exhausted_at 是否保持不变。
+func TestApplyBalanceStateKeepsFirstExhaustedAt(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "deveco-u-1.json")
+	if err := os.WriteFile(path, sampleCredential(), 0o600); err != nil {
+		t.Fatalf("seed credential: %v", err)
+	}
+	if _, err := applyBalanceState(balanceWriteParams{Path: path, Raw: sampleCredential(), Disabled: true}); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	first, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read credential: %v", err)
+	}
+	var firstObj map[string]any
+	if err := json.Unmarshal(first, &firstObj); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	firstGuard, ok := firstObj[balanceGuardStateKey].(map[string]any)
+	if !ok {
+		t.Fatalf("guard key is missing: %v", firstObj)
+	}
+	firstAt, _ := firstGuard["exhausted_at"].(string)
+	if firstAt == "" {
+		t.Fatal("exhausted_at is missing after the first apply")
+	}
+	// 第二次写入读取的是上一次的正文，保留首次耗尽时刻后内容必须完全一致。
+	result, err := applyBalanceState(balanceWriteParams{Path: path, Raw: first, Disabled: true})
+	if err != nil {
+		t.Fatalf("second apply: %v", err)
+	}
+	if result.Changed {
+		t.Error("Changed = true on the second identical write, want false")
+	}
+	second, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read credential: %v", err)
+	}
+	var secondObj map[string]any
+	if err := json.Unmarshal(second, &secondObj); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	secondGuard, ok := secondObj[balanceGuardStateKey].(map[string]any)
+	if !ok {
+		t.Fatalf("guard key is missing: %v", secondObj)
+	}
+	secondAt, _ := secondGuard["exhausted_at"].(string)
+	if secondAt != firstAt {
+		t.Errorf("exhausted_at = %q, want the first value %q", secondAt, firstAt)
+	}
+}
+
 // TestWriteAuthFileAtomicRejectsRelativePath 验证原子写盘拒绝相对路径。
 //
 // 父目录必须真实存在，否则写盘会因为目录缺失而失败，

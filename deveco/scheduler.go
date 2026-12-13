@@ -75,12 +75,22 @@ func schedulerCandidates(req pluginapi.SchedulerPickRequest) []pluginapi.Schedul
 // handleSchedulerPick 响应宿主的 scheduler.pick 请求。
 //
 // 只在宿主下发的候选集内取号并原样返回候选 ID：宿主按候选 ID 逐字校验。
-// 剔除后没有可用候选时返回 Handled:false，让宿主内建调度器把请求改派给
-// 其它 provider，而不是把请求钉死在本 provider 的死账号上。
+//
+// 剔除后没有可用候选时的处置分两种：
+//
+//   - 候选集里本来就没有本 provider 的账号：返回 Handled:false，
+//     让宿主内建调度器把请求改派给其它 provider。
+//   - 候选集里有本 provider 的账号但全被冷却：返回 Reject，
+//     让宿主立刻以「无可用凭据」结束，不再轮换账号。
+//
+// 两者必须分开：返回 Handled:false 时宿主会回退到内建调度器，
+// 而内建调度器不认插件的冷却表，于是刚冷却掉的账号会被立刻重新选中，
+// 冷却形同虚设。
 //
 // [参数] raw 宿主调度请求字节。
 // [返回] []byte 回包字节；error 处理失败原因。
 // 最近修改时间：2026-12-13 21:45:00；改动原因：新增 scheduler.pick 接线。
+// 2026-12-14 03:20:00；改动原因：全部候选冷却时显式拒绝，停止换号放大。
 func handleSchedulerPick(raw []byte) ([]byte, error) {
 	var req pluginapi.SchedulerPickRequest
 	if len(raw) > 0 {
@@ -90,6 +100,14 @@ func handleSchedulerPick(raw []byte) ([]byte, error) {
 	}
 	candidates := schedulerCandidates(req)
 	if len(candidates) == 0 {
+		if hasProviderCandidate(req) {
+			return okEnvelope(pluginapi.SchedulerPickResponse{
+				Handled:      true,
+				Reject:       true,
+				RejectCode:   "deveco_model_cooling_down",
+				RejectReason: "所有 DevEco 账号的该模型都在冷却中，请稍后重试。",
+			})
+		}
 		return okEnvelope(pluginapi.SchedulerPickResponse{Handled: false})
 	}
 	schedulerMu.Lock()
@@ -100,4 +118,21 @@ func handleSchedulerPick(raw []byte) ([]byte, error) {
 		Handled: true,
 		AuthID:  candidates[idx].ID,
 	})
+}
+
+// hasProviderCandidate 判断候选集里是否存在本 provider 的账号。
+//
+// 用来区分「本 provider 没有账号」与「本 provider 的账号全在冷却」：
+// 前者应交回宿主调度，后者必须显式拒绝，否则冷却会被宿主内建调度绕过。
+//
+// [参数] req 宿主调度请求。
+// [返回] bool：是否存在本 provider 的候选。
+// 最近修改时间：2026-12-14 03:20:00；改动原因：区分无可用候选的两种成因。
+func hasProviderCandidate(req pluginapi.SchedulerPickRequest) bool {
+	for _, candidate := range req.Candidates {
+		if candidate.Provider == providerName {
+			return true
+		}
+	}
+	return false
 }

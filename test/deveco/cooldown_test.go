@@ -156,8 +156,8 @@ func TestClassifyFailureSeparatesAccountAndModel(t *testing.T) {
 	if got := classifyFailure(errors.New("token expired")); got != failureClassAccount {
 		t.Errorf("token-expired class = %q, want %q", got, failureClassAccount)
 	}
-	if got := classifyFailure(errors.New("connection reset")); got != failureClassNone {
-		t.Errorf("network-error class = %q, want %q", got, failureClassNone)
+	if got := classifyFailure(errors.New("connection reset")); got != failureClassTransient {
+		t.Errorf("connection-reset class = %q, want %q", got, failureClassTransient)
 	}
 	if got := classifyFailure(nil); got != failureClassNone {
 		t.Errorf("nil class = %q, want %q", got, failureClassNone)

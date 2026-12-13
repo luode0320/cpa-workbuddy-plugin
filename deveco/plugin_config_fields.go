@@ -63,6 +63,11 @@ func pluginConfigFields() []pluginapi.ConfigField {
 			Description: "上游调用超时（秒，默认 120）。",
 		},
 		{
+			Name:        "response_header_timeout_seconds",
+			Type:        pluginapi.ConfigFieldTypeInteger,
+			Description: "等待上游响应头的超时（秒，默认 180）。长上下文请求首帧可能超过 60 秒。",
+		},
+		{
 			Name:        "exclude_models",
 			Type:        pluginapi.ConfigFieldTypeArray,
 			Description: "隐藏并拒绝转发的模型 id（精确或尾部 * 前缀）。",
@@ -86,6 +91,11 @@ func pluginConfigFields() []pluginapi.ConfigField {
 			Name:        "model_cooldown_enabled",
 			Type:        pluginapi.ConfigFieldTypeBoolean,
 			Description: "是否启用模型级失败冷却（默认开启，冷却状态只存内存）。",
+		},
+		{
+			Name:        "thinking_mode",
+			Type:        pluginapi.ConfigFieldTypeString,
+			Description: "思考开关注入策略：auto（默认，不注入，由上游决定）/ on（注入 enabled）/ off（不注入）。",
 		},
 		{
 			Name:        "cpa_management_url",

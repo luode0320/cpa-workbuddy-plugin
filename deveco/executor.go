@@ -88,11 +88,11 @@ func handleExecExecute(raw []byte) ([]byte, error) {
 	completion, err := upstream.postChatJSON(ctx, sa, nonStreamChatPath, body)
 	if err != nil {
 		recordExecutorOutcome(req, err)
-		return nil, err
+		return nil, executorErrorEnvelope(err)
 	}
 	if businessErr := decodeStreamError(string(completion)); businessErr != nil {
 		recordExecutorOutcome(req, businessErr)
-		return nil, businessErr
+		return nil, executorErrorEnvelope(businessErr)
 	}
 	releaseUpstreamSession(upstream, sa, req.Model)
 	recordExecutorOutcome(req, nil)
@@ -142,7 +142,7 @@ func handleExecStream(raw []byte) ([]byte, error) {
 		chunks, errCollect := collectStream(sa, body)
 		if errCollect != nil {
 			recordExecutorOutcome(req.ExecutorRequest, errCollect)
-			return nil, errCollect
+			return nil, executorErrorEnvelope(errCollect)
 		}
 		recordExecutorOutcome(req.ExecutorRequest, nil)
 		return okEnvelope(executorStreamResponse{Headers: sseHeaders(), Chunks: chunks})

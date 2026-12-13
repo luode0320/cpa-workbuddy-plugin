@@ -10,8 +10,13 @@ import (
 // 判据：上游只接受 thinking={"type":"enabled"}；客户端显式传入的 thinking
 // 必须原样透传，不得覆盖；不支持思考的模型不得注入。
 
-// TestInjectThinkingAddsEnabledSwitch 验证支持思考的模型被注入开关。
+// TestInjectThinkingAddsEnabledSwitch 验证 thinking_mode=on 时支持思考的模型被注入开关。
+//
+// 默认策略是 auto（不注入）：上游自行决定是否思考，插件不强行加最重的推理开销。
 func TestInjectThinkingAddsEnabledSwitch(t *testing.T) {
+	resetConfigForTest()
+	defer resetConfigForTest()
+	setConfigForTest(featureConfig{ThinkingMode: thinkingModeOn})
 	obj := map[string]any{"model": "GLM-5.3"}
 	if !injectThinking(obj, "GLM-5.3") {
 		t.Fatal("injectThinking returned false for a thinking-capable model")
@@ -22,6 +27,23 @@ func TestInjectThinkingAddsEnabledSwitch(t *testing.T) {
 	}
 	if payload["type"] != upstreamThinkingEnabled {
 		t.Errorf("thinking.type = %v, want %v", payload["type"], upstreamThinkingEnabled)
+	}
+}
+
+// TestInjectThinkingSkippedByDefault 验证默认不注入思考开关。
+//
+// 生产实测：上游在未声明 thinking 时自行决定，响应稳定且无思维链；
+// 插件无条件注入 enabled 会让每个请求都背上最重的推理开销，
+// 长上下文下首帧从十几秒拉到数十秒并大面积触发上游 502。
+func TestInjectThinkingSkippedByDefault(t *testing.T) {
+	resetConfigForTest()
+	defer resetConfigForTest()
+	obj := map[string]any{"model": "GLM-5.3"}
+	if injectThinking(obj, "GLM-5.3") {
+		t.Fatal("injectThinking must not inject under the default auto mode")
+	}
+	if _, exists := obj["thinking"]; exists {
+		t.Errorf("thinking must not appear under the default auto mode: %v", obj)
 	}
 }
 
@@ -84,6 +106,9 @@ func TestModelSupportsThinkingReadsStaticFallback(t *testing.T) {
 //
 // 思考注入必须与角色归一化同层生效，流式与非流式才同时覆盖。
 func TestPrepareModelPayloadInjectsThinking(t *testing.T) {
+	resetConfigForTest()
+	defer resetConfigForTest()
+	setConfigForTest(featureConfig{ThinkingMode: thinkingModeOn})
 	raw := []byte(`{"model":"GLM-5.3","messages":[{"role":"user","content":"hi"}]}`)
 	out, err := prepareModelPayload(raw, "GLM-5.3")
 	if err != nil {

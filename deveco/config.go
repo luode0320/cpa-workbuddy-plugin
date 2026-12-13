@@ -14,7 +14,7 @@ const (
 	// 宿主按前缀过滤。从 providerName 派生会在改名时静默搁浅全部凭据。
 	authFilePrefix = "deveco-"
 
-	pluginVersion = "0.3.0"
+	pluginVersion = "0.3.1"
 	pluginRepo    = "https://github.com/luode0320/cpa-workbuddy-plugin"
 
 	// defaultUpstreamBase 是华为 DevEco Code 的 MaaS 网关基址（官方二进制硬编码常量）。
@@ -37,6 +37,13 @@ const (
 	defaultModelCacheSecs = 30 * 60
 	// defaultRequestTimeoutSecs 是普通上游调用的超时。
 	defaultRequestTimeoutSecs = 120
+	// defaultResponseHeaderTimeoutSecs 是等待上游响应头的超时。
+	//
+	// 取 180 秒而非 60 秒：生产实测华为网关在 61 秒起会返回 502，
+	// 而慢请求（长上下文 + 思考推理）首帧常在 60~220 秒。
+	// 60 秒的响应头超时会把这些请求在拿到响应之前就掐断，
+	// 让本可以成功的请求变成「timeout awaiting response headers」。
+	defaultResponseHeaderTimeoutSecs = 180
 	// defaultBalanceCheckIntervalSecs 是余额轮询周期。
 	//
 	// 取值与实施计划一致（900 秒）：上游配额按小时窗口刷新，
@@ -68,6 +75,8 @@ type featureConfig struct {
 	ModelCacheSecs *int `yaml:"model_cache_seconds"`
 	// RequestTimeoutSecs 是上游调用超时（秒）。
 	RequestTimeoutSecs *int `yaml:"request_timeout_seconds"`
+	// ResponseHeaderTimeoutSecs 是等待上游响应头的超时（秒）。
+	ResponseHeaderTimeoutSecs *int `yaml:"response_header_timeout_seconds"`
 	// ExcludeModels 是拒绝暴露与转发的模型 id（精确或尾部 * 前缀）。
 	ExcludeModels []string `yaml:"exclude_models"`
 	// PublicBaseURL 是用户浏览器可访问的插件公网基址，留空则回退观测到的外部 origin。
@@ -78,6 +87,10 @@ type featureConfig struct {
 	BalanceCheckIntervalSecs *int `yaml:"balance_check_interval_seconds"`
 	// ModelCooldownEnabled 控制是否启用模型级失败冷却。
 	ModelCooldownEnabled *bool `yaml:"model_cooldown_enabled"`
+	// ThinkingMode 控制插件是否注入思考开关。
+	//
+	// 取值 auto（默认，不注入）/ on（注入 enabled）/ off（不注入）。
+	ThinkingMode string `yaml:"thinking_mode"`
 	// CPAManagementURL 是宿主管理 API 地址，留空用默认值。
 	CPAManagementURL string `yaml:"cpa_management_url"`
 	// CPAManagementKey 是宿主管理 API 密钥，留空则不做管理 API 同步。

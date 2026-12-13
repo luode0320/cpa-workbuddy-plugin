@@ -17,12 +17,22 @@ func thinkingPayload() map[string]any {
 // injectThinking 给请求体注入思考开关。
 //
 // 客户端已经显式传入 thinking 字段时保持原样透传，不覆盖上游契约。
+// 是否注入由 thinking_mode 配置决定：
+//
+//   - thinking_mode=auto（默认）：不注入。上游在未声明 thinking 时自行决定，
+//     实测该形态响应稳定、无思维链、耗时与显式开启相当；
+//     此前无条件注入 enabled 会让每个请求都背上最重的推理开销。
+//   - thinking_mode=on：模型支持思考时注入 enabled。
+//   - thinking_mode=off：永不注入。
 //
 // [参数] obj 已解析的请求体；model 宿主选中的模型。
 // [返回] bool：是否注入了思考开关。
-// 最近修改时间：2026-12-13 19:30:00；改动原因：新增思考注入。
+// 最近修改时间：2026-12-14 02:40:00；改动原因：改为按配置注入，默认不强制开启。
 func injectThinking(obj map[string]any, model string) bool {
 	if _, exists := obj[upstreamThinkingTypeKey]; exists {
+		return false
+	}
+	if currentConfig().thinkingMode() != thinkingModeOn {
 		return false
 	}
 	if !modelSupportsThinking(model) {

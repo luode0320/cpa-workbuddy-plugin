@@ -139,3 +139,39 @@ func (c featureConfig) requestTimeout() time.Duration {
 	}
 	return time.Duration(*c.RequestTimeoutSecs) * time.Second
 }
+
+// thinkingMode 返回思考开关的注入策略。
+//
+// 留空或无法识别时回落到 auto：插件不干预思考开关，由上游自行决定。
+//
+// [参数] 无。
+// [返回] string：注入策略，取值为 thinkingModeAuto / thinkingModeOn 之一。
+// 最近修改时间：2026-12-14 02:40:00；改动原因：新增，思考注入改为可配置。
+func (c featureConfig) thinkingMode() string {
+	switch strings.ToLower(strings.TrimSpace(c.ThinkingMode)) {
+	case thinkingModeOn:
+		return thinkingModeOn
+	case thinkingModeOff, thinkingModeAuto:
+		return thinkingModeAuto
+	default:
+		return thinkingModeAuto
+	}
+}
+
+// responseHeaderTimeout 返回等待上游响应头的超时时长。
+//
+// 该值必须大于上游网关的首字节容忍时间，否则慢请求会在拿到响应前被掐断。
+// 留空或畸形值都回落到出厂默认，不放大成无上限等待。
+//
+// [参数] 无。
+// [返回] time.Duration：响应头超时时长。
+// 最近修改时间：2026-12-14 02:30:00；改动原因：新增，修复 60 秒硬编码截断慢请求。
+func (c featureConfig) responseHeaderTimeout() time.Duration {
+	if c.ResponseHeaderTimeoutSecs == nil {
+		return defaultResponseHeaderTimeoutSecs * time.Second
+	}
+	if *c.ResponseHeaderTimeoutSecs <= 0 {
+		return defaultResponseHeaderTimeoutSecs * time.Second
+	}
+	return time.Duration(*c.ResponseHeaderTimeoutSecs) * time.Second
+}

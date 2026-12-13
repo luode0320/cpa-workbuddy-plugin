@@ -26,7 +26,9 @@ func recordExecutorOutcome(req pluginapi.ExecutorRequest, err error) {
 		clearModelCooldown(authID, model)
 		return
 	}
-	if classifyFailure(err) != failureClassModel {
+	switch classifyFailure(err) {
+	case failureClassModel, failureClassTransient:
+	default:
 		return
 	}
 	duration := markModelCooldown(authID, model)

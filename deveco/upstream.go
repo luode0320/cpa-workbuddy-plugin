@@ -44,11 +44,14 @@ type jsonRequest struct {
 //
 // [参数] cfg 配置快照。
 // [返回] *client：上游客户端。
-// 最近修改时间：2026-12-13 09:20:00；改动原因：改用请求级超时，不再用客户端级 Timeout 截断流式响应体。
+// 最近修改时间：2026-12-14 02:30:00；改动原因：响应头超时改为可配置，默认 180 秒。
 //
 // http.Client.Timeout 会覆盖整个响应体读取周期：流式推理的时长由客户端决定，
 // 用客户端级超时会连带把 SSE 响应体一起砍断。非流式调用的超时改由各调用点的
 // context 承担，transport 侧只保留连接级超时。
+//
+// 响应头超时原先硬编码 60 秒，而上游在慢请求上恰恰需要更久：
+// 生产实测长上下文请求首帧常在 60~220 秒，60 秒会把它们掐成超时失败。
 func newClient(cfg featureConfig) *client {
 	transport := &http.Transport{
 		MaxIdleConns:          100,
@@ -56,9 +59,11 @@ func newClient(cfg featureConfig) *client {
 		IdleConnTimeout:       90 * time.Second,
 		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout:   20 * time.Second,
-		ResponseHeaderTimeout: 60 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 	}
+	// 响应头超时取配置值：长上下文 + 思考推理的首帧常在 60~220 秒，
+	// 60 秒硬编码会在拿到响应之前掐断请求，把慢请求变成超时失败。
+	transport.ResponseHeaderTimeout = cfg.responseHeaderTimeout()
 	if raw := cfg.proxyURL(); raw != "" {
 		if parsed, err := url.Parse(raw); err == nil && parsed.Host != "" {
 			transport.Proxy = http.ProxyURL(parsed)

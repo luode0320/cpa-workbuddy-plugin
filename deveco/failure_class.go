@@ -47,27 +47,65 @@ var modelFailureKeywords = []string{
 	"incompatible",
 }
 
-// classifyFailure 把一次上游失败归到账号级或模型级。
+// classifyFailure 把一次上游失败归到账号级、模型级或上游瞬时故障。
 //
-// 判据顺序：先看 HTTP 状态码，再看响应体关键词。
+// 判据顺序：先看 HTTP 状态码，再看响应体关键词，最后看连接层错误。
 // 两者都无法判定时返回 failureClassNone：不进入冷却表，
 // 避免把一次偶发网络抖动固化成模型级禁用。
 //
 // [参数] err 上游返回的错误。
 // [返回] string：判定结果，取值为 failureClass* 之一。
-// 最近修改时间：2026-12-13 22:00:00；改动原因：新增失败分类。
+// 最近修改时间：2026-12-14 02:20:00；改动原因：新增上游瞬时故障分类。
 func classifyFailure(err error) string {
 	if err == nil {
 		return failureClassNone
 	}
 	var statusErr *upstreamStatusError
 	if errors.As(err, &statusErr) {
+		// 请求体错误直接判 none：重试与换号都没有意义，
+		// 落进冷却只会把好账号冻掉。
+		//
+		// 这条必须早于正文关键词判定：上游的 400 正文常带
+		// "invalid request"、"parameter"、"model" 等词，
+		// 按关键词判会把它误认成模型级故障。
+		if isRequestFaultStatus(statusErr.Status) {
+			return failureClassNone
+		}
 		if class := classifyStatusCode(statusErr.Status); class != failureClassNone {
 			return class
 		}
-		return classifyMessage(statusErr.Body)
+		if class := classifyMessage(statusErr.Body); class != failureClassNone {
+			return class
+		}
+		// 状态码与正文都判不出归属时保持 none：4xx 多是请求本身的问题，
+		// 重试无用，判成瞬时故障只会把好账号冻住。
+		return failureClassNone
 	}
-	return classifyMessage(err.Error())
+	if class := classifyMessage(err.Error()); class != failureClassNone {
+		return class
+	}
+	if isTransientNetworkError(err) {
+		return failureClassTransient
+	}
+	return failureClassNone
+}
+
+// isRequestFaultStatus 判断状态码是否属于请求体错误。
+//
+// 这类错误由客户端请求内容本身造成：换号重试与冷却都无济于事，
+// 判成任何账号级或模型级故障都会误伤健康凭据。
+// 口径与宿主的 clienterror.IsRequestFault 对齐。
+//
+// [参数] status HTTP 状态码。
+// [返回] bool：是否属于请求体错误。
+// 最近修改时间：2026-12-14 03:40:00；改动原因：新增，400 类失败不再冻住账号。
+func isRequestFaultStatus(status int) bool {
+	switch status {
+	case 400, 409, 413, 422:
+		return true
+	default:
+		return false
+	}
 }
 
 // classifyStatusCode 按 HTTP 状态码判定失败归属。
@@ -75,10 +113,11 @@ func classifyFailure(err error) string {
 // 401 与 403 指向凭据本身，404 与 405 指向请求目标。
 // 429 是限流：既可能是账号级封禁也可能是模型级热区，
 // 判不准时只按响应体继续判定。
+// 5xx 判为上游瞬时故障：上游网关扛不住时的真实反馈。
 //
 // [参数] status HTTP 状态码。
 // [返回] string：判定结果，取值为 failureClass* 之一。
-// 最近修改时间：2026-12-13 22:00:00；改动原因：新增失败分类。
+// 最近修改时间：2026-12-14 02:20:00；改动原因：5xx 归入上游瞬时故障。
 func classifyStatusCode(status int) string {
 	switch status {
 	case 401, 403:
@@ -86,6 +125,9 @@ func classifyStatusCode(status int) string {
 	case 404, 405:
 		return failureClassModel
 	default:
+		if isTransientStatusCode(status) {
+			return failureClassTransient
+		}
 		return failureClassNone
 	}
 }

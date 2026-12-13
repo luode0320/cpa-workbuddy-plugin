@@ -50,7 +50,14 @@ func applyBalanceState(params balanceWriteParams) (balanceWriteResult, error) {
 	marker.State = balanceStateAvailable
 	if params.Disabled {
 		marker.State = balanceStateExhausted
-		marker.ExhaustedAt = time.Now().UTC()
+		// 保留首次判定为耗尽的时刻，不在重复写入时刷新。
+		//
+		// 耗尽时刻记录的是「什么时候第一次判成耗尽」，不是「最近一次轮询时间」；
+		// 每次落盘都改成当前时间会让内容相同的状态在跨秒后落盘成不同正文，
+		// 幂等写入因此被误判成「内容已变化」。
+		if marker.ExhaustedAt.IsZero() {
+			marker.ExhaustedAt = time.Now().UTC()
+		}
 	} else {
 		marker.ExhaustedAt = time.Time{}
 	}
