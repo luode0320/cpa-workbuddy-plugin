@@ -53,6 +53,23 @@
 - 生产 Linux（`cpa-server`，交叉编译 `GOOS=linux GOARCH=amd64` 后以 nobody 身份运行）：**181 PASS / 0 FAIL / 0 SKIP**，退出码 0。两个 Linux 专属权限用例（`TestWriteAuthFileAtomicKeepsOldFileWhenReplaceFails`、`TestWriteAuthFileAtomicKeepsOwnerOnlyPermission`）在 Windows 上跳过、在 Linux 上真实执行并通过。
 - 变异验证（7 个变异体在生产 Linux 上以 nobody 身份执行）：`thinking-nested-key` / `balance-ignore-total` / `cooldown-no-clear-on-success` / `renew-gate-removed` / `renew-gate-never-blocks` / `scheduler-drops-model-check` / `scheduler-ignore-disabled` —— **7/7 全部 KILLED**。其中 `thinking-nested-key` 首轮 SURVIVED，定位为测试盲区（用例只断言 `thinking.type` 的值、不校验对象是否多出键），已补 `TestThinkingPayloadHasOnlyTypeKey` 断言 `thinking` 对象只含 `type` 一个键，重跑后该变异被杀死。
 
+
+## 复审补记（2026-12-14，改动后重跑）
+
+首轮 6-review 结论产出后，本轮又改了 2 个文件：`deveco/config.go`（余额轮询周期默认值从 600 秒改回 900 秒并补取值理由注释）与 `test/deveco/balance_loop_test.go`（新增 `TestBalanceCheckIntervalDefaultsTo900`）。按「改动后必须重跑风格回归」的口径，对这 2 个文件补跑了完整 6-review：
+
+| 检查项 | 证据 | 结论 |
+|---|---|---|
+| 步骤路由 | `static_owner_router.py --root "D:/谷歌云盘/luode-skills" --changed "deveco/config.go,test/deveco/balance_loop_test.go"` → 退出码 0，命中 STYLE-01/02/03/04/07/08/09 共 7 步（与首轮一致） | — |
+| STYLE-01 静态格式与编码一致性 | 两文件均 UTF-8 无 BOM、纯 LF（`crlf=0`）、无尾随空白、无 U+FFFD 替换字符、以换行结尾；`gofmt -l deveco/ test/deveco/` 无输出 | PASS |
+| STYLE-02 命名与符号引用一致 | 新增用例名 `TestBalanceCheckIntervalDefaultsTo900` 与被测常量 `defaultBalanceCheckIntervalSecs`、访问器 `balanceCheckIntervalSeconds()` 语义一致；沿用同文件既有 `TestBalanceCheckIntervalRespectsMinimum` 的命名族 | PASS |
+| STYLE-04 注释位置与元信息 | `config.go` 新增注释写在常量正上方并说明**为什么取 900 秒**（上游配额按小时窗口刷新，轮询更密不会更早发现额度变化、只会多打上游），未写成过程描述；测试用例注释同样先讲判据再讲行为 | PASS |
+| STYLE-07 错误处理与时间口径 | 本次改动不涉及错误路径与时间格式化；`defaultBalanceCheckIntervalSecs` 与既有 `defaultModelCacheSecs` / `defaultRequestTimeoutSecs` 同为包级 `time.Duration` 秒数常量写法，未引入裸数字口径 | PASS |
+| STYLE-08 语言与框架特异写法 | 两文件无 `iota`、无函数内 `var (...)` 分组、无吞 error、无 `context.TODO()`；`config.go:87` 的 `var (` 是**包级**变量分组，不属于「函数内 var(...) 分组」禁项 | PASS |
+| STYLE-09 测试资产与编码前契约 | 新增用例仍落在根 `test/deveco/` 镜像目录（package main），`deveco/` 目录零 `*_test.go`；`scripts/cgo-shim-build.py deveco` 全绿（`all green (deveco)`，退出码 0）；生产 Linux 以 nobody 身份真实执行 **181 PASS / 0 FAIL / 0 SKIP**，退出码 0；7 个变异体重跑仍 **7/7 KILLED** | PASS |
+
+复审结论：**STYLE: PASS**（维持首轮结论）。
+
 ## 负向边界
 
 本轮 6-review 只判断写法、位置、格式、注释与既有习惯一致性，不判断五项能力的业务正确性、不重新验需求覆盖、不替代真实功能测试、不作发布放行结论。业务结论见 `doc/5-tests/` 本轮测试记录与 `doc/3-实施/` 实施总览。
