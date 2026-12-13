@@ -26,7 +26,7 @@
 - `STYLE-04` 函数签名与参数结构：本轮 6 处超阈值签名已全部收敛为结构体——`pumpStream`（4 参 → `pumpStreamParams`）、`nextRefreshAfterWithBackoff`（3 参 → `renewScheduleParams`）、`applyBalanceState`（3 参 → `balanceWriteParams`）、`encodeBalanceFields`（3 参 → `balanceEncodeParams`）、`syncAccountBalanceState`（3 参 → `balanceSyncParams`）、`setHostAuthDisabled`（3 参 → `hostAuthStatusParams`）；结构体字段命名遵循 `XxxParams` 口径且全部必填；复检后 `deveco/` 内剩余 3 参函数仅 `releaseUpstreamSession` 与 `buildLoginURL` 两处，经与 `HEAD` 逐字比对为 0.1.5 遗留、非本轮引入。→ PASS
 - `STYLE-07` 接口契约与数据访问：本轮新增的宿主契约调用面全部按 v7.3.20 SDK 实际字段写：`pluginapi.SchedulerPickResponse{AuthID, Handled, Reject, RejectReason, RejectCode}`（未使用 v8 才有的 `ExcludeCandidates`）、`pluginapi.AuthRefreshResponse{Auth, NextRefreshAfter}`、`pluginapi.ConfigField{Name, Type, Description}`、`pluginapi.ThinkingSupport{Min, Max, Levels, DynamicAllowed, ZeroAllowed}`（未虚构 `BudgetTokens`）；管理 API 请求体字段名与宿主 handler 的 json tag 逐字一致（`name` / `auth_index` / `disabled`）；错误路径一律 `fmt.Errorf(... %w)` 包装上抛、无吞错；时间处理全部走 `time.Time` 与 `time.Duration`，未出现裸日期格式串或混用时区口径。→ PASS
 - `STYLE-08` 语言与框架特异写法：本轮新增 18 个文件 `grep iota` 无命中、无函数内 `var (...)` 分组、无 `_, _ =` 吞 error、无 `context.TODO()`；`deveco/host_bridge.go` 原用 `go func()` 写外部变量 `resp`/`callErr` 再由主协程读，超时分支返回时 goroutine 可能仍在写，构成数据竞争——已按 `coze/cpa_disable_sync.go` 的对标写法改为带缓冲 channel 回传结果（`callResult` 结构体），`go test -race ./...` 退出码 0、无竞争报告。→ PASS
-- `STYLE-09` 测试资产与编码前契约：9 个新增测试文件全部落在根 `test/deveco/`（package main）镜像目录，源码目录 `deveco/` 零 `*_test.go`；`scripts/cgo-shim-build.py deveco` 完成 build / vet / test 全绿（`all green (deveco)`）；生产 Linux 服务器以 `setpriv --reuid=65534 --regid=65534 --clear-groups`（nobody 身份）真实执行 **180 PASS / 0 FAIL / 0 SKIP**，退出码 0。→ PASS
+- `STYLE-09` 测试资产与编码前契约：9 个新增测试文件全部落在根 `test/deveco/`（package main）镜像目录，源码目录 `deveco/` 零 `*_test.go`；`scripts/cgo-shim-build.py deveco` 完成 build / vet / test 全绿（`all green (deveco)`）；生产 Linux 服务器以 `setpriv --reuid=65534 --regid=65534 --clear-groups`（nobody 身份）真实执行 **181 PASS / 0 FAIL / 0 SKIP**，退出码 0。→ PASS
 
 ## 本轮发现并修复的问题
 
@@ -50,7 +50,7 @@
 
 - 本地：`python -X utf8 scripts/cgo-shim-build.py deveco` → `go build` / `go vet` / `go test` 全绿，退出码 0（`all green (deveco)`）。
 - 竞态：`go test -race ./...` → `ok github.com/luode0320/cpa-workbuddy-plugin/deveco 1.102s`，退出码 0，无竞争报告。
-- 生产 Linux（`cpa-server`，交叉编译 `GOOS=linux GOARCH=amd64` 后以 nobody 身份运行）：**180 PASS / 0 FAIL / 0 SKIP**，退出码 0。两个 Linux 专属权限用例（`TestWriteAuthFileAtomicKeepsOldFileWhenReplaceFails`、`TestWriteAuthFileAtomicKeepsOwnerOnlyPermission`）在 Windows 上跳过、在 Linux 上真实执行并通过。
+- 生产 Linux（`cpa-server`，交叉编译 `GOOS=linux GOARCH=amd64` 后以 nobody 身份运行）：**181 PASS / 0 FAIL / 0 SKIP**，退出码 0。两个 Linux 专属权限用例（`TestWriteAuthFileAtomicKeepsOldFileWhenReplaceFails`、`TestWriteAuthFileAtomicKeepsOwnerOnlyPermission`）在 Windows 上跳过、在 Linux 上真实执行并通过。
 - 变异验证（7 个变异体在生产 Linux 上以 nobody 身份执行）：`thinking-nested-key` / `balance-ignore-total` / `cooldown-no-clear-on-success` / `renew-gate-removed` / `renew-gate-never-blocks` / `scheduler-drops-model-check` / `scheduler-ignore-disabled` —— **7/7 全部 KILLED**。其中 `thinking-nested-key` 首轮 SURVIVED，定位为测试盲区（用例只断言 `thinking.type` 的值、不校验对象是否多出键），已补 `TestThinkingPayloadHasOnlyTypeKey` 断言 `thinking` 对象只含 `type` 一个键，重跑后该变异被杀死。
 
 ## 负向边界
