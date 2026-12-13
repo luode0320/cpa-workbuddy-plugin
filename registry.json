@@ -6,7 +6,7 @@
       "name": "WorkBuddy Provider",
       "description": "Tencent CodeBuddy (WorkBuddy) OAuth provider for CLIProxyAPI: multi-account login, dynamic models, chat executor, CN daily check-in, Global one-shot expert trial (manual), credit lifecycle (disable on exhaustion, auth file kept for both realms), credits panel with CN/Global filters, optional credits-aware scheduler.",
       "author": "Sliverkiss",
-      "version": "1.1.1",
+      "version": "1.2.0",
       "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
       "logo": "https://raw.githubusercontent.com/DGZSbot/ai-icon/refs/heads/main/WorkBuddy.png",
       "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/workbuddy",
@@ -24,80 +24,80 @@
           {
             "goos": "linux",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.1/workbuddy-provider_1.1.1_linux_amd64.zip",
-            "sha256": "3ad7988415582abb3ebe59cc06ab173b7668df0624078ff129f96d0e71900bb0",
-            "size": 3444475
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.2.0/workbuddy-provider_1.2.0_linux_amd64.zip",
+            "sha256": "fc3e0239d9b52adec6b32083e5b1801c9a3830d8ebf1b3dd1969488df21e7470",
+            "size": 3430340
           },
           {
             "goos": "linux",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.1/workbuddy-provider_1.1.1_linux_arm64.zip",
-            "sha256": "846c3f6770b873ddd2ef1ebb6cf50b775c8236ae8ea0d6fb2650a00d40825d50",
-            "size": 3126026
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.2.0/workbuddy-provider_1.2.0_linux_arm64.zip",
+            "sha256": "8906ec75712dd1a98c54e5d3812248a42480298570d1e65e3c99816f7b3d3cd9",
+            "size": 3114087
           },
           {
             "goos": "windows",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.1/workbuddy-provider_1.1.1_windows_amd64.zip",
-            "sha256": "b9879a1d08f0ad7718a6e307221b837c08f2ea7fa3048eb0dc12cb4e9fb03278",
-            "size": 3366283
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.2.0/workbuddy-provider_1.2.0_windows_amd64.zip",
+            "sha256": "05d596155fb86f21061a9f70aa53b55dfc4ac71b3cab3dbb8970561575cdd550",
+            "size": 3353990
           },
           {
             "goos": "windows",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.1/workbuddy-provider_1.1.1_windows_arm64.zip",
-            "sha256": "4258e124a1d37c39cd96d5b5daa1175e5abdc2c85cd656c9c296b9f44eb2590b",
-            "size": 3106797
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.2.0/workbuddy-provider_1.2.0_windows_arm64.zip",
+            "sha256": "0ad69ddeaad83ace5637874406409fd30047676c40bded2618753a97c3d5576c",
+            "size": 3094701
           },
           {
             "goos": "darwin",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.1/workbuddy-provider_1.1.1_darwin_amd64.zip",
-            "sha256": "ec7cea609560140a6d458892cf10c2f07abef2148cc4c8e99624878017eb245c",
-            "size": 3276715
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.2.0/workbuddy-provider_1.2.0_darwin_amd64.zip",
+            "sha256": "50c3fc3e4e687ab4c5dff5e94067f050e69272ecf87ba03c313dca2cd47d5c7c",
+            "size": 3264452
           }
         ]
       },
       "versions": [
         {
-          "version": "1.1.1",
+          "version": "1.2.0",
           "install": {
             "type": "direct",
             "artifacts": [
               {
                 "goos": "linux",
                 "goarch": "amd64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.1/workbuddy-provider_1.1.1_linux_amd64.zip",
-                "sha256": "3ad7988415582abb3ebe59cc06ab173b7668df0624078ff129f96d0e71900bb0",
-                "size": 3444475
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.2.0/workbuddy-provider_1.2.0_linux_amd64.zip",
+                "sha256": "fc3e0239d9b52adec6b32083e5b1801c9a3830d8ebf1b3dd1969488df21e7470",
+                "size": 3430340
               },
               {
                 "goos": "linux",
                 "goarch": "arm64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.1/workbuddy-provider_1.1.1_linux_arm64.zip",
-                "sha256": "846c3f6770b873ddd2ef1ebb6cf50b775c8236ae8ea0d6fb2650a00d40825d50",
-                "size": 3126026
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.2.0/workbuddy-provider_1.2.0_linux_arm64.zip",
+                "sha256": "8906ec75712dd1a98c54e5d3812248a42480298570d1e65e3c99816f7b3d3cd9",
+                "size": 3114087
               },
               {
                 "goos": "windows",
                 "goarch": "amd64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.1/workbuddy-provider_1.1.1_windows_amd64.zip",
-                "sha256": "b9879a1d08f0ad7718a6e307221b837c08f2ea7fa3048eb0dc12cb4e9fb03278",
-                "size": 3366283
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.2.0/workbuddy-provider_1.2.0_windows_amd64.zip",
+                "sha256": "05d596155fb86f21061a9f70aa53b55dfc4ac71b3cab3dbb8970561575cdd550",
+                "size": 3353990
               },
               {
                 "goos": "windows",
                 "goarch": "arm64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.1/workbuddy-provider_1.1.1_windows_arm64.zip",
-                "sha256": "4258e124a1d37c39cd96d5b5daa1175e5abdc2c85cd656c9c296b9f44eb2590b",
-                "size": 3106797
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.2.0/workbuddy-provider_1.2.0_windows_arm64.zip",
+                "sha256": "0ad69ddeaad83ace5637874406409fd30047676c40bded2618753a97c3d5576c",
+                "size": 3094701
               },
               {
                 "goos": "darwin",
                 "goarch": "amd64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.1/workbuddy-provider_1.1.1_darwin_amd64.zip",
-                "sha256": "ec7cea609560140a6d458892cf10c2f07abef2148cc4c8e99624878017eb245c",
-                "size": 3276715
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.2.0/workbuddy-provider_1.2.0_darwin_amd64.zip",
+                "sha256": "50c3fc3e4e687ab4c5dff5e94067f050e69272ecf87ba03c313dca2cd47d5c7c",
+                "size": 3264452
               }
             ]
           }
@@ -141,6 +141,49 @@
                 "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.0/workbuddy-provider_1.1.0_darwin_amd64.zip",
                 "sha256": "2daa5a71b1d41117ceafe713ea2d115a6b30801107a0082133f094dd8a1162e3",
                 "size": 3276292
+              }
+            ]
+          }
+        },
+        {
+          "version": "1.1.1",
+          "install": {
+            "type": "direct",
+            "artifacts": [
+              {
+                "goos": "linux",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.1/workbuddy-provider_1.1.1_linux_amd64.zip",
+                "sha256": "3ad7988415582abb3ebe59cc06ab173b7668df0624078ff129f96d0e71900bb0",
+                "size": 3444475
+              },
+              {
+                "goos": "linux",
+                "goarch": "arm64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.1/workbuddy-provider_1.1.1_linux_arm64.zip",
+                "sha256": "846c3f6770b873ddd2ef1ebb6cf50b775c8236ae8ea0d6fb2650a00d40825d50",
+                "size": 3126026
+              },
+              {
+                "goos": "windows",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.1/workbuddy-provider_1.1.1_windows_amd64.zip",
+                "sha256": "b9879a1d08f0ad7718a6e307221b837c08f2ea7fa3048eb0dc12cb4e9fb03278",
+                "size": 3366283
+              },
+              {
+                "goos": "windows",
+                "goarch": "arm64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.1/workbuddy-provider_1.1.1_windows_arm64.zip",
+                "sha256": "4258e124a1d37c39cd96d5b5daa1175e5abdc2c85cd656c9c296b9f44eb2590b",
+                "size": 3106797
+              },
+              {
+                "goos": "darwin",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-provider-v1.1.1/workbuddy-provider_1.1.1_darwin_amd64.zip",
+                "sha256": "ec7cea609560140a6d458892cf10c2f07abef2148cc4c8e99624878017eb245c",
+                "size": 3276715
               }
             ]
           }
