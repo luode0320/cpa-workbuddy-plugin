@@ -17,11 +17,14 @@ func normalizeMessageRoles(obj map[string]any) int {
 		return 0
 	}
 	changed := 0
+	// 1. 逐条消息改写角色取值。
 	for _, item := range messages {
+		// 1.1 取出单条消息对象。
 		message, isMap := item.(map[string]any)
 		if !isMap {
 			continue
 		}
+		// 1.2 取出角色字段。
 		role, isString := message["role"].(string)
 		if !isString || role != upstreamDeveloperRole {
 			continue
