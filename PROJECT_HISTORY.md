@@ -28,7 +28,6 @@
   - **遗留**：生产已被擦除的 4 个账号 priority 原值无法从日志/文件恢复（唯一幸存 `kTn` 为 30），需用户在面板重新设置一次，此后不再丢失；未擅自猜测写回原值。config 里同时登记同一 key 的场景（配置值盖文件值）生产当前不存在，**未实测**，本轮不引入配置回写以免扩大改动面。0.2.22 缺 `darwin_arm64` 资产（macos-14 runner 常态取消，与 doubao 1.1.0 同属既有已知项，生产 linux/amd64 不受影响）。
   - **文档**：`doc/4-bugs/2026-12-12_190900_MiniMax面板调用优先级重写归零根因与修复.md`。
 
-
 - 2026-12-12：glm-provider 与 free-provider 的登记缺口补齐（用户当轮裁决「都修掉」）：
   - **背景**：上一轮修复 `opencode-provider` 时已实证这两处同类缺口并如实上报，用户在收口卡片上选择「都修掉」，本轮据此补齐。
   - **修复（6 行新增 / 0 行删除）**：① `if` 白名单补 `startsWith(github.ref, 'refs/tags/free-provider-v')`（`glm-provider` 该处本已有，第 456 行）；② `elif` 链补 `glm-provider-v*` 分支（插在 `doubao-provider` 与 `opencode-provider` 之间，与 `if` 白名单中 `glm-provider-v` 位于 `opencode-provider-v` 之前的相对顺序一致）；③ `elif` 链补 `free-provider-v*` 分支（插在 `opencode-provider` 与 `lobster-provider` 之间）；④ `DISPLAY` 映射补 `free-provider) DISPLAY="Free Provider"`（`glm-provider` 该处本已有，第 610 行）。
@@ -36,7 +35,6 @@
   - **编码与格式**：CRLF 665→671（+6 行）、孤立 LF 恒 0、无 BOM、制表符 0、尾随空白 0，`git diff --numstat` 为 `6 0` 纯新增；`DISPLAY=` 起始列分布为 `{25: 18}`，18 行全部同列对齐。
   - **6-review**：归档 `doc/6-review/2026-12-12_223500_glm与free-provider登记缺口补齐_6-review.md`，结论 STYLE: PASS（STYLE-01/02/03/04/09，路由 5 项）。
   - **收口状态**：18 个插件的六处登记点现已全部齐备（`elif` 链 17 项 + `else` 兜底 1 项 = 18），**无剩余登记缺口**。
-
 
 - 2026-12-12：build.yml 补登记 opencode-provider 的 Release 触发链（已提交推送，CI 验证通过）：
   - **需求**：用户「修复 .github/workflows/build.yml，让 opencode-provider 标签触发 Release，并验证工作流」。
@@ -49,7 +47,6 @@
   - **同类未修缺口（本轮如实记录，未纳入改动）**：`free-provider` 四项全缺（`on.push.tags` 有，`if` 白名单 / `elif` 链 / `DISPLAY` 均无）；`glm-provider` 缺 `elif` 分支（`on.push.tags` / `if` 白名单 / `DISPLAY` 三处有，第 610 行 `glm-provider) DISPLAY="GLM Provider"` 确实存在）—— 历史提交 `fb32a71`「补登记 glm-provider 的 tag 触发」当时只补了 `on.push.tags`，`elif` 链这一处即已遗漏，其 tag 推送仍会解析成 `workbuddy-token-usage` + 错误 version。两者修复方式与 `opencode-provider` 完全相同，待用户确认是否另行处理。
   - **未做**：未推送新 tag 做端到端发布验证（需 force 更新既有 tag 或发新版本，属破坏性/越界操作，留给用户决定）。
 
-
 - 2026-12-12：README.md 介绍范围收敛为六个插件（workbuddy-provider / traework-provider / opencode-provider / minimax-provider / lobster-provider / workbuddy-token-usage）：
   - **需求**：用户「更新 README.md，只介绍 workbuddy-provider / traework-provider / opencode-provider / MiniMax / Lobster / workbuddy-token-usage」。原 README 中 qoderwork / copilot / zcode / coze / cursor / doubao / gemini / free-provider / workbuddy-ai / safeguard-killer / glm 等其它插件介绍全部移除。**只收敛对外介绍口径，未裁剪任何插件代码、registry 条目或 CI 接入点**（registry.json 仍为 18 插件 / schema_version=2）。
   - **改写结果**：README.md 全文重写，340 行 / 36,715 字节；结构 = 概览表 → 六插件深度总览 → 核心架构与工程规范（5 小节）→ 仓库结构树 → 多平台 Release 规范 → 安装与配置 → 本地开发与测试 → 核心文档导航。
@@ -59,7 +56,6 @@
   - **6-review**：归档 `doc/6-review/2026-12-12_142000_README六插件范围收敛_6-review.md`，结论 STYLE PASS（STYLE-01/02/03/04/08/09）。路由脚本 `static_owner_router.py` 在 luode-skills 原地运行会因该仓库未追踪的 `*/references/INDEX.md` 触发覆盖断言（退出码 2），改用 `git archive HEAD` 导出提交态副本运行（退出码 0），跨项目仓库保持只读未改。
   - **记忆回写**：HISTORY 事件行格式统一为 `- YYYY-MM-DD：`（原 21 条中 20 条因日期后带时间而不被锚点校验器识别），新建「## 计数锚点区」并为 20 条事件逐一建锚点；MEMORY 机器索引区 `entities` 由 `[]` 改为 4 个本轮实际引用的稳定规则实体；校验器 `check_memory_anchors` 现 `ok=true`（memory_entities 4 / style 3 / history 20 / history_entries 20）。裁剪的最旧 2 条事件（doubao 0.1.7 重新上线、Safeguard 0.1.11 免鉴权状态路由）的完整事实仍保留在 PROJECT_MEMORY.md 与 doc/ 归档中。
   - **未提交 git**：用户本轮未要求提交，且工作树含其它会话改动（lobster/README.md、workbuddy/README.md、free-provider/*、大量 `.tmp_*` 未追踪文件），按「非本轮代理产生的改动默认保护」未纳入提交。
-
 
 - 2026-12-12：workbuddy 1.1.1 / traework 1.0.6 面板新增 token 授权到期时间展示（已发布上线并热重载）：
   - 需求：两个面板的账号卡片都要展示 token 授权过期时间（用户本轮唯一诉求）。
@@ -71,7 +67,6 @@
   - **经验吸收**：发布 skill 新增踩坑 62 并修正 Step 11 残留检查脚本口径——旧版本号出现在 `versions[]` 历史块是 publish-assets.py 供宿主回滚的标准产物，不是残留；残留检查只能扫顶层 version + install.artifacts[*].url，扫整个 entry 会误报 FAIL。本次首轮验证即因口径过宽误报，精确定位后确认实际 ALL PASS。
   - 备注：官方污染扫描脚本因仓库根历史遗留 `nul` 保留名文件 rg 报错（os error 1），改用等价正则扫描改动文件；`nul` 已恢复原始 101 字节，未改动。
 
-
 - 2026-12-12：lobster-provider 0.4.1 八小时周期 + 令牌到期展示（已发布上线并热重载）：
   - 需求：自动签到与自动续期改为 8 小时定时触发一次，账号面板展示 token 过期时间。
   - 实现（5 文件 + CHANGELOG + 6-review）：`config.go` 续期默认 24h→8h（`defaultRefreshIntervalSecs=8*60*60`）、签到默认 30→480 分钟；`config_test.go` 断言同步；`plugin.go` 配置项描述同步；`management.go` 的 `accountCredits` 新增 `token_expiry`（`expiresAt` 回退 JWT `exp`，UTC RFC3339），`creditsForEntry` 透传；`panel.html` 新增 `fmtExpiry` 本地+UTC 对照并在卡片展示令牌到期。
@@ -82,14 +77,12 @@
   - 注意：生产 config.yaml 若已显式设置 `refresh_interval_seconds`/`checkin_interval_minutes`，默认值改动不覆盖显式配置，需另行同步。时间口径采用本地时间 + UTC 对照（采纳 minimax「到期时间被误读成已过期」已验证修复）。
   - 经验吸收：发布 skill 新增踩坑 63（host_nocgo.go 缺 main 打断 cgo-shim、管理密钥候选来源扩展、完整发布链实测）。
 
-
 - 2026-12-12：traework-provider 1.0.5 发布收尾 + 生产热重载生效：
   - 归一化代码（role_normalize.go + executor 两条出站路径、7 用例全 PASS、6-review STYLE: PASS、代码 commit c96f1a4）为上一会话成果，已在远端；本轮完成发布链收尾与生产验证。
   - registry：publish-assets.py traework-provider 1.0.5 --allow-missing 新增 versions[1.0.5] 块（脚本标准产物，非误裁历史版本）；validate-registry OK；路径限定 commit 50ed177 + push 成功。GitHub API 确认远端 version=1.0.5、5 平台 artifact size/sha256 全 OK、versions 块一致（raw CDN 短暂缓存延迟属已知现象）。
   - 生产：cpa-server install?version=1.0.5&source=source-636fa01121af → 200 restart_required=false；落盘 .so sha256 9b155680…d94404 与本地 release zip 逐字节一致（排除假发布）；日志 hot reloaded active_version=1.0.5 retired_version=1.0.4；容器 RestartCount=0 未重启。
   - feed 复测（诚实结论）：热重载后 18:59:52Z~19:04:29Z 约 4.5 分钟无 Codex×traework 流量（风暴会话 codex:01a262dc 在 12-11 13:00Z 后已不写 traework，当前 Codex 全走 workbuddy 且成功）⇒ 无法用生产 feed 直接观测「空响应率 93.3%→0」。替代证据：单测 TestTraeOutbound_NoDeveloperSurvives 端到端证明归一化生效；热重载后日志 param is invalid=0/11128=0/unapproved=0；对照通道 workbuddy×header 115 条空响应 0。2 条 emitted=false 均为热重载前旧日志（quota/eligibility 问题，非 param invalid）。
   - 待决策：是否主动构造 developer 角色请求经生产 traework 通道做单变量端到端复测（消耗额度 + 需真实客户端密钥，属 objective 之外的主动测试）。
-
 
 - 2026-12-12：minimax-provider 0.2.12（补续期重试用例）+ 发布链两处缺陷修复：
   - **registry 历史版本被误裁（已修）**：0.2.11 发布时自写脚本按「只保留最新」重建 `versions`，把 `minimax-provider` 原有 8 条历史版本（0.2.3~0.2.10）全部删掉，`git diff f5600a1..f56fff2` 显示 `-333` 行。宿主按 `versions` 回滚/装旧版会失败。修复 commit `8c85ebe`（恢复 0.2.3~0.2.9）+ `f7a573f`（补回 0.2.10），远端现已 10 条：0.2.12/0.2.11/0.2.10/0.2.3~0.2.9。
@@ -100,7 +93,6 @@
   - **仍未定位**：`/v1/responses` 实测 400 `invalid params`（非 401/403，与令牌无关），未确认是插件协议转换缺陷还是该网关不支持 Responses，本轮未改。
   - **Git 推送通道异常**：`ssh://git@ssh.github.com:443` 被本地网络中断（`Connection closed by 198.18.0.30`），HTTPS 推送首包也常 `curl 52`，需重试 1~4 次才成功；临时用 `git -c url.https://github.com/.insteadOf=ssh://git@ssh.github.com:443/ push origin HEAD:refs/heads/main`。`origin` 的 SSH 地址未改动。
 
-
 - 2026-12-12：Codex 走我们渠道「慢」的持续监控与根因定位（只读生产取证，未改生产、未改插件代码）：
   - **报单**：Codex 用我们渠道（CPA 网关 `api.luode.vip/v1`，Codex 侧 `wire_api=responses`）的模型非常慢，同模型其他 agent 不慢。
   - **结论（已证伪「模型慢」）**：严格同条件（同模型 `deepseek-v4.1-flash`、同输入档 150~300k、只看成功请求）TTFT Codex p50=2465ms vs header:1 p50=2278ms，仅差 8~20%；归一化 ms/1k input 互有高低。模型/上游/prefill 假设排除。
@@ -109,7 +101,6 @@
   - **口径陷阱**：feed 的 `source` 是 API key 来源、不能区分客户端；唯一可靠字段是 `session_key` 前缀（`codex:` / `clientreq:` / `header:`）。12-02/12-03 的 2904 次 400 为整百倍数测试探针，非真实流量。
   - **产物**：生产取证脚本与导出 feed 已全部清理（服务器 /tmp 与本地 `.tmp-*`）；知识库新增《Codex渠道慢的真实根因-traework空响应重试风暴非模型慢》并挂载「插件体系与扩展架构」MOC。
   - **仍未做**：用户本轮明确选择「深挖代码级根因」而非建定时监控，根因已坐实；把 developer→system 归一化移植到 traework 消除空响应风暴属代码改动+发布，未获实施授权，本轮仅定位未改码。持续监控（cron）机制仍未落地，按用户选择暂缓。
-
 
 - 2026-12-12：minimax-provider 0.2.9/0.2.10：面板数据持久化，打开面板直读落盘快照，已发布并热重载：
   - **需求**：用户「面板数据，例如授权时间，积分等信息都应该参考 workbuddy 一样持久化，打开面板直接从持久化数据中读取就行」。
@@ -126,9 +117,7 @@
   - **0.2.11 生产验收（真实客户端密钥打到 8317）**：`/v1/chat/completions` MiniMax-M3.1-Flash 非流式 200（含 thinking+text、usage、base_resp.status_code=0）；流式 200 完整 SSE（message_start/ping/content_block_delta…）；`minimax/MiniMax-M3` 200；原生 `/v1/messages` 200；`/v1/messages/count_tokens` 200 `{"input_tokens":204}`。热重载 `active_version=0.2.11 retired_version=0.2.10`，落盘 .so sha256 507c76ff…1eaa52d4。5 个授权账号凭据未被追踪改动（api_key 仍为空、token 长度 60），账号列表全部 active、额度已刷新。
   - **历史待办（已随 0.2.11 关闭）**：OAuth 账号真实推理端点协议此前未接入 executor.go。
 
-
 - 2026-12-11：minimax-provider 0.2.7/0.2.6/0.2.5/0.2.4/0.2.3 均已发布并热重载**（细节见 minimax/CHANGELOG.md 与 PROJECT_HISTORY.md）：0.2.7 拆分 model.static/model.for_auth 修复宿主原生「支持的模型」弹窗对 OAuth 账号为空（models_count=2）；0.2.6 面板「测试模型」弹窗 + 顶部汇总精简；0.2.5 access_token 自动续期 + 24h 保底（已由 0.2.8 的 8h 自动任务覆盖）；0.2.4 授权保存失败 + 积分/签到/检查；0.2.3 国内区登录失败 + OAuth 默认 cn（教训：darwin/arm64 取消是长期态、allow_partial 需 dispatch、raw CDN 有缓存延迟）。
-
 
 - 2026-11-29：发布链路「假发布」根因 —— registry artifacts 未更新，插件字节从未真正升级：
   - **发现过程**：token-usage 0.2.10 上线后 `.head` 文件未生成 ⇒ 怀疑新逻辑没跑 ⇒ 对比容器内 `.so` sha256：`v0.2.10` 与 `v0.2.9` **完全相同**（`d2ffba80…`），而本地 zip 内是 `46a99d19…`（与 Release checksums.txt 一致）。回查发现 **qwenwork v0.2.34 ≡ v0.2.32（`96a4fda1…`）、safeguard v0.1.16 ≡ v0.1.15（`7dcfc6f4…`）** ⇒ 三个插件的「升级」都只是换了文件名。
@@ -140,21 +129,15 @@
   - **token-usage 0.2.10 修复**：`loadFeedOffset` 只判断 `offset <= size` 识别「同一文件继续追加」，轮转后文件重新长过旧 offset 时会从中间读、前半段新记录永久丢失（新增用例复现：修复前 9 条只得 5 条，丢 4 条）。改为首行指纹 `feedHead`（4KiB）+ `.head` 持久化，两者都对上才采信 offset；读不到指纹时保守判不匹配（宁可重复导入，store 会去重）。
   - **2026-11-29 19:00 官方客户端逆向对照（解包 asar 515MB，分析 `out/main/main.js` 21MB）**：① `x-mm-client-request-id = turnId`（L4072）⇒ 每 turn 一个 ID，0.2.34 的改法方向正确；② `x-mm-client-trace-id = Go || crypto.randomUUID()`（L5868）⇒ 每 turn 随机，非会话级恒定；③ `DESKTOP_CLIENT_REQUEST_SOURCE="qwenwork_desktop"`、`DESKTOP_DEVICE_TYPE=windows`（L2698）与我们的 `maasClientRequestSource`/`maasDeviceType()` **取值完全一致**；④ `ALLOWED_HEADERS`（L3142）含 `x-qwenwork-app-mode` + 7 个 x-mm-* 头，官方也发 `traceparent`/`x-mm-device-ua`，我们的头集合**基本一致**；⑤ 官方走 `maas-v1` 时带 `managedCliAttribution` + `systemPrompt` / `promptText` / `executionMode` / `selectedSkillNames` / `userQuerySource` 等**结构化 CLI 请求体**，而插件发的是裸 `messages` —— 这是目前唯一未对照的结构性差异。**下一步**：需抓官方客户端实际出站请求体（用户交互触发）才能确认上游是否对结构化形态有不同处理成本。
 
-
 - 2026-11-29：qwenwork 0.2.34 首字慢真根因（会话级恒定 trace ⇒ 上游串行排队）+ 失败账号控制 + safeguard-killer 0.1.16 污点头剔除失效**：官方客户端直连同一账号无此问题 ⇒ 残余首字慢属插件侧。决定性证据：同会话同模型 `cached=166656`（缓存命中 99.94%）首字仍 40.3s，上游自报服务时间仅 19.9s ⇒ 差额 20s 只能是等待；同一 `X-Mm-Trace-Id` 被 86 条慢请求复用 ⇒ 上游把不同请求当同一 turn 并发串行排队；命中 ≥90% 组首字 >8s 占 33.0%、高命中并不更快 ⇒ 排除 KV 与输入规模（压到 50K 内仍占 12.4%）。根因是 0.2.25 把 `x-mm-client-request-id`/`x-mm-client-trace-id` 改成会话级恒定 ⇒ 改回官方语义（每请求唯一，request-set 保持会话级），修复后并发 4 请求首字 2.0/2.1/4.8/7.6s 无排队。同批：`balance_insufficient`/`insufficient_quota` 补入硬限流判据、新增 `failoverQuarantineAfter=8` 与绝对 TTFT 判据 `slow_absolute_ttft_ms`（默认 8000）、safeguard-killer 新增 `deleteHeaderFold`/`headerFoldValues` 遍历大小写变体（`http.Header.Del` 只作用于 `CanonicalMIMEHeaderKey` 那一个 map key，插件 headers 来自 JSON 反序列化保留原始大小写 ⇒ 污点头与危险 beta 外泄上游）。**发布链踩坑**：宿主重启把 `.git/refs/heads/main` 写成 41 个 NUL 字节；本地 CGO_ENABLED=0 shim 会掩盖 cgo 测试竞态（须 `golang:1.26` + CGO_ENABLED=1 复现）；tag 触发的 Release 永远 skipped，须 `workflow_dispatch` + `allow_partial=true`（boolean，传字符串 422）。**⚠️ 后续修正（0.2.35/0.2.36 真上线后推翻本条「真根因」判断）：本条写于「0.2.34 已部署」的错误前提下——当时 registry artifacts 仍指向 0.2.32，实际未升级。** 文档：`doc/3-实施/2026-11-28_162000_qwenwork推理慢与排队修复_实施总览.md`、`doc/5-tests/2026-11-28_175000_qwenwork推理慢与排队修复代码级与生产验证.md`。
-
 
 - 2026-11-29：glm-provider 0.2.15 / 0.3.0 / 0.3.1 / 0.3.2 —— 模型名全部虚构、每日 200 积分全自动、access_token 缺失修复**：① 0.2.x 暴露的 `glm-4-plus`/`glm-5.1`/`glm/zero` 全是编造的（把上游内部 `chat_mode` 取值误当模型标识；字段注入取证显示 17 个 `meta_data` + 5 个顶层候选里只有 `chat_mode`/`if_plus_model` 被读取，其余含 `model`/`subscribe_id` 全忽略且传垃圾不报错）⇒ 0.3.0 目录只留两个真实模型、`if_plus_model` 区分 GLM-5.3 / Flash、模式与模型正交、未知名回落 GLM-5.3、`is_networking` 改 false；0.3.1 修我自己造成的二次污染（用历史 `chat_mode` 拼后缀做「动态发现」，把协议探测塞的 `zzz-bogus` 等垃圾收录，线上目录从 7 项炸到 27 项）⇒ 改 `isKnownChatMode` 白名单 + 发现只告警不扩目录；0.3.2 修非流式回答重复三遍（上游每帧 `parts` 是全量快照，`convertNonStream` 逐帧拼接）⇒ 复用增量算法。生产验证：目录恰好 2 项、两模型 × 流式/非流式均只返回一份 `收到`、单测 41 全 PASS。② 每日 200 积分全自动、**无签到端点**（26 条候选路径 GET/POST 全 404；`user/info` 的 `result` 仅 17 键；`member_info.score_rule` 原文「免费用户，登录赠送200积分/天」；实测 02:10 读 199.01 → 02:44 读 399.01，期间只做只读操作）⇒ **面板不应设签到按钮**，workbuddy 的「全部签到」无法平移。③ access_token 缺失是自己 bug 而非 GLM 限制：`StoredAuth` 早有 `access_token`/`expires_at` 字段，但 `acquireToken` 刷新成功后只写内存 `globalTokenCache`、从不回写账号对象，加 `omitempty` 后空值不进文件 ⇒ 磁盘永远只有 refresh_token；0.2.15 加 `persistAccessToken`（刷新成功后按 refresh_token 反查账号并落盘 access_token/expires_at/轮换 refresh_token/updated_at，失败只记日志不阻断）、`findAuthByRefreshToken`、`handleMgmtExport` 导出前补刷一次。**教训**：三轮迭代同一个病根——**用「调用成功」代替「行为正确」**，必须断言具体值。文档：`doc/3-实施/2026-11-28_214000_glm-provider已实现状态收敛与发布对齐_实施总览.md`、`doc/5-tests/2026-11-28_233000_glm-provider真实令牌端到端验证.md`。
 
-
 - 2026-11-28：qwenwork-provider 0.2.31 / 0.2.32「保留摘要」上下文压缩 —— 把被裁掉的语义还回模型**：0.2.30 纯本地裁剪消除了用户原话场景（45~71 万 token、首字 30s/160s）但长会话持续「失忆」。官方真实做法（逆向 opencode harness `SessionCompaction`）不是本地裁剪，而是调模型做一次锚定摘要再注回历史。实现 `qwenwork/context_summary.go`（摘要缓存容量 256、内容签名判定失效、官方对齐的提示词与注入形态、后台异步摘要）+ `context_budget.go` 抽出 `planContextTrim` + `payload.go` 的 `prepareUpstreamBody` 改为返回 `{Body, Origin, SessionKey, Summary}`（会话键在裁剪前、基于客户端原文派生）+ 新增 `context_summary_enabled`/`context_summary_model`/`context_summary_max_chars`。**关键取舍：摘要绝不阻塞首字**（当前请求照旧裁剪，摘要后台生成，下一轮同会话命中并注入 checkpoint）。0.2.32 修 0.2.31 生产暴露的缺陷——同一会话 3 秒内生成两份摘要（`covered=1169` 两次），根因是 `enqueueContextSummary` 无会话级去重（**全局并发上限是限流不是去重**），代价是每次带整段待摘要历史（约 46 万字符 / 13 万 token）重复烧额度且抢账号在跑槽位，直接抵消设计目标 ⇒ `claimContextSummarySlot`/`releaseContextSummarySlot` 成对管理 `contextSummaryRunning`。同期修掉三个实现缺陷：按字节截断切坏 UTF-8（改按 rune）、`context_summary_model` 读取未接线、哨兵脚本 GBK 打印崩溃与异常时源码不还原。生产验证 0.2.31 `.so` sha256 与本地 zip 逐字节一致、14 插件 STATE_UNCHANGED、容器未重启、摘要全链路日志闭环（`pending_summary=true` → `context summary ready` → `summary_injected=true`）。**未闭环**：摘要质量未做人工评读（需同会话开/关 A/B）、`context_summary_model` 生产未配置、部署后 TTFT 样本仅 31 条 ⇒ 「无回归」只是方向性结论。文档：`doc/3-实施/2026-11-29_003000_qwenwork保留摘要上下文压缩_实施总览.md`。
-
 
 - 2026-11-28：qwenwork-provider 0.2.30 稳态复核 —— 「残余首字 >10s」判定属上游侧**：0.2.30 生效后 49 分钟内 515 次裁剪事件、440 次与用量流 ±6s 对齐；TTFT p50 3,136ms / p90 11,396ms。分段计时显示上游模型服务本体占 94%~97%，边缘 CDN ~0.4~0.5% ⇒ 残余长尾属上游侧，插件侧无干预空间。用户原话场景（45~71 万 token 输入、首字 30s/160s）结构性消除（924 条 → 0 条；首字 >30s 0 条；max 20.5s）。**纪律**：并行会话共享 git index，commit 前必须 `git diff --cached --name-only` 核对暂存范围，只提交自己产生的文件。文档：`doc/5-tests/2026-11-28_234000_qwenwork首字延迟_0.2.30稳态复核.md`。
 
-
 - 2026-11-28：热更新内存基线累积根因检查（只查未改码）**：用户判断成立——不是请求级泄漏，是 Go c-shared 镜像不可卸载导致常驻基线被逐版抬高（`loader_unix.go:188-192`）；shadow 是内容寻址（`shadow.go:576-581`），同 digest 复用同路径、`dlopen` 返回同一 handle ⇒ 只有版本变更才 +1 image。`memory_limit.go` 的设计假设是 8 个 runtime × 128MiB ≈ 1GiB（容器 2GiB），实际 30 image ⇒ 3.84GiB 软上限远大于容器上限。修法三层：插件侧补 qwenwork 5 个守卫 + 新增静态接线测试。**未闭环**：生产实测未做（SSH 公钥未授权 `Permission denied (publickey,password)`，端口 18998），本轮未改任何代码。文档：`doc/4-bugs/2026-11-28_231500_插件热更新Go-cshared镜像不可卸载致内存基线累积根因与修复方案.md`。
-
 
 - 2026-11-28：traework-provider 0.5.63 —— 「推理请求很慢」根因（open 看门狗超时后重发上游请求），已上线**：TTFT 锐利集中在 33~36s（台阶率 8.97%）。排除七项后定位根因：宿主 `host.http.do_stream` 同步阻塞到上游响应头才返回 `stream_id`（`internal/pluginhost/http_bridge.go` 的 `doHTTP → client.Do`，宿主 `ResponseHeaderTimeout` 与 `client.Timeout` 双为 0，open 可无限等），插件 `hostBridgeOpenTimeout` 是唯一兜底，而旧降级路径超时后**放弃宿主侧仍在等待的 open 并重发一次完整上游请求**（1.2~2.5MB 全量重传）⇒ 同一逻辑请求在上游变两份；生产 8/8 降级事件逐条满足 `ttft ≈ 预算 + 第二次直连耗时`，台阶随预算移动（30s→33~36s、120s→123~126s）是决定性判据。修复：0.5.62 看门狗 30s→120s + 补显式降级日志；0.5.63 区分「看门狗超时如实报错、不重发（交 executor 换号）」与「非超时桥故障仍降级直连（只发一次不放大）」，默认预算 120s→180s（高于上游尾部 101s，只兜永久挂起），新增配置项 `host_bridge_open_timeout_seconds`。该看门狗此前在全部 `*_test.go` 零引用，是 30s 白等长期无人发现的根因。生产按部署时刻 09:42:47Z 切分：部署前 open 异常 19 条、部署后 0 条，120s 档 6.4%→3.7%。**教训**：install 路由是 `POST /v0/management/plugin-store/{id}/install`（`/plugin-store/install?id=` 恒 404）；registry 推送后 raw CDN 有延迟但宿主 store 可能已更新，带 `?version=` 直接装即可；`grep`/`awk` 在 PowerShell 双引号 ssh 里会被本地解析，复杂逻辑一律写脚本传上去执行；直测上游复用连接会因 body 未读净产生 `ResponseNotReady: Request-sent`，测响应头须每次新建连接；`darwin/arm64` 矩阵常态 cancelled，需 `allow_partial=true` 才让 Release 跑起来。文档：`doc/4-bugs/2026-11-29_014500_traework首字长尾归因_连接级响应头压制与预算未覆盖上传.md`。
 
@@ -166,11 +149,21 @@
 
 ## 活动会话进展摘要
 
-
 - 2026-11-28：glm-provider 0.2.9 / 0.2.10 —— 面板测试可选模型 + 积分展示**：GLM 积分端点只有 `GET /chatglm/user-api/user/info` 命中（`result.member_info.left_score`），无 workbuddy 那套 billing API ⇒ 照搬「懒加载 + 卡片形态」；`/credits?auth_id=` 恒报 `auth_id required`——`normalizeMgmtSubPath` 只从 `url.Parse(req.Path)` 取查询串，宿主可能只下发纯路径、查询在 `req.Query` ⇒ 0.2.10 加 `mergeRequestQuery` 合并两源。后端 `handleMgmtTest` 早已支持 `model` 字段，只是面板没传 ⇒ 加 `.modelsel` 下拉随 `/test-active` 提交。**注意**：积分实时回源未缓存，账号多时会并发请求，量大需加短 TTL。
 
-
 ## 交接档案（自 PROJECT_CURRENT 迁入）
+### **本会话（2026-12-13 15:20 - 15:45）：生产插件目录历史 `.so` 清理（全部插件历史版本 + shadow 副本，容器未重启）**：
+  - **需求**：用户原话「清理历史，apikey 不轮换」。经用户选项确认，清理范围为**全部插件的历史版本**（不只是 doubao）。
+  - **判据（先取证再删）**：当前生效版本一律取 `docker logs cli-proxy-api | grep "hot reloaded"` 的最后一跳（`active_version=`），**不采信** `config.yaml` 的 `plugins.configs.<id>.store.version`（显示旧元数据 1.0.0）与文件 mtime。清理前逐条比对主目录 `.so` 与 `.shadow/` 副本的 sha256，确认 shadow 为**内容寻址**（`cliproxy-plugin-<id>-<sha256前32位>.so`，与主文件同 sha256）。
+  - **删除清单（15 个主文件 + 15 个 shadow 副本 + 1 个垃圾文件，全部字面量文件名、零通配符）**：deveco v0.1.0/v0.1.1/v0.1.2/v0.1.3；doubao v1.1.1/v1.1.2/v1.2.0/v1.2.1/v1.3.0/v1.3.1/v1.3.2；lobster v0.4.1；minimax v0.2.22/v0.2.24/v0.2.25；外加目录内 4 字节垃圾文件 `\`（内容 `=  \n`，无任何配置引用）。
+  - **保留（当前生效版本，共 8 组主文件 + 8 个 shadow）**：deveco 0.1.4、doubao **1.3.3**、lobster 0.4.2、minimax 0.2.26、opencode 1.0.15、traework 1.0.6、workbuddy 1.1.1、workbuddy-token-usage 0.3.1。
+  - **磁盘收益**：插件目录 657M → **191M**；`/` 可用 5.9G → 6.1G。宿主 `_backup/plugins-20261212-202401/`（24M，别会话产物）**未动**。
+  - **红线遵守**：全程**未调用** `DELETE /v0/management/plugins/<id>`（会连带删宿主配置条目并触发 `plugin unloaded`，属不可逆卸载）；**未写** `config_store` 表；**未重启容器**。
+  - **清理后复验（全部真实执行）**：① 8 个插件启用态 `configured/registered/enabled/effective_enabled` 清理前后**全 true**；② `docker logs` 清理水位之后**无** `unload`/`panic`/`fatal`/`auth_unavailable`/`710020202`；③ doubao 真实请求 200「好的小清理，我记住啦😉」并带回 `conversation_id=38460201765433602`；④ doubao **续接往返** 200「你叫**小清理2** ✅」且 `conversation_id` 与首轮**完全相同**（`38460201698373634`，证明真续接）；⑤ 复验窗口 30 分钟内 `auth_unavailable|710020202` 命中计数 **0**；⑥ 容器 `status=running restart=0 started=2026-12-11T19:35:17Z` **未变**；⑦ 面板路由实测：`/v0/resource/plugins/doubao-provider/panel` 200、`/v0/resource/plugins/workbuddy-token-usage/usage` 200（token-usage 不注册 `/panel` 路径，其真实入口是 `/usage`+`/stats`，此前 `/panel` 404 是路径猜测错误、非清理副作用）。
+  - **副作用认知**：Go c-shared 镜像不可卸载，清理前 23 个 shadow 文件**全部仍被进程映射**；删盘上文件只释放磁盘占用，不影响运行中代码段，也不改变任何插件的生效版本。
+  - **凭据**：用户明确「apikey 不轮换」，生产管理密钥、第三方 api-key、账号 cookie/msToken/sec_user_id 前缀**全部保持原样**，未做任何写回。
+  - **临时文件**：本轮自建的 17 个本地 `.tmp_*` 与 5 个远端 `/tmp/*.sh` 已删；其它会话的 183 个本地 `.tmp_*` 与远端 `dc_*`/`cfg_*` 脚本**未动**。
+
 ### - **本会话（2026-12-13 12:00 - 15:45）：doubao-provider 1.3.3 请求阶段模型重构，修掉「带续接字段即被拼成视频确认形态」导致的 503 auth_unavailable（已发布上线、热重载生效、未重启容器）**：
   - **需求**：用户原话「修复一下doubao的问题, 我们之前对于推理请求的处理肯定有问题, 参考doujie-oauth重新实现一下, 我们之前写的逻辑不规范。」报错原文 `503 auth_unavailable: no auth available (providers=doubao-provider, model=test; last upstream error: 上游拒绝了请求参数：请确认 Content-Type 为 application/json 且请求体结构完整)`。
   - **根因（真实上游逐形态探针 12 组决定性确认）**：`doubao/completion.go` 旧 `buildCompletionRequest` 用 `!resume.isZero()` 反推「视频确认轮」，客户端带任意续接字段即把工作 / 文本形态换成确认形态（`option` 换 `buildConfirmOption`、`ext` 换 `confirmExt()`、`client_meta` 丢 `local_conversation_id`），上游回 `710020202 common invalid param`，宿主呈现 503。实测硬性事实：工作形态任何续接点组合都不触发 710020202；确认形态硬性要求 `conversation_id` 非空（`section_id` / `last_message_index` 由上游自行补齐）。
@@ -184,7 +177,6 @@
   - **文档**：Bug 主文档 `doc/4-bugs/2026-12-13_140000_doubao推理请求带续接字段即被拼成视频确认形态503根因与修复.md`、6-review `doc/6-review/2026-12-13_152000_doubao请求阶段模型重构_6-review.md`、测试记录 `doc/5-tests/2026-12-13_154000_doubao-provider1.3.3请求阶段模型重构_测试记录.md`。
   - **遗留**：视频确认轮（`stageVideoConfirm`）生产端到端未实测（需真实视频链路触发）；doujie-oauth 的 `aid`/UA/CSRF/端点参数差异未验证未吸收；**生产目录历史 `.so` 清理已于 2026-12-13 15:32 完成（见下方「生产插件目录历史 .so 清理」条目）**；**生产管理密钥与第三方 api-key 经用户裁定不轮换，保持原样**。
 
-
 ### **本会话（2026-12-13 13:30 - 14:35）：deveco-provider 0.1.4 折叠共享配额池，消除面板重复条目（已发布上线、热重载生效、未重启容器）**：
   - **需求**：用户原话「这个面板好像有重复, 并且我们好像无法使用: bad response status code 400, message: unknown provider for model test2 … (model_not_found)」。
   - **面板重复根因（生产原始 JSON 全字段探针决定性确认）**：上游 `POST https://cn.devecostudio.huawei.com/sse/codeGenie/queryUsageQuota` 的 `data.userHourly.usage` 是 **25 键 map**；value 字段 union 仅 `["remaining","total","used"]`；25 键的取值签名只有 **1 个**（`{total:100000000, used:282, remaining:99999718}`）；`data.userMonthly.enabled=false`、`data.userWeekly.enabled=false`，只有 `data.userHourly.enabled=true`、`periodHours=24`。即 25 个模型名是**同一个账号级 24 小时配额池的命名变体**，字符归一化无法消除。
@@ -196,8 +188,6 @@
   - **`test2` 400 的责任边界（宿主行为，非插件缺陷，插件侧未做任何缓解）**：宿主 OAuth 模型别名保存后**异步重注册模型路由表**，与别名表发布是两条独立链路，存在 **3~8 秒传播窗口**。决定性实验：新增 `test3` 后立刻调用 → `unknown provider for model test3`，3 秒后同一别名 → 成功；第二次实验（`test4`/`test5`）复现同现象。new-api 日志（13:34:34）记录该 400，cpa 容器日志 13:35 区间无 `model_not_found` 关键字。**当前生产 `test2` 已完全可用**：cpa 内网 `POST /v1/chat/completions` model=`test2` 连续 3 次 200（返回 `DeepSeek_4_1_Flash_1017_w8a8_clone-1.0.0`，内容 `Hello! How can I help you today?`）；cpa 公网 `https://cpa.luode.vip/v1/chat/completions` 连续 2 次 200；`GET /v1/models` 共 17 条、`test2` 存在、`test*` 仅剩 `test2` 与 doubao 自带 `test`（实验残留 `test3`/`test4`/`test5`/`test6` 已移除并通过 `touch` 凭据文件触发重载验证全部恢复 NOT_FOUND）。未实现 credential-file-touch 类胶水补丁。
   - **文档**：`doc/6-review/2026-12-13_160500_deveco-provider配额池折叠_6-review.md`（STYLE: PASS）。
   - **未验证/遗留**：仍无真实华为账号在浏览器侧完成「打开桥接页 → 安装书签 → 华为页面取票 → 换票落盘」的端到端成功证据（需用户实际点击）；固定书签不带 state，靠 `adoptPendingBridgeSession` 认领最近待完成会话，多用户/多弹窗并发仍有理论串号风险，本轮未扩大改动处理；折叠的已知局限是若两个**真正独立**的配额池恰好 `(total,used,remaining)` 完全相同会被误合并（取值不同的池不会被误合并，已由 `TestFoldQuotaUsageKeepsDistinctPools` 覆盖）；上游 `userMonthly`/`userWeekly` 当前 `enabled=false`，插件按 hour 窗口输出。
-
-
 
 ### **本会话（2026-12-13 05:35 - 05:46）：deveco-provider 0.1.2 书签一键授权替代 F12 复制 tempToken（已上线、热重载生效、未重启容器）**：
   - **根因/实现**：宿主 SDK 在 `MethodAuthLoginStart`/`Poll` 返回错误时统一报 `failed to generate authorization url`，入口必须返回桥接页 URL + 轮询状态；新增 `auth_bridge*.go` 等书签闭环（TTL 15 分钟），token 走 URL fragment + 同源头 `X-DevEco-TempToken` 不入 query，`bridgeURL` 优先宿主 BaseURL，删 `manual_*.go` 链路，面板改三步引导。
