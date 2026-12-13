@@ -9,8 +9,9 @@
 // keeps working without a manual storage.json re-import.
 //
 // Design:
-//   - Runs every 4 hours (keepaliveHours: 0,4,8,12,16,20), checking
-//     each auth whose ExpiredAt is within keepaliveLeadWindow (24h) or past.
+//   - Runs on an hourly check point (keepaliveCheckInterval = 1h), checking
+//     each auth that is due: expired / within keepaliveLeadWindow (24h) /
+//     last successful refresh older than keepaliveRefreshThreshold().
 //   - POST {host}/cloudide/api/v3/trae/oauth/ExchangeToken with the stored
 //     refresh token via the host HTTP bridge (host.http.do).
 //   - On success the runtime fields (token/refreshToken/expiredAt/
@@ -45,8 +46,8 @@ var keepaliveHours = []int{0, 4, 8, 12, 16, 20}
 // token expires within this window (or already expired) gets refreshed.
 const keepaliveLeadWindow = 24 * time.Hour
 
-// defaultKeepaliveActiveInterval 是「主动续期」的最长间隔：距上次成功续期满
-// 这个时长就触发一次续期，不等 access token 临期。
+// defaultKeepaliveActiveInterval 是「主动续期」承诺的最大实际间隔：距上次
+// 成功续期满这个时长就触发一次续期，不等 access token 临期。
 //
 // 为什么不能只看「到期前 24h 才刷」：那种口径下账号在两次到期之间可能几十天
 // 都不产生任何续期动作，临期那一轮若没跑成或续期失败，token 就带着过期凭据
@@ -54,6 +55,24 @@ const keepaliveLeadWindow = 24 * time.Hour
 // 24h 窗口内的唯一机会直接消失。改成「至少每 8 小时主动续一次 + 到期前 24h
 // 临期兜底」后，窗口内恒有 2~3 次机会。
 const defaultKeepaliveActiveInterval = 8 * time.Hour
+
+// maxKeepaliveActiveInterval 是主动续期间隔的硬上限。
+//
+// 用户口径是「每 8 小时至少主动续一次」，这是上限而不是目标值：配置调大只能
+// 让续期更稀疏，不能突破 8 小时这条红线。超过上限的取值一律夹到 8 小时，
+// 并由 /keepalive/status 暴露 requested 与 effective 两个值以便运维核对。
+// 最近修改时间：2026-12-14 02:10:00；改动原因：新增，防止配置把间隔调出 8h 红线。
+const maxKeepaliveActiveInterval = 8 * time.Hour
+
+// keepaliveCheckInterval 是续期判定的检查粒度（判定点之间的最大间隔）。
+//
+// 为什么判定粒度必须比承诺间隔细：判定是离散采样，只有当「阈值 + 采样间隔」
+// 不超过承诺间隔时，实际刷新间隔才真的落在承诺范围内。上一版把阈值设成 8h、
+// 判定点设成 4h 一档，实际间隔因此落在 (8h, 12h]，生产实测 11.4h，直接违反
+// 「每 8 小时至少主动续一次」。改成「每小时判定一次 + 阈值 = 承诺间隔 − 1h」后，
+// 实际间隔稳定落在 [7h, 8h]。
+// 最近修改时间：2026-12-14 02:10:00；改动原因：新增，消除实际间隔超标的根因。
+const keepaliveCheckInterval = 1 * time.Hour
 
 // keepaliveAuto gates the daily refresh. Default true; configurable via
 // plugin config key "token_keepalive" (config_yaml line "token_keepalive: false").
@@ -74,9 +93,12 @@ func keepaliveEnabled() bool {
 	return keepaliveAuto
 }
 
-// keepaliveActiveInterval 返回当前生效的主动续期间隔。
-// [返回] 主动续期间隔；配置为非正数时回落到 defaultKeepaliveActiveInterval。
-// 最近修改时间：2026-12-14 00:15:00；改动原因：新增，支持按小时配置主动续期节奏。
+// keepaliveActiveInterval 返回当前生效的主动续期「承诺间隔」。
+//
+// 这是用户口径「每 N 小时至少主动续一次」里的 N，返回值恒不超过
+// maxKeepaliveActiveInterval（8h）：配置调大只会被夹到 8h，不会突破红线。
+// [返回] 承诺的主动续期间隔。
+// 最近修改时间：2026-12-14 02:15:00；改动原因：新增，把配置夹到 8h 红线内。
 func keepaliveActiveInterval() time.Duration {
 	keepaliveIntervalMu.RLock()
 	hours := keepaliveIntervalHours
@@ -84,7 +106,41 @@ func keepaliveActiveInterval() time.Duration {
 	if hours <= 0 {
 		return defaultKeepaliveActiveInterval
 	}
+	d := time.Duration(hours) * time.Hour
+	if d > maxKeepaliveActiveInterval {
+		return maxKeepaliveActiveInterval
+	}
+	return d
+}
+
+// keepaliveRequestedInterval 返回配置里请求的间隔（未夹取），供
+// /keepalive/status 暴露 requested 值：运维要能看到「我填了 24，实际生效 8」。
+// [返回] 请求的间隔；未配置时返回缺省值。
+// 最近修改时间：2026-12-14 02:15:00；改动原因：新增，供状态接口暴露配置原值。
+func keepaliveRequestedInterval() time.Duration {
+	keepaliveIntervalMu.RLock()
+	hours := keepaliveIntervalHours
+	keepaliveIntervalMu.RUnlock()
+	if hours <= 0 {
+		return defaultKeepaliveActiveInterval
+	}
 	return time.Duration(hours) * time.Hour
+}
+
+// keepaliveRefreshThreshold 返回主动续期的触发阈值。
+//
+// 阈值 = 承诺间隔 − 判定粒度：判定点每 keepaliveCheckInterval 一次，所以从
+// 「满阈值」到「下一次判定点」最多再等一个判定粒度，实际刷新间隔因此落在
+// [承诺间隔 − 判定粒度, 承诺间隔] 区间内。承诺 8h ⇒ 实际间隔 [7h, 8h]。
+// 阈值不会低于 1 分钟，避免极端配置下退化成每分钟刷一次。
+// [返回] 主动续期触发阈值。
+// 最近修改时间：2026-12-14 02:15:00；改动原因：新增，消除「阈值+采样间隔」超标的根因。
+func keepaliveRefreshThreshold() time.Duration {
+	d := keepaliveActiveInterval() - keepaliveCheckInterval
+	if d < time.Minute {
+		return time.Minute
+	}
+	return d
 }
 
 // setKeepaliveIntervalHours 设置主动续期间隔（小时）。非正数表示回落缺省值。
@@ -131,13 +187,23 @@ func tokenExpiry(expiredAt string) (time.Time, bool) {
 //
 // 三条命中任一即续期：
 //  1. access token 已过期，或将在 keepaliveLeadWindow（24h）内过期 —— 临期兜底；
-//  2. 距上次成功续期满 keepaliveActiveInterval（默认 8h）—— 主动续期，消除
+//  2. 距上次成功续期满 keepaliveRefreshThreshold()（默认 7h）—— 主动续期，消除
 //     「长时间无续期动作、直到临期才第一次刷」的空窗；
 //  3. 从未续期过（refreshedAt 缺失或不可解析）—— 先刷一次建立基准。
 //
 // 到期时间不可解析时按需要续期处理（保守）。
-// 最近修改时间：2026-12-14 00:20:00；改动原因：新增主动续期判定。
+// 最近修改时间：2026-12-14 02:20:00；改动原因：改用「承诺间隔−判定粒度」的阈值，
+// 使实际刷新间隔稳定落在 [7h, 8h]，修掉上一版实际间隔可达 12h 的缺陷。
 func needsKeepalive(sa *traeAuth) bool {
+	return needsKeepaliveAt(sa, time.Now())
+}
+
+// needsKeepaliveAt 是 needsKeepalive 的时间参数化版本，供单测枚举
+// 「判定点偏移 + 抖动」下的实际间隔上界。
+// [参数] sa：账号凭据；now：判定时刻。
+// [返回] true 表示本轮需要续期。
+// 最近修改时间：2026-12-14 02:20:00；改动原因：新增，可测的时间参数化入口。
+func needsKeepaliveAt(sa *traeAuth, now time.Time) bool {
 	if sa == nil {
 		return false
 	}
@@ -145,14 +211,14 @@ func needsKeepalive(sa *traeAuth) bool {
 	if !ok {
 		return true // unparseable expiry: refresh to be safe
 	}
-	if time.Now().Add(keepaliveLeadWindow).After(exp) {
+	if now.Add(keepaliveLeadWindow).After(exp) {
 		return true // already expired or expiring within the lead window
 	}
 	last, ok := tokenExpiry(sa.RefreshedAt)
 	if !ok {
 		return true // never refreshed: refresh once to establish the baseline
 	}
-	return time.Since(last) >= keepaliveActiveInterval()
+	return now.Sub(last) >= keepaliveRefreshThreshold()
 }
 
 // Test seam: keepaliveExchange routes its upstream call through this var so
@@ -616,10 +682,15 @@ func getLastKeepalive() *keepaliveSummary {
 // runTokenKeepalive refreshes every traework auth that needs it. Returns the
 // summary. Manual runs ignore the token_keepalive toggle — the toggle gates
 // only the scheduled auto-run.
-func runTokenKeepalive() *keepaliveSummary {
+//
+// force=true 时忽略「是否到期」判定，强制刷新全部账号：手动「保号刷新」就是
+// 这个语义。上一版手动路径复用了同一条判定链路，手动点下去会被
+// 「not due for refresh yet」全部跳过，等于按钮无效。
+// 最近修改时间：2026-12-14 02:40:00；改动原因：新增，区分定时轮与手动全量刷新。
+func runTokenKeepalive(force bool) *keepaliveSummary {
 	sum := &keepaliveSummary{When: time.Now()}
 	resetRetryBudgetsIfNewDay(time.Now())
-	files, err := hostAuthList()
+	files, err := hostAuthListFn()
 	if err != nil {
 		sum.Results = append(sum.Results, keepaliveRow{Status: "error", Detail: err.Error()})
 		recordKeepalive(sum)
@@ -636,10 +707,10 @@ func runTokenKeepalive() *keepaliveSummary {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			row := keepaliveRow{AuthIndex: f.AuthIndex}
-			if sa, err := hostAuthGet(f.AuthIndex); err == nil {
+			if sa, err := hostAuthGetFn(f.AuthIndex); err == nil {
 				row.Nickname = sa.Nickname
-				if !needsKeepalive(sa) {
-					// 未到续期时间：定时轮不刷。手动「保号刷新」走独立路径，仍可强制刷新。
+				if !force && !needsKeepalive(sa) {
+					// 未到续期时间：定时轮不刷。手动「保号刷新」走 force 路径，强制刷新。
 					row.Status = "skipped"
 					row.Detail = "not due for refresh yet"
 					mu.Lock()
@@ -672,7 +743,8 @@ func handleKeepaliveNow(req pluginapi.ManagementRequest) map[string]any {
 	_ = json.Unmarshal(req.Body, &body)
 	authIndex := strings.TrimSpace(body.AuthIndex)
 	if authIndex == "" {
-		sum := runTokenKeepalive()
+		// 手动全量刷新：force=true，忽略到期判定，强制刷全部账号。
+		sum := runTokenKeepalive(true)
 		return map[string]any{"when": sum.When, "results": sum.Results}
 	}
 	sa, err := hostAuthGet(authIndex)
@@ -688,25 +760,40 @@ func handleKeepaliveNow(req pluginapi.ManagementRequest) map[string]any {
 }
 
 // handleKeepaliveStatus returns the last scheduled-run summary plus config.
+//
+// 间隔字段的语义：active_interval_hours 是「实际生效的承诺间隔」（恒 ≤ 8），
+// requested_interval_hours 是配置里请求的原值，refresh_threshold_hours 是
+// 内部判定阈值（= 承诺间隔 − 判定粒度）。三者分开暴露，生产才能直接看出
+// 「我填的间隔」是否被夹取、「实际刷新节奏」由哪个阈值驱动。
+// 最近修改时间：2026-12-14 02:45:00；改动原因：新增，暴露可核对的有效间隔。
 func handleKeepaliveStatus() map[string]any {
 	return map[string]any{
-		"enabled":               keepaliveEnabled(),
-		"schedule":              keepaliveHours,
-		"active_interval_hours": int(keepaliveActiveInterval().Hours()),
-		"last_run":              getLastKeepalive(),
+		"enabled": keepaliveEnabled(),
+		// schedule 是**签到节拍**（历史字段，保留兼容），不是续期判定网格。
+		// 续期判定网格见 check_interval_hours（每小时一个检查点）。
+		"schedule":                 keepaliveHours,
+		"check_interval_hours":     int(keepaliveCheckInterval.Hours()),
+		"active_interval_hours":    int(keepaliveActiveInterval().Hours()),
+		"requested_interval_hours": int(keepaliveRequestedInterval().Hours()),
+		"refresh_threshold_hours":  int(keepaliveRefreshThreshold().Hours()),
+		"last_run":                 getLastKeepalive(),
 	}
 }
 
-// shouldRunKeepaliveNow reports whether the current local time is within
-// one hour after any scheduled keepalive hour today.
-func shouldRunKeepaliveNow(now time.Time) bool {
-	for _, h := range keepaliveHours {
-		t := time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, now.Location())
-		if !now.Before(t) && now.Before(t.Add(time.Hour)) {
-			return true
-		}
+// keepaliveCheckHours 是续期判定的检查点小时（本地整点，每小时一个）。
+//
+// 为什么从 4 小时节拍改成每小时判定：判定是离散采样，实际刷新间隔 = 阈值 +
+// 采样间隔。上一版「阈值 8h + 采样 4h」让实际间隔落在 (8h, 12h]（生产实测
+// 11.4h），违反「每 8 小时至少主动续一次」。改成每小时判定后，阈值取
+// 「承诺间隔 − 1h」，实际间隔稳定落在 [7h, 8h]，且续期次数从 6 次/天降到
+// 约 3 次/天，对上游更友好。
+// 最近修改时间：2026-12-14 02:30:00；改动原因：新增，判定粒度改为每小时。
+func keepaliveCheckHours() []int {
+	hours := make([]int, 24)
+	for i := range hours {
+		hours[i] = i
 	}
-	return false
+	return hours
 }
 
 // keepaliveSlot 标识一次调度槽位（本地日期 + 小时）。
@@ -730,14 +817,14 @@ func keepaliveSlotOf(now time.Time) keepaliveSlot {
 
 // keepaliveDueInSlot 判断当前时刻是否要触发一轮续期，并给出本轮应记下的槽位。
 //
-// 两个条件缺一不可：命中调度窗口（整点后一小时），且不在已经跑过的槽位内。
-// 少了第二条，窗口内每分钟 tick 都会重复跑一轮；少了「按小时」的槽位粒度，
-// 六个槽位会退化成每天只跑一轮（早先的实现就是这样）。
+// 两个条件缺一不可：命中检查点窗口（整点后一小时内的检查点小时），且不在
+// 已经跑过的槽位内。少了第二条，窗口内每分钟 tick 都会重复跑一轮；少了
+// 「按小时」的槽位粒度，检查点会退化成每天只跑一轮（早先的实现就是这样）。
 // [参数] now：当前时间；last：已经跑过的槽位。
 // [返回] 本轮应记下的槽位；bool 表示是否需要触发。
-// 最近修改时间：2026-12-14 00:25:00；改动原因：新增，槽位判定抽成可测函数。
+// 最近修改时间：2026-12-14 02:35:00；改动原因：改为按每小时检查点判定。
 func keepaliveDueInSlot(now time.Time, last keepaliveSlot) (keepaliveSlot, bool) {
-	if !shouldRunKeepaliveNow(now) {
+	if !keepaliveCheckDue(now) {
 		return last, false
 	}
 	slot := keepaliveSlotOf(now)
@@ -747,10 +834,25 @@ func keepaliveDueInSlot(now time.Time, last keepaliveSlot) (keepaliveSlot, bool)
 	return slot, true
 }
 
-// keepaliveLoop wakes every minute; when the local clock crosses a scheduled
-// keepalive hour it runs runTokenKeepalive once per slot (0/4/8/12/16/20 各一轮),
-// and every 10 minutes it re-runs refreshes that failed since the last pass
-// (per-account budget: 50 attempts/day, no same-account concurrency).
+// keepaliveCheckDue 判断当前时刻是否落在一个续期检查点内。
+//
+// 检查点 = 每小时整点后的那一小时窗口（与 4 小时节拍网格解耦）。
+// [参数] now：当前时间。
+// [返回] true 表示命中检查点。
+// 最近修改时间：2026-12-14 02:35:00；改动原因：新增，检查点判定抽成可测函数。
+func keepaliveCheckDue(now time.Time) bool {
+	h := now.Hour()
+	for _, c := range keepaliveCheckHours() {
+		if h == c {
+			return true
+		}
+	}
+	return false
+}
+
+// keepaliveLoop wakes every minute; every hourly check point it runs
+// runTokenKeepalive once (force=false，走到期判定），并且每 10 分钟重跑上一轮
+// 失败账号（per-account budget: 50 attempts/day, no same-account concurrency）。
 func keepaliveLoop() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
@@ -768,7 +870,7 @@ func keepaliveLoop() {
 		slot, run := keepaliveDueInSlot(now, lastSlot)
 		if run {
 			lastSlot = slot
-			sum := runTokenKeepalive()
+			sum := runTokenKeepalive(false)
 			refreshed, failed, dead := 0, 0, 0
 			for _, r := range sum.Results {
 				switch r.Status {

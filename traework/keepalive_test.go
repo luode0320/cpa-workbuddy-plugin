@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
 
 // TestNeedsKeepalive covers the refresh decision under the "8h active +
@@ -46,16 +48,18 @@ func TestNeedsKeepalive(t *testing.T) {
 }
 
 // TestNeedsKeepaliveActiveIntervalBoundary locks the active-interval edge:
-// exactly 8h since the last successful refresh must already be due.
+// the threshold is "promised interval minus check granularity" (8h − 1h = 7h),
+// so exactly 7h since the last successful refresh must already be due, and
+// just below it must not be.
 func TestNeedsKeepaliveActiveIntervalBoundary(t *testing.T) {
 	exp := time.Now().Add(7 * 24 * time.Hour).Format(time.RFC3339)
-	edge := &traeAuth{ExpiredAt: exp, RefreshedAt: time.Now().Add(-8 * time.Hour).Format(time.RFC3339)}
+	edge := &traeAuth{ExpiredAt: exp, RefreshedAt: time.Now().Add(-7 * time.Hour).Format(time.RFC3339)}
 	if !needsKeepalive(edge) {
-		t.Fatal("8h since last refresh must be due for refresh")
+		t.Fatal("7h since last refresh must be due for refresh")
 	}
-	just := &traeAuth{ExpiredAt: exp, RefreshedAt: time.Now().Add(-7*time.Hour - 30*time.Minute).Format(time.RFC3339)}
+	just := &traeAuth{ExpiredAt: exp, RefreshedAt: time.Now().Add(-7*time.Hour + 30*time.Minute).Format(time.RFC3339)}
 	if needsKeepalive(just) {
-		t.Fatal("7.5h since last refresh must not be due for refresh")
+		t.Fatal("6.5h since last refresh must not be due for refresh")
 	}
 }
 
@@ -78,7 +82,7 @@ func TestKeepaliveActiveInterval(t *testing.T) {
 
 // TestKeepaliveSlotOf locks the slot identity used by the scheduler: the same
 // hour is one slot (so a 60-minute window runs once), the next hour is a new
-// slot (so all six 4-hour slots run every day instead of one round per day).
+// slot (so the hourly check points all run instead of one round per day).
 func TestKeepaliveSlotOf(t *testing.T) {
 	base := time.Date(2026, 12, 14, 0, 0, 0, 0, time.Local)
 	if keepaliveSlotOf(base) != keepaliveSlotOf(base.Add(30*time.Minute)) {
@@ -90,27 +94,246 @@ func TestKeepaliveSlotOf(t *testing.T) {
 }
 
 // TestKeepaliveDueInSlot locks the scheduler trigger: the first tick of a
-// slot runs, later ticks inside the same slot do not, and the next 4-hour slot
-// runs again. It is the guard against the old "one round per day" behavior
-// (slots collapsed by date) and against re-running every minute.
+// check point runs, later ticks inside the same check point do not, and the
+// next hourly check point runs again. It is the guard against the old "one
+// round per day" behavior (slots collapsed by date) and against re-running
+// every minute.
 func TestKeepaliveDueInSlot(t *testing.T) {
 	base := time.Date(2026, 12, 14, 0, 0, 0, 0, time.Local)
 	slot, run := keepaliveDueInSlot(base, keepaliveSlot{})
 	if !run {
-		t.Fatal("first tick of the 00:00 slot must run")
+		t.Fatal("first tick of the 00:00 check point must run")
 	}
 	if _, run := keepaliveDueInSlot(base.Add(30*time.Minute), slot); run {
-		t.Fatal("same slot must not run twice")
+		t.Fatal("same check point must not run twice")
 	}
-	next, run := keepaliveDueInSlot(base.Add(4*time.Hour), slot)
+	next, run := keepaliveDueInSlot(base.Add(time.Hour), slot)
 	if !run {
-		t.Fatal("next 4-hour slot must run again")
+		t.Fatal("next hourly check point must run again")
 	}
 	if next == slot {
 		t.Fatal("next slot must differ from the previous one")
 	}
-	if _, run := keepaliveDueInSlot(base.Add(9*time.Hour), next); run {
-		t.Fatal("a slot already run must not run again")
+	// 同一个检查点内再 tick 不应重复跑（否则每分钟都会刷一轮）。
+	if _, run := keepaliveDueInSlot(base.Add(time.Hour+30*time.Minute), next); run {
+		t.Fatal("same check point must not run twice")
+	}
+	// 下一个检查点（2h 后）应再次触发。
+	if _, run := keepaliveDueInSlot(base.Add(2*time.Hour), next); !run {
+		t.Fatal("next hourly check point must run again")
+	}
+}
+
+// TestKeepaliveCheckDue verifies every hour is a check point (the check
+// granularity is 1h, not 4h). The 4h grid is what made the real refresh gap
+// reach 12h: the threshold alone cannot bound the gap, the sampling interval
+// has to be finer than the promised interval.
+func TestKeepaliveCheckDue(t *testing.T) {
+	for h := 0; h < 24; h++ {
+		at := time.Date(2026, 12, 14, h, 30, 0, 0, time.Local)
+		if !keepaliveCheckDue(at) {
+			t.Fatalf("hour %d must be a check point", h)
+		}
+	}
+	if len(keepaliveCheckHours()) != 24 {
+		t.Fatalf("check points = %d, want 24", len(keepaliveCheckHours()))
+	}
+}
+
+// TestKeepaliveActiveIntervalClamped locks the 8h red line: the promised
+// interval never exceeds 8h no matter what the config asks for, and the
+// requested value stays visible for operators.
+func TestKeepaliveActiveIntervalClamped(t *testing.T) {
+	defer setKeepaliveIntervalHours(0)
+	setKeepaliveIntervalHours(24)
+	if got := keepaliveActiveInterval(); got != maxKeepaliveActiveInterval {
+		t.Fatalf("interval = %v, want clamped to %v", got, maxKeepaliveActiveInterval)
+	}
+	if got := keepaliveRequestedInterval(); got != 24*time.Hour {
+		t.Fatalf("requested interval = %v, want 24h", got)
+	}
+	setKeepaliveIntervalHours(4)
+	if got := keepaliveActiveInterval(); got != 4*time.Hour {
+		t.Fatalf("interval = %v, want 4h", got)
+	}
+	if got := keepaliveRefreshThreshold(); got != 3*time.Hour {
+		t.Fatalf("threshold = %v, want 3h (interval minus 1h check granularity)", got)
+	}
+}
+
+// keepaliveCheckPoints 返回 from 之后落在实现判定网格上的判定点时刻，
+// 并叠加最坏 tick 延迟（loop 每分钟 tick，整点后第一分钟即命中；这里按整点后
+// 59 分钟保守建模）。
+//
+// 必须按「实现真实网格」建模而不是逐分钟探测：逐分钟探测等于假设判定点是每
+// 分钟一次，会让「判定粒度退化」这类回归测不出来。
+func keepaliveCheckPoints(from time.Time, count int) []time.Time {
+	hours := keepaliveCheckHours()
+	day := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, from.Location())
+	var pts []time.Time
+	for d := 0; d < 3 && len(pts) < count; d++ {
+		for _, h := range hours {
+			t := day.Add(time.Duration(d*24+h) * time.Hour).Add(59 * time.Minute)
+			if t.After(from) {
+				pts = append(pts, t)
+			}
+			if len(pts) >= count {
+				break
+			}
+		}
+	}
+	return pts
+}
+
+// TestKeepaliveActualGapBounded is the core invariant of this change: the
+// REAL refresh gap must never exceed the promised 8h, whatever the offset of
+// the check point and the refresh inside the window.
+//
+// The previous implementation used a 4h check grid with an 8h threshold, so
+// the gap landed in (8h, 12h] — production measured 11.4h. This test drives
+// the real check-point grid and asserts the gap stays within 8h.
+func TestKeepaliveActualGapBounded(t *testing.T) {
+	defer setKeepaliveIntervalHours(0)
+	exp := time.Now().Add(30 * 24 * time.Hour).Format(time.RFC3339)
+	base := time.Date(2026, 12, 14, 0, 0, 0, 0, time.Local)
+
+	// 上一次成功续期落在整点后 0~59 分钟的任意位置。
+	for refreshMin := 0; refreshMin < 60; refreshMin++ {
+		lastRefresh := base.Add(time.Duration(refreshMin) * time.Minute)
+		sa := &traeAuth{ExpiredAt: exp, RefreshedAt: lastRefresh.Format(time.RFC3339)}
+
+		var next time.Time
+		for _, p := range keepaliveCheckPoints(lastRefresh, 48) {
+			if needsKeepaliveAt(sa, p) {
+				next = p
+				break
+			}
+		}
+		if next.IsZero() {
+			t.Fatalf("offset %dm: no refresh scheduled within 48h", refreshMin)
+		}
+		gap := next.Sub(lastRefresh)
+		if gap > keepaliveActiveInterval() {
+			t.Fatalf("offset %dm: refresh gap = %v, must not exceed %v",
+				refreshMin, gap, keepaliveActiveInterval())
+		}
+	}
+}
+
+// TestKeepaliveGapBoundedWhenCheckPointMissed covers the case where a check
+// point is missed (the loop stalls, the plugin is hot-reloaded mid-window, or
+// one pass is slow). The gap must still stay within the promised interval,
+// because the threshold carries one full check granularity of slack.
+//
+// This is the assumption behind the strict ≤8h bound: a missed check point
+// costs one granularity, not the whole interval.
+func TestKeepaliveGapBoundedWhenCheckPointMissed(t *testing.T) {
+	defer setKeepaliveIntervalHours(0)
+	exp := time.Now().Add(30 * 24 * time.Hour).Format(time.RFC3339)
+	base := time.Date(2026, 12, 14, 0, 0, 0, 0, time.Local)
+
+	for refreshMin := 0; refreshMin < 60; refreshMin++ {
+		lastRefresh := base.Add(time.Duration(refreshMin) * time.Minute)
+		sa := &traeAuth{ExpiredAt: exp, RefreshedAt: lastRefresh.Format(time.RFC3339)}
+
+		// 跳过连续 1 个检查点（模拟一次漏跑），再找第一个判定为「需续期」的时刻。
+		pts := keepaliveCheckPoints(lastRefresh, 48)
+		var next time.Time
+		for i, p := range pts {
+			if i == 1 {
+				continue // 漏掉第二个检查点
+			}
+			if needsKeepaliveAt(sa, p) {
+				next = p
+				break
+			}
+		}
+		if next.IsZero() {
+			t.Fatalf("offset %dm: no refresh scheduled within 48h", refreshMin)
+		}
+		gap := next.Sub(lastRefresh)
+		if gap > keepaliveActiveInterval() {
+			t.Fatalf("offset %dm: refresh gap with one missed check point = %v, must not exceed %v",
+				refreshMin, gap, keepaliveActiveInterval())
+		}
+	}
+}
+
+// TestKeepaliveCheckGridMatchesGranularity keeps the declared check
+// granularity and the actual grid in sync: the grid is built from
+// keepaliveCheckHours, and the threshold math assumes the grid spacing is
+// keepaliveCheckInterval. If someone coarsens one without the other, the
+// real gap can exceed the promised interval again.
+func TestKeepaliveCheckGridMatchesGranularity(t *testing.T) {
+	hours := keepaliveCheckHours()
+	if len(hours) != 24 {
+		t.Fatalf("check points = %d, want 24 hourly points", len(hours))
+	}
+	for h, got := range hours {
+		if got != h {
+			t.Fatalf("check point %d = %d, want %d (must cover every hour)", h, got, h)
+		}
+	}
+	// 网格间距（1h）必须等于声明的判定粒度。
+	gridSpacing := 24 * time.Hour / time.Duration(len(hours))
+	if gridSpacing != keepaliveCheckInterval {
+		t.Fatalf("grid spacing = %v, declared granularity = %v", gridSpacing, keepaliveCheckInterval)
+	}
+	// 承诺间隔必须容得下「阈值 + 网格间距」，否则实际间隔会突破承诺。
+	if keepaliveRefreshThreshold()+gridSpacing > keepaliveActiveInterval() {
+		t.Fatalf("threshold %v + grid spacing %v exceeds promised interval %v",
+			keepaliveRefreshThreshold(), gridSpacing, keepaliveActiveInterval())
+	}
+}
+
+// TestRunTokenKeepaliveForceBypassesDueCheck locks the manual-refresh
+// semantics: a scheduled pass skips an account that is not due, while the
+// manual "保号刷新" (force=true) refreshes it anyway.
+//
+// The previous implementation shared one code path, so clicking the manual
+// refresh button returned "not due for refresh yet" for every account — the
+// button silently did nothing.
+func TestRunTokenKeepaliveForceBypassesDueCheck(t *testing.T) {
+	origList, origGet := hostAuthListFn, hostAuthGetFn
+	origRefresh := refreshOneAuthFn
+	t.Cleanup(func() {
+		hostAuthListFn, hostAuthGetFn = origList, origGet
+		refreshOneAuthFn = origRefresh
+	})
+
+	// 一个刚续期过、远未到期的健康账号。
+	sa := &traeAuth{
+		Nickname:    "healthy",
+		ExpiredAt:   time.Now().Add(30 * 24 * time.Hour).Format(time.RFC3339),
+		RefreshedAt: time.Now().Format(time.RFC3339),
+	}
+	hostAuthListFn = func() ([]pluginapi.HostAuthFileEntry, error) {
+		return []pluginapi.HostAuthFileEntry{{AuthIndex: "idx-a", ID: "id-a"}}, nil
+	}
+	hostAuthGetFn = func(string) (*traeAuth, error) { return sa, nil }
+
+	var refreshed int
+	refreshOneAuthFn = func(authIndex, authID string) (string, error) {
+		refreshed++
+		return "refreshed", nil
+	}
+
+	// 定时轮：未到期 → 跳过，不发生刷新。
+	sum := runTokenKeepalive(false)
+	if refreshed != 0 {
+		t.Fatalf("scheduled pass refreshed %d accounts, want 0", refreshed)
+	}
+	if len(sum.Results) != 1 || sum.Results[0].Status != "skipped" {
+		t.Fatalf("scheduled pass result = %+v, want one skipped row", sum.Results)
+	}
+
+	// 手动全量刷新：强制刷新，不看到期判定。
+	sum = runTokenKeepalive(true)
+	if refreshed != 1 {
+		t.Fatalf("manual pass refreshed %d accounts, want 1", refreshed)
+	}
+	if len(sum.Results) != 1 || sum.Results[0].Status != "refreshed" {
+		t.Fatalf("manual pass result = %+v, want one refreshed row", sum.Results)
 	}
 }
 
@@ -189,22 +412,19 @@ func TestFoldKeepaliveIntoDoc(t *testing.T) {
 	}
 }
 
-// TestShouldRunKeepaliveNow verifies the keepalive window for the first slot (00:00).
-func TestShouldRunKeepaliveNow(t *testing.T) {
+// TestKeepaliveCheckWindow verifies every hour is a check point, including
+// the minutes inside each hour — the hourly grid is what bounds the real
+// refresh gap to the promised interval.
+func TestKeepaliveCheckWindow(t *testing.T) {
 	loc := time.Local
-	// 23:59 → no; 00:00 → yes; 00:30 → yes; 01:00 → no.
 	at := func(h, m int) time.Time { return time.Date(2026, 8, 30, h, m, 0, 0, loc) }
-	if shouldRunKeepaliveNow(at(23, 59)) {
-		t.Fatal("23:59 must not run")
-	}
-	if !shouldRunKeepaliveNow(at(0, 0)) {
-		t.Fatal("00:00 must run")
-	}
-	if !shouldRunKeepaliveNow(at(0, 30)) {
-		t.Fatal("00:30 must run (within window)")
-	}
-	if shouldRunKeepaliveNow(at(1, 0)) {
-		t.Fatal("01:00 must not run")
+	for h := 0; h < 24; h++ {
+		if !keepaliveCheckDue(at(h, 0)) {
+			t.Fatalf("%02d:00 must be a check point", h)
+		}
+		if !keepaliveCheckDue(at(h, 59)) {
+			t.Fatalf("%02d:59 must be a check point", h)
+		}
 	}
 }
 

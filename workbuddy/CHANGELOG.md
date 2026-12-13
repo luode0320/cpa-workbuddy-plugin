@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.2 (2026-12-14)
+
+### 修复：令牌续期实际间隔可达 12 小时，改为稳定落在 7~8 小时
+
+背景：1.2.1 的续期口径是「阈值 8h + 判定点每 4 小时一档（挂在 4 小时签到 tick 上）」。判定是离散采样 —— 实际刷新间隔 = 阈值 + 采样间隔，所以间隔必然落在 (8h, 12h]。生产实测印证：00:52 手动刷新后，04:00 与 08:00 两轮都判「not due」，下一次刷新在 12:00（≈11.1h），直接违反用户口径「每 8 小时至少主动续一次」。这不是配置问题，是「单阈值 + 粗采样」在数学上就不成立。
+
+- **判定粒度提到每小时**：新增 `keepaliveCheckInterval`（1h）与每小时一个的检查点网格（`keepaliveCheckHours`），并新增独立的 `keepaliveLoop`（每分钟 tick、每小时命中一个检查点、带实例守卫）。原先续期挂在 4 小时签到 tick 上，只有六个唤醒点，采样间隔压不下来。
+- **阈值 = 承诺间隔 − 判定粒度**：新增 `keepaliveRefreshThreshold()`（8h − 1h = 7h）。判定点每小时一个，从「满阈值」到「下一次判定点」最多再等 1h，因此**实际刷新间隔稳定落在 [7h, 8h]**，严格满足「每 8 小时至少主动续一次」。
+- **8h 红线不可突破**：`keepaliveActiveInterval()` 把配置值夹到 `maxKeepaliveActiveInterval`（8h）。配置填 24 也只生效 8h —— 用户口径是上限而非目标值。
+- **可观测**：`/keepalive/status` 增加 `check_interval_hours`、`requested_interval_hours`（配置原值）、`refresh_threshold_hours`（内部阈值），`active_interval_hours` 恒为实际生效的承诺间隔。生产可直接核对三者是否一致。
+- **手动「保号刷新」修复**：此前手动路径复用定时轮的到期判定，点下去会对所有账号返回「not due for refresh yet」——按钮等于无效；且手动路径还额外被 `token_keepalive` 开关挡住。现改为 `runTokenKeepalive(force bool)`：定时轮 `force=false` 走判定，手动全量 `force=true` 强制刷新，不受判定与开关限制（开关只管定时轮）。
+- **上游实际刷新次数**：1.2.1 是「4 小时判一次、满 8 小时才刷」——稳态下实际约 2 次/天，但间隔可达 12h；本版实际约 3 次/天（间隔 7~8h）。刷新次数略增，但每次都落在承诺窗口内，覆盖密度更高、间隔上限可控。
+- **测试**：新增 `TestKeepaliveActualGapBounded`（按真实判定网格枚举刷新相位，断言实际间隔 ≤8h）、`TestKeepaliveCheckGridMatchesGranularity`（网格间距与声明粒度一致、阈值+网格 ≤承诺间隔）、`TestKeepaliveActiveIntervalClamped`（8h 夹取）、`TestRunTokenKeepaliveForceBypassesDueCheck` 与 `TestRunTokenKeepaliveManualIgnoresToggle`（手动强制语义）。变异验证：阈值不回退采样补偿 / 判定网格退回 4h / 移除 8h 夹取 / force 语义失效 全部被 KILLED。
+- 涉及文件: keepalive.go / keepalive_refresh_interval_test.go / checkin.go / main.go / VERSION
+
 ## 1.2.1 (2026-12-14)
 
 ### 变更：令牌续期改为「每 8 小时主动续一次 + 到期前 24h 临期兜底」

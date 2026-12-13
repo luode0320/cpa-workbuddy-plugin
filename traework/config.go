@@ -298,8 +298,10 @@ func applyConfigLines(cfg *traeConfig, lines []string) {
 				setKeepaliveEnabled(b)
 			}
 		case "keepalive_interval_hours":
-			// 主动续期的最长间隔（小时）。非正数视为缺省，由 keepaliveActiveInterval
+			// 主动续期的承诺间隔（小时）。非正数视为缺省，由 keepaliveActiveInterval
 			// 回落；解析失败保持当前值，不用坏配置冲掉已生效的间隔。
+			// 超过 8 小时的值由 keepaliveActiveInterval 夹到 8 小时（用户口径的
+			// 「每 8 小时至少主动续一次」是红线，配置不能突破）。
 			if n, err := strconv.Atoi(strings.TrimSpace(val)); err == nil && n >= 0 {
 				setKeepaliveIntervalHours(n)
 			}

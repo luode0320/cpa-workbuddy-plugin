@@ -80,6 +80,12 @@ func hostAuthList() ([]pluginapi.HostAuthFileEntry, error) {
 	return out, nil
 }
 
+// hostAuthGetFn 是凭据读取的包级测试接缝：生产指向真实 host RPC，单测替换
+// 为内存假宿主。续期链路（keepalive.go）依赖这个接缝才能在不碰宿主的情况下
+// 验证「手动强制刷新」等行为。
+// 最近修改时间：2026-12-14 03:40:00；改动原因：新增，为续期链路补测试接缝。
+var hostAuthGetFn = hostAuthGet
+
 // hostAuthGet fetches the parsed credential for one auth index.
 func hostAuthGet(authIndex string) (*traeAuth, error) {
 	phys, err := hostAuthGetPhysical(authIndex)

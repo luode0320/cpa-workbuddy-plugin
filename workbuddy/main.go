@@ -377,7 +377,7 @@ type registrationCapability struct {
 }
 
 // version is injected at build time via -ldflags "-X main.version=...".
-var version = "1.2.1"
+var version = "1.2.2"
 
 func wbRegistration() registration {
 	return registration{
@@ -392,8 +392,8 @@ func wbRegistration() registration {
 				{Name: "checkin_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用自动签到（每4小时一次，本地时间 00:00/04:00/08:00/12:00/16:00/20:00，CN 账号，默认开启）。"},
 				{Name: "growth_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用成长中心自动执行（随 4 小时 tick 运行：Buddy 领养、旅行、任务接单与领奖、补登、兑换、抽奖、盲盒；CN 账号，默认开启）。关闭后仅保留面板手动执行。"},
 				{Name: "lifecycle_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "额度耗尽时自动禁用账号（CN 与 Global 一致，只写盘禁用并保留凭据）；额度恢复后自动重新启用（默认关闭）。"},
-				{Name: "token_keepalive", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用 access-token 自动刷新，防止 Keycloak 离线会话过期（默认开启）：每 4 小时调度一次，距上次成功续期满 keepalive_interval_hours（默认 8 小时）或 access token 临近过期（24 小时内）时刷新。"},
-				{Name: "keepalive_interval_hours", Type: pluginapi.ConfigFieldTypeInteger, Description: "主动续期的最长间隔（小时，默认 8）：距上次成功续期满这个时长即续期一次，不等令牌临近过期。填 0 使用缺省值；调小更激进（刷得更早、上游调用更多），调大更省上游但凭据失效窗口更长。"},
+				{Name: "token_keepalive", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用 access-token 自动刷新，防止 Keycloak 离线会话过期（默认开启）：每小时一个续期检查点，距上次成功续期满 keepalive_interval_hours（默认 8 小时，实际刷新间隔稳定在 7~8 小时）或 access token 临近过期（24 小时内）时刷新。"},
+				{Name: "keepalive_interval_hours", Type: pluginapi.ConfigFieldTypeInteger, Description: "主动续期的承诺间隔（小时，默认 8）：距上次成功续期满这个时长即续期一次，不等令牌临近过期。实际刷新间隔 = 该值减去 1 小时（判定每小时一次），所以填 8 时实际间隔稳定在 7~8 小时。填 0 使用缺省值；超过 8 会被夹到 8（每 8 小时至少主动续一次是红线，配置不能突破）；调小更激进（刷得更早、上游调用更多）。"},
 				{Name: "scheduler_mode", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: []string{schedulerModeSession, schedulerModeCredits, schedulerModeOff}, Description: "多账号选择策略：session（按会话轮询，同一会话 1 小时内固定同一账号；默认）／credits（面板指定的固定账号）／off（交给内置逻辑）。注意：off 且 lifecycle_auto=false 时，额度耗尽的账号仍可能被路由——请启用 lifecycle_auto 或保持 session/credits。"},
 				{Name: "min_routable_credits", Type: pluginapi.ConfigFieldTypeInteger, Description: "保活线，默认 50 点：剩余积分低于该值但高于禁用线的账号打「保活」标，仍可路由但排在正常号之后。填 0 关闭保活降级。"},
 				{Name: "low_credit_disable_below", Type: pluginapi.ConfigFieldTypeInteger, Description: "硬禁用线，默认 20 点：每小时扫描或手动刷新发现剩余积分低于该值时，直接写盘停用该账号；积分回到线上且探活成功才自动解禁。填 0 关闭该机制。"},

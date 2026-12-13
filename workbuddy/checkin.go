@@ -113,12 +113,8 @@ func schedulerLoop(stop chan struct{}) {
 			return
 		case <-timer.C:
 			runAutoCheckin()
-			// Fire keepalive if the current tick falls within its scheduled
-			// window (e.g. 04:00 keepalive fires on the 04:00 tick even though
-			// the previous checkin tick was 00:00).
-			if shouldRunKeepaliveNow(time.Now()) {
-				runTokenKeepalive()
-			}
+			// 续期改由独立的每小时检查点循环（keepaliveLoop）负责，
+			// 这里不再触发，避免与检查点循环在同一小时内重复刷新账号。
 		}
 	}
 }
