@@ -14,7 +14,7 @@ const (
 	// 宿主按前缀过滤。从 providerName 派生会在改名时静默搁浅全部凭据。
 	authFilePrefix = "deveco-"
 
-	pluginVersion = "0.2.0"
+	pluginVersion = "0.3.0"
 	pluginRepo    = "https://github.com/luode0320/cpa-workbuddy-plugin"
 
 	// defaultUpstreamBase 是华为 DevEco Code 的 MaaS 网关基址（官方二进制硬编码常量）。

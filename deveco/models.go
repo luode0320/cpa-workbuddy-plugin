@@ -7,32 +7,6 @@ import (
 	"time"
 )
 
-// modelSpec 是对外暴露的一个模型。
-type modelSpec struct {
-	// modelID 是上游模型 id，推理时原样下发。
-	modelID string
-	// displayName 是面板展示名。
-	displayName string
-	// contextLength 是上下文长度。
-	contextLength int64
-	// outputLimit 是单次输出上限。
-	outputLimit int64
-	// modalities 是上游支持的输入模态。
-	modalities []string
-	// thinkingSupported 表示该模型是否支持思考推理。
-	thinkingSupported bool
-}
-
-// staticModels 是最后的兜底清单，只在上游完全不可达时使用。
-//
-// 它必须覆盖上游当前真实提供的模型，否则宿主会把真实模型判为不可选。
-// 兜底表只保留实测存在的三个模型，不猜测未验证的名字。
-var staticModels = []modelSpec{
-	{modelID: "DeepSeek-V4.1-Flash-1017", displayName: "DeepSeek-V4.1-Flash", contextLength: 1048576, outputLimit: 131072, thinkingSupported: true},
-	{modelID: "GLM-5.3", displayName: "GLM-5.3", contextLength: 170000, outputLimit: 32000, thinkingSupported: true},
-	{modelID: "Qwen3_5_397B_A17B_w8a8_single", displayName: "Qwen3.5-397B-A17B", contextLength: 32768, outputLimit: 8192, thinkingSupported: true},
-}
-
 // modelCacheEntry 是一份按账号缓存的模型清单。
 type modelCacheEntry struct {
 	models    []modelSpec
@@ -127,8 +101,7 @@ func accountKey(sa *storedAuth) string {
 // [返回] []modelSpec 模型清单。
 // 最近修改时间：2026-12-13 05:00:00；改动原因：新增动态模型发现入口。
 //
-// 发现失败回落到兜底表：模型清单绝不能为空，
-// 否则宿主会把该 provider 的全部模型判为不可选。
+// 发现失败时回落到兜底表，保证模型清单非空。
 func modelsForAuth(ctx context.Context, sa *storedAuth) []modelSpec {
 	key := accountKey(sa)
 	window := modelCacheWindow()

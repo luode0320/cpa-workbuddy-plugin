@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.3.0 (2026-12-14)
+
+### Feat - 面板配额持久化：进入面板不再回源上游
+
+- 新增 `deveco/quota_persistence.go`（快照结构、版本号、落点推导）与 `deveco/quota_persistence_write.go`
+  （键级合并写盘、唯一临时名 + 原子 rename、0600 权限）。
+- 落点 `/root/.cli-proxy-api/.deveco-provider-quota`（与 auth 目录同盘，宿主重建容器不丢）；
+  文件名不以 `deveco-` 开头、不以 `.json` 结尾，避免被宿主当成账号凭据扫描。
+- 面板默认只读持久化快照，**进入面板不再打上游**；只有显式「刷新配额」才回源并原子落盘。
+- 余额轮询器（`deveco/balance_scan.go`）拿到最新配额后顺带刷新快照。
+- 快照缺失只表示额度未知，**不改变账号可用性状态**（不再把可用账号误判为 0）。
+
+### Feat - 动态模型发现：补齐「面板模型多、可选模型少」的缺口
+
+- 根因：上游按 `pluginVersion` 前缀返回不同模型视图，原实现只取 `CLI.` 视图，
+  该视图只有 `openai/mep` 分组的 3 个模型；`IDE.` 等非 CLI 视图返回的 `inner/mass` 分组被整体漏掉。
+- 新增 `deveco/model_discovery.go`（双视图并行发现 + 按 model id 合并去重，CLI 视图优先）与
+  `deveco/model_discovery_views.go`（单视图抓取与有限重试）。
+- 只取内层托管模型（`inner_models`），**绝不发布第三方 provider 的外层模型清单**。
+- 每视图最多 2 次尝试、单次超时 4 秒，适配宿主 10 秒模型注册预算。
+- 兜底清单（`deveco/model_spec.go`）扩到 5 个已验证模型：
+  `DeepSeek-V4.1-Flash-1017`、`GLM-5.3`、`Qwen3_5_397B_A17B_w8a8_single`、
+  `deepseek-v4.1-flash-1017`、`glm-5.2`；发现失败时仍返回非空清单。
+- 规格透传不猜值（`deveco/model_specs.go`）：只有 `mep` 组的上游声称上下文与输出上限可信，
+  `mass` 组缺失时留 0 表示未知，不抬升也不压低。
+
+### Feat - 面板总览：新增总余额卡片，总览固定 5 个卡片
+
+- 新增 `deveco/quota_total.go`（账号级余额换算与总余额汇总）与 `deveco/quota_totals_apply.go`
+  （配额池 → 账号级汇总数值）。
+- 总览固定 5 个卡片：账号总数、可用账号、已禁用、异常、总余额；宽屏一行 5 列
+  （`repeat(5, minmax(0,1fr))`），1100px 降 3 列、720px 降 2 列。
+- 总余额按账号级真实配额池求和，排除已禁用账号；未知余额显示「—」。
+- 余额 0 是「已知耗尽」，与「未知」必须区分：用 `*float64` 承载，前端按 `!== undefined && !== null` 判断。
+
+### Change - 账号卡片不再展示模型名（BREAKING）
+
+- `accountRow.Models` 改为 `json:"-"`，**`/accounts` 接口响应体不再输出上游模型名**，
+  只输出账号级汇总数值（`quota_remaining` / `quota_amount` / `quota_used`）。
+- 面板（`deveco/panel.html`）移除账号卡片上的模型名与别名列表，保留测试模型入口。
+- 新增账号级字段：`quota_fetched_at`、`quota_remaining`、`quota_amount`、`quota_used`、
+  `quota_snapshot_missing`；`stale` 语义调整为「配额来自快照而非本次真实回源」。
+
+### 涉及文件
+
+- 新增：`quota_persistence.go`、`quota_persistence_write.go`、`quota_total.go`、
+  `quota_totals_apply.go`、`dashboard_quota.go`、`model_discovery.go`、
+  `model_discovery_views.go`、`model_spec.go`、`model_specs.go`
+- 修改：`dashboard.go`、`dashboard_accounts.go`、`management.go`、`balance_scan.go`、
+  `models.go`、`upstream_models.go`、`panel.html`、`config.go`、`VERSION`
+
 ## 0.2.0 (2026-12-14)
 
 ### Feat - 账号续期：贴齐上游实际到期时间 + 插件侧失败退避闸门

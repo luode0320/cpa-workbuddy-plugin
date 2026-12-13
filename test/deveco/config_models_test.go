@@ -107,18 +107,17 @@ func TestModelExcludedExactAndPrefix(t *testing.T) {
 	}
 }
 
-// TestSpecFromEntryAppliesDefaults 验证上游缺字段时的兜底。
-// 缺上下文长度会让宿主把模型判成不可用。
-func TestSpecFromEntryAppliesDefaults(t *testing.T) {
+// TestSpecFromEntryDoesNotGuessMissingLimits 验证上游缺字段时不猜值。
+func TestSpecFromEntryDoesNotGuessMissingLimits(t *testing.T) {
 	spec := specFromEntry(modelConfigEntry{ModelID: "M-1"})
 	if spec.modelID != "M-1" {
 		t.Errorf("modelID = %q, want M-1", spec.modelID)
 	}
-	if spec.contextLength <= 0 {
-		t.Errorf("contextLength = %d, want a positive fallback", spec.contextLength)
+	if spec.contextLength != 0 {
+		t.Errorf("contextLength = %d, want 0 for an unknown limit", spec.contextLength)
 	}
-	if spec.outputLimit <= 0 {
-		t.Errorf("outputLimit = %d, want a positive fallback", spec.outputLimit)
+	if spec.outputLimit != 0 {
+		t.Errorf("outputLimit = %d, want 0 for an unknown limit", spec.outputLimit)
 	}
 	empty := specFromEntry(modelConfigEntry{})
 	if empty.modelID != "" {

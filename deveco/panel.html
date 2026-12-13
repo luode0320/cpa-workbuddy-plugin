@@ -78,14 +78,17 @@ button:disabled{opacity:.5;cursor:default}
 .pb-bar{height:100%;background:var(--ok);border-radius:99px;transition:width .5s ease}
 .pb-bar.warn{background:var(--warn)}.pb-bar.err{background:var(--err)}
 .pb-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,monospace;font-size:11px}
-.pb-alias{font-size:10px;color:var(--mut);font-weight:400;margin-left:4px}
-.pb-alias-list{margin-top:4px;font-size:10px;color:var(--mut);font-family:ui-monospace,monospace;word-break:break-all;line-height:1.5}
 .actions{margin-top:12px;display:flex;gap:8px;flex-wrap:wrap}
 .summary{padding:16px;margin-bottom:14px}
-.summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.summary-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+@media (max-width:1100px){.summary-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:720px){.summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .summary-item{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px}
 .summary-item .k{font-size:11px;margin-bottom:4px}
 .summary-item .v{font-size:18px;font-weight:700;text-align:left}
+.summary-item .h{font-size:10px;color:var(--mut);margin-top:2px;line-height:1.4}
+.pb-remaining{margin-top:6px;font-size:11px;color:var(--mut)}
+.pb-fetched{margin-left:8px;font-weight:400}
 .loading{color:var(--mut);text-align:center;padding:40px}
 .hint{color:var(--mut);font-size:12px;line-height:1.5}
 .login-box{margin-bottom:14px;border-left:4px solid var(--acc)}
@@ -392,14 +395,22 @@ function renderSummary(sum,accounts){
   const disabled=accounts.filter(a=>a.disabled).length;
   const errs=accounts.filter(a=>a.error).length;
   const ok=accounts.filter(a=>a.status==="ok"&&!a.disabled).length;
+  // 总余额取后端汇总值，单位 tokens；未知余额显示「—」。
+  const total=sum.quota_total||{};
+  const balanceText=total.remaining!=null?fmtNum(total.remaining):"—";
+  const balanceHint=total.known_count>0?
+    (total.known_count+" 个账号已知"+(total.unknown_count>0?"，"+total.unknown_count+" 个未知":"")):
+    "暂无已知余额";
   const items=[
-    {k:"账号总数",v:fmtNum(sum.account_count!=null?sum.account_count:accounts.length),c:""},
-    {k:"可用账号",v:fmtNum(ok),c:"ok"},
-    {k:"已禁用",v:fmtNum(disabled),c:disabled?"warn":""},
-    {k:"异常",v:fmtNum(errs),c:errs?"err":""}
+    {k:"账号总数",v:fmtNum(sum.account_count!=null?sum.account_count:accounts.length),c:"",h:""},
+    {k:"可用账号",v:fmtNum(ok),c:"ok",h:""},
+    {k:"已禁用",v:fmtNum(disabled),c:disabled?"warn":"",h:""},
+    {k:"异常",v:fmtNum(errs),c:errs?"err":"",h:""},
+    {k:"总余额",v:balanceText,c:total.remaining!=null?"ok":"",h:balanceHint}
   ];
   box.innerHTML='<div class="summary-grid">'+items.map(i=>
-    '<div class="summary-item"><div class="k">'+esc(i.k)+'</div><div class="v '+i.c+'">'+esc(i.v)+"</div></div>"
+    '<div class="summary-item"><div class="k">'+esc(i.k)+'</div><div class="v '+i.c+'">'+esc(i.v)+"</div>"+
+    (i.h?'<div class="h">'+esc(i.h)+"</div>":"")+"</div>"
   ).join("")+"</div>";
   box.style.display="block";
 }
@@ -407,31 +418,31 @@ function renderSummary(sum,accounts){
 function badgeOf(a){
   if(a.disabled)return '<span class="badge warn">已禁用</span>';
   if(a.error)return '<span class="badge err">异常</span>';
+  // 配额快照缺失不代表账号不可用，徽标只反映账号本身的可用性。
   if(a.status&&a.status!=="ok")return '<span class="badge warn">'+esc(a.status)+"</span>";
   return '<span class="badge ok">可用</span>';
 }
 
 function quotaHTML(a){
-  if(!a.models||!a.models.length){
-    if(!a.quota_enabled)return '<div class="pkgs">上游未启用周期配额</div>';
-    return '<div class="pkgs">暂无配额数据</div>';
-  }
-  const rows=a.models.map(m=>{
-    const total=Number(m.total)||0, used=Number(m.used)||0;
-    const pct=total>0?Math.min(100,Math.max(0,used/total*100)):0;
-    const cls=pct>=90?"err":(pct>=70?"warn":"");
-    const aliases=Array.isArray(m.aliases)?m.aliases:[];
-    const aliasHint=aliases.length?' <span class="pb-alias">共用 '+esc(String(aliases.length))+' 个模型名</span>':'';
-    const aliasList=aliases.length?'<div class="pb-alias-list">'+aliases.map(x=>esc(x)).join("、")+"</div>":"";
-    return '<div class="pb"><div class="pb-label"><span class="pb-name">'+esc(m.name)+
-      aliasHint+'</span><span>已用 '+esc(fmtNum(used))+" / "+esc(fmtNum(total))+"</span></div>"+
-      '<div class="pb-track"><div class="pb-bar '+cls+'" style="width:'+pct.toFixed(1)+'%"></div></div>'+aliasList+"</div>";
-  }).join("");
+  if(a.quota_snapshot_missing)return '<div class="pkgs">暂无配额快照，点上方「刷新配额」回源一次</div>';
+  if(!a.quota_enabled&&!a.quota_amount)return '<div class="pkgs">上游未启用周期配额</div>';
+  // 账号卡片只用后端算好的账号级合计数值，不展示上游模型名与别名。
+  const total=Number(a.quota_amount)||0;
+  const used=Number(a.quota_used)||0;
+  const pct=total>0?Math.min(100,Math.max(0,used/total*100)):0;
+  const cls=pct>=90?"err":(pct>=70?"warn":"");
+  // 余额用后端汇总值，已知的 0 与缺失值区分开。
+  const hasRemaining=a.quota_remaining!==undefined&&a.quota_remaining!==null;
+  const remaining=hasRemaining?Number(a.quota_remaining):Math.max(0,total-used);
+  const fetched=a.quota_fetched_at?'<span class="pb-fetched">更新于 '+esc(fmtTime(a.quota_fetched_at))+"</span>":"";
   const head='<div class="pkgs">周期用量'+
     (a.quota_period_hours?"（"+esc(String(a.quota_period_hours))+" 小时）":"")+
-    (a.stale?' <span class="badge stat">缓存</span>':"")+
-    (a.models.length===1?' <span class="badge stat">账号级共享额度</span>':"")+"</div>";
-  return head+rows;
+    (a.stale?' <span class="badge stat">快照</span>':"")+fetched+"</div>";
+  const bar='<div class="pb"><div class="pb-label"><span class="pb-name">账号额度</span>'+
+    '<span>已用 '+esc(fmtNum(used))+" / "+esc(fmtNum(total))+"</span></div>"+
+    '<div class="pb-track"><div class="pb-bar '+cls+'" style="width:'+pct.toFixed(1)+'%"></div></div>'+
+    '<div class="pb-remaining">剩余 '+esc(fmtNum(remaining))+" tokens</div></div>";
+  return head+bar;
 }
 
 function card(a){

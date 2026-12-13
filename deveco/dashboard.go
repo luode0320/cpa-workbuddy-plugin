@@ -23,9 +23,23 @@ type accountRow struct {
 	QuotaPeriodHours int `json:"quota_period_hours,omitempty"`
 	// QuotaResetTime 是配额重置时间。
 	QuotaResetTime string `json:"quota_reset_time,omitempty"`
-	// Models 是折叠后的配额池，按代表名排序。
-	Models []quotaPool `json:"models,omitempty"`
-	// Stale 标记配额来自缓存而非本次真实回源。
+	// QuotaFetchedAt 是这次配额数据的抓取时刻，RFC3339 UTC。
+	QuotaFetchedAt string `json:"quota_fetched_at,omitempty"`
+	// QuotaRemaining 是该账号真实配额池的剩余额度合计，单位 tokens。
+	//
+	// 用指针承载：额度刚好耗尽时是已知的 0，与「余额未知」区分开。
+	QuotaRemaining *float64 `json:"quota_remaining,omitempty"`
+	// QuotaAmount 是该账号配额池的总量合计，单位 tokens。
+	QuotaAmount float64 `json:"quota_amount,omitempty"`
+	// QuotaUsed 是该账号配额池的已用量合计，单位 tokens。
+	QuotaUsed float64 `json:"quota_used,omitempty"`
+	// QuotaSnapshotMissing 标记该账号还没有配额快照。
+	//
+	// 只表示额度未知，不改变账号可用性状态。
+	QuotaSnapshotMissing bool `json:"quota_snapshot_missing,omitempty"`
+	// Models 是折叠后的配额池，仅供后端汇总计算，不序列化到接口。
+	Models []quotaPool `json:"-"`
+	// Stale 标记配额来自快照而非本次真实回源。
 	Stale bool `json:"stale,omitempty"`
 	// Success / Failed 是宿主统计的调用结果。
 	Success   int64  `json:"success,omitempty"`
@@ -47,9 +61,6 @@ var (
 	quotaCache = map[string]quotaCacheEntry{}
 )
 
-// quotaCacheTTL 是配额快照的缓存时长。
-const quotaCacheTTL = 60 * time.Second
-
 // buildDashboard 组装面板需要的账号列表。
 //
 // [参数] force 是否强制回源配额。
@@ -58,10 +69,12 @@ const quotaCacheTTL = 60 * time.Second
 func buildDashboard(force bool) map[string]any {
 	rows := collectAccounts(force)
 	cfg := currentConfig()
+	summary := summarizeAccounts(rows)
+	summary["quota_total"] = sumAccountQuota(rows)
 	return map[string]any{
 		"provider":       providerName,
 		"accounts":       rows,
-		"summary":        summarizeAccounts(rows),
+		"summary":        summary,
 		"upstream":       cfg.upstreamBase(),
 		"client_version": cfg.clientVersion(),
 		"server_time":    time.Now().Format("2006-01-02 15:04:05"),

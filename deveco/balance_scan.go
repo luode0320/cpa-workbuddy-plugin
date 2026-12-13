@@ -59,6 +59,14 @@ func checkOneAccountBalance(ctx context.Context, entry pluginapi.HostAuthFileEnt
 		})
 		return
 	}
+	// 轮询拿到最新配额后顺带写入持久化快照。
+	recordQuotaSnapshot(entry.AuthIndex, snapshot)
+	if errPersist := persistQuotaSnapshot(); errPersist != nil {
+		logWarn("quota snapshot persist failed", map[string]any{
+			"auth_index": entry.AuthIndex,
+			"error":      truncate(errPersist.Error(), 200),
+		})
+	}
 	state := evaluateBalanceState(snapshot)
 	if state == balanceStateUnknown {
 		return

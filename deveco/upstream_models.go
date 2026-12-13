@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/url"
 	"strings"
 	"time"
 )
@@ -14,12 +12,10 @@ import (
 const modelConfigPath = "/codeGenie/modelConfig"
 
 // modelConfigPayload 是 modelConfig 的响应骨架。
-//
-// 实测结构：body.inner_models[].model_configs[]，条目里没有 model_name，
-// 展示名需要从 model_id 派生。
 type modelConfigPayload struct {
 	Body struct {
 		InnerModels []struct {
+			GroupName    string             `json:"group_name"`
 			ModelConfigs []modelConfigEntry `json:"model_configs"`
 		} `json:"inner_models"`
 	} `json:"body"`
@@ -35,66 +31,24 @@ type modelConfigEntry struct {
 	ToolCallMode    string   `json:"tool_call_mode"`
 }
 
-// fetchModels 拉取动态模型清单。
-//
-// [参数] ctx 上下文；sa 用于鉴权的凭据。
-// [返回] []modelSpec 模型清单；error 失败原因。
-// 最近修改时间：2026-12-13 04:45:00；改动原因：新增动态模型发现。
-func (c *client) fetchModels(ctx context.Context, sa *storedAuth) ([]modelSpec, error) {
-	query := url.Values{}
-	query.Set("localVersion", "0")
-	query.Set("pluginVersion", "CLI."+currentConfig().clientVersion())
-	raw, err := c.doJSON(ctx, jsonRequest{
-		Method: http.MethodGet,
-		URL:    c.baseURL + modelConfigPath + "?" + query.Encode(),
-		Auth:   sa,
-	})
-	if err != nil {
-		return nil, err
-	}
-	var payload modelConfigPayload
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, fmt.Errorf("modelConfig parse: %w", err)
-	}
-	specs := make([]modelSpec, 0, 8)
-	for _, inner := range payload.Body.InnerModels {
-		for _, entry := range inner.ModelConfigs {
-			spec := specFromEntry(entry)
-			if spec.modelID == "" {
-				continue
-			}
-			specs = append(specs, spec)
-		}
-	}
-	if len(specs) == 0 {
-		return nil, fmt.Errorf("modelConfig returned no usable models")
-	}
-	return specs, nil
-}
-
 // specFromEntry 把一条上游配置转成内部模型描述。
+//
+// 上下文与输出上限只透传上游声称值，缺失即留 0 表示未知。
+// 声称值是否可信由 specFromGroupEntry 按分组判定。
 //
 // [参数] entry 上游模型配置。
 // [返回] modelSpec：内部模型描述。
-// 最近修改时间：2026-12-13 04:45:00；改动原因：新增动态模型发现。
+// 最近修改时间：2026-12-13 23:50:00；改动原因：改为不虚报缺失的规格。
 func specFromEntry(entry modelConfigEntry) modelSpec {
 	modelID := strings.TrimSpace(entry.ModelID)
 	if modelID == "" {
 		return modelSpec{}
 	}
-	contextLength := entry.ContextWindow
-	if contextLength <= 0 {
-		contextLength = 131072
-	}
-	outputLimit := entry.OutputTokens
-	if outputLimit <= 0 {
-		outputLimit = 8192
-	}
 	return modelSpec{
 		modelID:           modelID,
 		displayName:       modelID,
-		contextLength:     contextLength,
-		outputLimit:       outputLimit,
+		contextLength:     entry.ContextWindow,
+		outputLimit:       entry.OutputTokens,
 		modalities:        entry.InputModalities,
 		thinkingSupported: thinkingSupportedByMode(entry.ThinkingMode),
 	}
@@ -105,9 +59,6 @@ func specFromEntry(entry modelConfigEntry) modelSpec {
 // [参数] ctx 上下文；sa 用于鉴权的凭据。
 // [返回] *quotaSnapshot 配额快照；error 失败原因。
 // 最近修改时间：2026-12-13 04:45:00；改动原因：新增配额查询。
-//
-// 实测配额按上游内部模型名统计（如 DeepSeek_4_1_Flash），
-// 与对外 model_id（如 DeepSeek-V4.1-Flash-1017）不同名，面板原样展示上游键。
 func (c *client) fetchQuota(ctx context.Context, sa *storedAuth) (*quotaSnapshot, error) {
 	raw, err := c.postChatJSON(ctx, sa, quotaPath, []byte("{}"))
 	if err != nil {

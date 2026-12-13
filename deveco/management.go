@@ -79,7 +79,14 @@ func handleManagement(raw []byte) ([]byte, error) {
 	case req.Method == http.MethodGet && path == base+"/accounts":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, buildDashboard(req.Query.Get("refresh") == "1")))
 	case req.Method == http.MethodPost && path == base+"/refresh":
-		return okEnvelope(mgmtJSONResponse(http.StatusOK, buildDashboard(true)))
+		dashboard := buildDashboard(true)
+		// 回源成功后立刻落盘快照。
+		if errPersist := persistQuotaSnapshot(); errPersist != nil {
+			logWarn("quota snapshot persist failed", map[string]any{
+				"error": truncate(errPersist.Error(), 200),
+			})
+		}
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, dashboard))
 	case req.Method == http.MethodGet && path == base+"/models":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, dashboardModels(req.Query.Get("auth_index"))))
 	case req.Method == http.MethodPost && path == base+"/test-active":
