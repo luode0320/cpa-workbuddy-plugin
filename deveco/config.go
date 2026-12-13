@@ -38,7 +38,10 @@ const (
 	// defaultRequestTimeoutSecs 是普通上游调用的超时。
 	defaultRequestTimeoutSecs = 120
 	// defaultBalanceCheckIntervalSecs 是余额轮询周期。
-	defaultBalanceCheckIntervalSecs = 10 * 60
+	//
+	// 取值与实施计划一致（900 秒）：上游配额按小时窗口刷新，
+	// 轮询比刷新窗口更密只会多打上游、不会更早发现额度变化。
+	defaultBalanceCheckIntervalSecs = 15 * 60
 	// minBalanceCheckIntervalSecs 拒绝会让上游高频被打的畸形轮询配置。
 	minBalanceCheckIntervalSecs = 60
 )

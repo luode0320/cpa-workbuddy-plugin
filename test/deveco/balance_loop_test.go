@@ -150,6 +150,21 @@ func TestBalanceCheckIntervalRespectsMinimum(t *testing.T) {
 	}
 }
 
+// TestBalanceCheckIntervalDefaultsTo900 验证未配置时的默认轮询周期。
+//
+// 默认值必须与实施计划口径一致：上游配额按小时窗口刷新，
+// 轮询比刷新窗口更密只会多打上游、不会更早发现额度变化。
+func TestBalanceCheckIntervalDefaultsTo900(t *testing.T) {
+	resetConfigForTest()
+	defer resetConfigForTest()
+	if got := currentConfig().balanceCheckIntervalSeconds(); got != 900 {
+		t.Errorf("default interval = %d, want 900", got)
+	}
+	if defaultBalanceCheckIntervalSecs != 900 {
+		t.Errorf("defaultBalanceCheckIntervalSecs = %d, want 900", defaultBalanceCheckIntervalSecs)
+	}
+}
+
 // TestIsDevEcoAuthEntryMatchesOwnProviderOnly 验证只认本插件凭据。
 func TestIsDevEcoAuthEntryMatchesOwnProviderOnly(t *testing.T) {
 	entries := []pluginapi.HostAuthFileEntry{
