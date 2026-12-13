@@ -970,7 +970,7 @@
       "name": "Doubao Provider",
       "description": "Doubao workstation-mode provider for CLIProxyAPI: browser-session cookie import with device-identity derivation, agent_mode=1 client-pipeline forwarding across DeepSeek / Kimi / GLM / Doubao upstream models, image and video generation via the web skill pipeline, multi-account pool with laddered cooldown failover, and a dedicated management panel.",
       "author": "Sliverkiss (cpa-workbuddy-plugin)",
-      "version": "1.4.1",
+      "version": "1.4.2",
       "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
       "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/Doubao.png",
       "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/doubao",
@@ -988,80 +988,80 @@
           {
             "goos": "darwin",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.1/doubao-provider_1.4.1_darwin_amd64.zip",
-            "sha256": "33a4196a5a088d49eadc7b54b80863df00513c31984282d18a9aa8a15845cabc",
-            "size": 12065755
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.2/doubao-provider_1.4.2_darwin_amd64.zip",
+            "sha256": "f7b3a20c701a72e0d4846306a1d05f0f855cdf6f7d24217b84a04cc3bbe35660",
+            "size": 12072666
           },
           {
             "goos": "linux",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.1/doubao-provider_1.4.1_linux_amd64.zip",
-            "sha256": "6c9646cb773ee22cb295d48c50fd2266c2cc351c3133e17047dfc24440d3b9f7",
-            "size": 12487867
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.2/doubao-provider_1.4.2_linux_amd64.zip",
+            "sha256": "d347f4201eaabfa7e6ec8b877725a7b23becc8daf3170f0339176dc2cfac7fa8",
+            "size": 12498604
           },
           {
             "goos": "linux",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.1/doubao-provider_1.4.1_linux_arm64.zip",
-            "sha256": "322c9c8b71cdf7365a612149e24be7809c6c4a2f4f4396a43a12431253dfc0bb",
-            "size": 11255049
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.2/doubao-provider_1.4.2_linux_arm64.zip",
+            "sha256": "5e0841559e12d516a8df41a5830508de24bb3e30686a1f5c57880b081f16ddc6",
+            "size": 11261979
           },
           {
             "goos": "windows",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.1/doubao-provider_1.4.1_windows_amd64.zip",
-            "sha256": "22abac6f900d1342f4e1cef015c0c12ddd4d19dd47f1e4d1a38843ce868b6622",
-            "size": 12295663
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.2/doubao-provider_1.4.2_windows_amd64.zip",
+            "sha256": "4b63614924457697892dcf4b82ff3a61ffaeb9380f3eaf61b416be3cc3470e18",
+            "size": 12302566
           },
           {
             "goos": "windows",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.1/doubao-provider_1.4.1_windows_arm64.zip",
-            "sha256": "39393a9b38f56a6c00faf775d1178d0d7db7823d150a2027a86f69ab8facf1c8",
-            "size": 10984653
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.2/doubao-provider_1.4.2_windows_arm64.zip",
+            "sha256": "e48c5ffe50dfa14d95d3d078d4eb35753a5f26a4d7588d42d74906b33523dd91",
+            "size": 10989393
           }
         ]
       },
       "versions": [
         {
-          "version": "1.4.1",
+          "version": "1.4.2",
           "install": {
             "type": "direct",
             "artifacts": [
               {
                 "goos": "darwin",
                 "goarch": "amd64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.1/doubao-provider_1.4.1_darwin_amd64.zip",
-                "sha256": "33a4196a5a088d49eadc7b54b80863df00513c31984282d18a9aa8a15845cabc",
-                "size": 12065755
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.2/doubao-provider_1.4.2_darwin_amd64.zip",
+                "sha256": "f7b3a20c701a72e0d4846306a1d05f0f855cdf6f7d24217b84a04cc3bbe35660",
+                "size": 12072666
               },
               {
                 "goos": "linux",
                 "goarch": "amd64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.1/doubao-provider_1.4.1_linux_amd64.zip",
-                "sha256": "6c9646cb773ee22cb295d48c50fd2266c2cc351c3133e17047dfc24440d3b9f7",
-                "size": 12487867
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.2/doubao-provider_1.4.2_linux_amd64.zip",
+                "sha256": "d347f4201eaabfa7e6ec8b877725a7b23becc8daf3170f0339176dc2cfac7fa8",
+                "size": 12498604
               },
               {
                 "goos": "linux",
                 "goarch": "arm64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.1/doubao-provider_1.4.1_linux_arm64.zip",
-                "sha256": "322c9c8b71cdf7365a612149e24be7809c6c4a2f4f4396a43a12431253dfc0bb",
-                "size": 11255049
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.2/doubao-provider_1.4.2_linux_arm64.zip",
+                "sha256": "5e0841559e12d516a8df41a5830508de24bb3e30686a1f5c57880b081f16ddc6",
+                "size": 11261979
               },
               {
                 "goos": "windows",
                 "goarch": "amd64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.1/doubao-provider_1.4.1_windows_amd64.zip",
-                "sha256": "22abac6f900d1342f4e1cef015c0c12ddd4d19dd47f1e4d1a38843ce868b6622",
-                "size": 12295663
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.2/doubao-provider_1.4.2_windows_amd64.zip",
+                "sha256": "4b63614924457697892dcf4b82ff3a61ffaeb9380f3eaf61b416be3cc3470e18",
+                "size": 12302566
               },
               {
                 "goos": "windows",
                 "goarch": "arm64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.1/doubao-provider_1.4.1_windows_arm64.zip",
-                "sha256": "39393a9b38f56a6c00faf775d1178d0d7db7823d150a2027a86f69ab8facf1c8",
-                "size": 10984653
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/doubao-provider-v1.4.2/doubao-provider_1.4.2_windows_arm64.zip",
+                "sha256": "e48c5ffe50dfa14d95d3d078d4eb35753a5f26a4d7588d42d74906b33523dd91",
+                "size": 10989393
               }
             ]
           }
