@@ -26,7 +26,10 @@
   - **远端 raw 回读**：version=1.0.16、artifacts=5、`versions[]` 含 1.0.16、无旧版 URL 残留；平台 linux/amd64、linux/arm64、darwin/amd64、windows/amd64、windows/arm64（darwin/arm64 缺失、未保留槽位）。
   - **生产 install 踩坑（重要运维结论）**：直接 `install?version=1.0.16` 返回 `plugin_manifest_invalid: direct plugin version "1.0.16" not found`，而宿主侧 curl 同一 raw URL 已拿到 1.0.16 —— 属宿主进程内 registry 视图滞后。宿主源码提供 `pluginStoreForceRefresh`（读 `refresh` 查询参数），加 `&refresh=true` 后 install 成功。**今后 install 新版本建议一律带 `refresh=true`。**
   - **热重载生效（未重启容器）**：install 返回 `version=1.0.16 / restart_required:false`；日志 `20:55:31 hot reloaded active_version=1.0.16 retired_version=1.0.15`；回读 path=`opencode-provider-v1.0.16.so`、四项启用态全 true；容器 `RestartCount=0`、`StartedAt=2026-12-14T00:30:42Z` 未变；落盘 .so sha256 `a4f6f896…1b43d1` 与 release zip 内 `opencode-provider.so` 逐字节一致。
-  - **行为验收（499 复现）**：同款硬断客户端 `saw_completed=True elapsed_ms=2748 bytes=7637`，tracker 对应行 `failed=false / failure_status=0`（修复前同场景为 499）；窗口核对 332 条 opencode 记录中 16 条失败全部落在 10:52–10:57 UTC，均早于 12:55:31 UTC 热重载，**热重载后 0 条失败**。
+  - **行为验收（499 复现）**：同款硬断客户端 `saw_completed=True elapsed_ms=2748 bytes=7637`，tracker 对应行 `failed=false / failure_status=0`（修复前同场景为 499）。
+  - **口径更正（24h 全窗口分通道复核，12,762 条分页聚集）**：opencode 在 tracker 里是**两个 provider id**，混合过滤会掩盖差异 —— `opencode-provider`（OAuth，两个 gmail 凭据）222 条 / **181 条 499（81.5%）**，集中 08:53:29–10:57:35 UTC，**该通道 10:57:35 之后零流量**（19:01 凭据 CREATE 重建后也未承流），故修复无法在该通道取得行为验证；`openai-compatible-opencode1` 270 条 / 1 失败；`opencode2` 111 条 / 0 失败。
+  - **修复后唯一 499 已定性为真实取消**：`sequence 227913 / 13:00:46 UTC / opencode1 / output_tokens=1 / ttft=911ms / generation=1.7ms` —— 流刚建立即被下游切断，语义正确的 499。**误报形态判据**：修复前 181 条中 168 条 `output_tokens > 60`（含 2103/1355/208）、median TTFT 3.4s，属长响应生成完毕后才断开；修复后唯一 499 的 output=1。**「完整响应后断开被误记失败」形态在修复后未再出现。**
+  - **未验证（不得宣称全绿）**：OAuth 通道零流量待恢复后取证；两条 api-key 通道修复前本就 0–1 次失败，样本不足以证明改善幅度；已启动持续监控，后续 499 按「output_tokens 是否远大于 1」区分误报与真实取消。
   - **口径边界**：tracker 窗口仅最近 500 条，长期成功率需后续复看；本次为人工单次构造流量，不等于自然流量统计；`darwin/arm64` 本版缺失。
   - **文档**：`doc/3-实施/2026-12-14_210000_opencode-provider_1.0.16发布与499误报修复_生产验收记录.md`。
 - **本会话（2026-12-14 20:45 - 21:00）：生产修复版被 08:30 重启抹掉后已重新装回 —— traework 1.0.8 / workbuddy 1.2.2 热重载生效，自动续期与 refreshedAt 落盘均已实测**：

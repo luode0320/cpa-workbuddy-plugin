@@ -107,7 +107,35 @@ STATUS_SET [499]
 NEWEST_ROW {"time":"...12:57:57.257531244Z","failed":false,"failure_status":0}
 ```
 
-结论：窗口内 16 条 499 全部落在 10:52–10:57 UTC（本地 18:52–18:57），均早于热重载；热重载后 0 条失败。
+结论（已被 21:00 的 24h 全窗口复核更正，见第六之二节）：该 500 条窗口内 16 条 499 均早于热重载；但混合过滤掩盖了 provider id 差异，且核对时刻之后又出现 1 条 499，故**不得据此宣称「热重载后 0 条失败」**。
+
+## 六之二、24h 全窗口分通道复核（更正上节口径）
+
+上节结论是 12:58 UTC 的即时核对。其后出现新的 499，且 opencode 在 tracker 中实际是**两个 provider id**，用「provider 含 opencode」混合过滤会掩盖差异。按 24h 全量（12,762 条，500/页分页）重算：
+
+| provider id | 24h 条数 | 失败 | 其中 499 | 说明 |
+|---|---|---|---|---|
+| minimax-oauth | 8118 | 189 | 114 | |
+| workbuddy-provider | 3011 | 11 | 5 | |
+| deveco-provider | 709 | 338 | 11 | |
+| openai-compatible-opencode1 | 270 | 1 | 1 | api-key 通道 |
+| opencode-provider | 222 | 181 | 181 | **OAuth 通道，08:53–10:57 UTC 后零流量** |
+| doubao-provider | 136 | 37 | 7 | |
+| lobster-provider | 113 | 3 | 0 | |
+| openai-compatible-opencode2 | 111 | 0 | 0 | api-key 通道 |
+| traework-provider | 88 | 1 | 0 | |
+
+### 关键更正
+
+1. **81.5% 的失败率属于 `opencode-provider`（OAuth 通道，两个 gmail 凭据）**，集中 08:53:29–10:57:35 UTC（222 条里 181 条 499）。该通道 10:57:35 之后**完全没有流量**；19:01:31（本地）两个凭据被 CREATE 重建后也未再承流。因此**本次修复无法在该通道上取得行为验证**。
+2. **修复后仍有 1 条 499**：`sequence 227913 / 13:00:46 UTC / openai-compatible-opencode1 / output_tokens=1 / ttft_ns=910858587（911ms）/ generation_ns=1702837（1.7ms）` —— 流刚建立就被下游切断的真实取消，属语义正确的 499，不是误报形态。
+3. **误报形态的判据已由数据支撑**：修复前 181 条 499 中 **168 条 output_tokens > 60**（样本 2103 / 1355 / 208 tokens）、median TTFT 3.4s，属长响应生成完毕后客户端才断开；修复后唯一 499 的 output_tokens = 1。**「完整响应后断开被误记为失败」这一形态在修复后未再出现。**
+
+### 尚未验证（不得宣称全绿）
+
+- OAuth 通道当前零流量，修复对它是否有效，只能等该通道恢复承流后再取证据。
+- `opencode1` / `opencode2` 两条 api-key 通道修复前本就是 0–1 次失败，样本不足以证明改善幅度。
+- 会话正在持续监控中，后续新增 499 需按「output_tokens 是否远大于 1」区分误报与真实取消。
 
 ## 七、未闭环与说明
 
