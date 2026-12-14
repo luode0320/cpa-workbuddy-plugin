@@ -169,3 +169,114 @@ func TestReadLimitedTruncates(t *testing.T) {
 		t.Errorf("read %d bytes, want <= 1 MiB", len(got))
 	}
 }
+
+// 逐帧回调与首帧时机契约（2026-12-14）。
+//
+// 判据：生产实测 191 条成功请求里 191 条的 ttft/latency 比值 >= 0.993，
+// 说明首帧被缓冲到上游流结束才发出。修复后首帧必须在上游流仍打开时送达。
+
+// lineReader 每次 Read 返回一整行 SSE 帧，之后阻塞直到 release。
+//
+// 它模拟上游「先吐一帧、再思考、再吐下一帧」的真实形态：
+// 一个 SSE 帧在 TCP 上通常整段到达，不会逐字节交错。
+// 第一行可读、后续行不可读，正是区分「读到即回调」
+// 与「读完整个流才回调」的决定性条件：
+// 旧实现在这里必然卡到超时。
+type lineReader struct {
+	lines    []string
+	idx      int
+	release  chan struct{}
+	released bool
+}
+
+// Read 实现 io.Reader：逐行返回；第一行之后阻塞等 release。
+func (r *lineReader) Read(p []byte) (int, error) {
+	if r.idx >= len(r.lines) {
+		return 0, io.EOF
+	}
+	if r.idx > 0 && !r.released {
+		select {
+		case <-r.release:
+			r.released = true
+		case <-time.After(10 * time.Second):
+			return 0, io.EOF
+		}
+	}
+	line := r.lines[r.idx]
+	r.idx++
+	n := copy(p, []byte(line))
+	return n, nil
+}
+
+// TestStreamFramesEmitsFirstFrameBeforeStreamEnds 验证首帧在上游流结束前就送达。
+//
+// 这是 TTFT 修复的核心回归用例：若实现仍在读完整个流后才回调，
+// 它会一直等第二行（lineReader 在那里阻塞），
+// 本用例会在首帧通道上超时失败。
+func TestStreamFramesEmitsFirstFrameBeforeStreamEnds(t *testing.T) {
+	reader := &lineReader{
+		lines: []string{
+			"data: " + `{"choices":[{"delta":{"content":"first"}}]}` + "\n\n",
+			"data: " + `{"choices":[{"delta":{"content":"second"}}]}` + "\n\n",
+			"data: [DONE]\n\n",
+		},
+		release: make(chan struct{}),
+	}
+
+	got := make(chan string, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		streamFrames(reader, func(frame string) bool {
+			select {
+			case got <- frame:
+			default:
+			}
+			return true
+		})
+	}()
+
+	select {
+	case frame := <-got:
+		if !strings.Contains(frame, "first") {
+			t.Fatalf("first frame = %q, want content 'first'", frame)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("first frame was not emitted before the upstream stream ended")
+	}
+
+	// 释放剩余内容，让 goroutine 正常结束。
+	close(reader.release)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("streamFrames did not finish after release")
+	}
+}
+
+// TestStreamFramesStopsOnEmitFalse 验证回调返回 false 时停止读取。
+// 下游断开后必须立刻停止读上游，不能继续占用连接。
+func TestStreamFramesStopsOnEmitFalse(t *testing.T) {
+	payload := "data: " + `{"choices":[{"delta":{"content":"a"}}]}` + "\n\n" +
+		"data: " + `{"choices":[{"delta":{"content":"b"}}]}` + "\n\n"
+	count := 0
+	streamFrames(strings.NewReader(payload), func(frame string) bool {
+		count++
+		return false
+	})
+	if count != 1 {
+		t.Fatalf("emitted %d frames, want 1 (emit false must stop reading)", count)
+	}
+}
+
+// TestScanStreamFramesStillCollectsAllFrames 验证同步收集路径行为不变。
+// 该路径仍需收齐全部分片后返回，供宿主不持有流 id 时使用。
+func TestScanStreamFramesStillCollectsAllFrames(t *testing.T) {
+	payload := "data: " + `{"choices":[{"delta":{"content":"a"}}]}` + "\n\n" +
+		"data: " + `{"choices":[{"delta":{"content":"b"}}]}` + "\n\n" +
+		"data: [DONE]\n\n"
+	frames := scanStreamFrames(strings.NewReader(payload))
+	if len(frames) != 2 {
+		t.Fatalf("frames = %d, want 2", len(frames))
+	}
+}

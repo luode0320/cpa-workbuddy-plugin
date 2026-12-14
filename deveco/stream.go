@@ -49,12 +49,15 @@ func pumpStream(params pumpStreamParams) {
 	}
 	defer stream.Close()
 	defer releaseUpstreamSession(upstream, sa, modelFromStreamBody(body))
-	for _, chunk := range scanStreamFrames(stream) {
+	// 逐帧转发：上游吐第一帧就推给宿主，不等整条流读完。
+	// 旧实现先收齐全部分片再转发，会把首字延时拖到与总耗时相同。
+	streamFrames(stream, func(chunk string) bool {
 		if err := streamEmit(streamID, []byte(chunk)); err != nil {
 			// 下游客户端已断开：停止读上游。
-			return
+			return false
 		}
-	}
+		return true
+	})
 	recordExecutorOutcome(req, nil)
 	streamClose(streamID)
 }

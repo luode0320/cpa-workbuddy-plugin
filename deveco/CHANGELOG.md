@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.4.1 (2026-12-14)
+
+### Fix - 首字延时（TTFT）根因：流式首帧被缓冲到整段响应结束
+
+生产实测 205 条成功请求的 `ttft/latency` 比值 **100% ≥ 0.97**（p50 = 0.9986），
+即客户端拿到第一帧时整段响应已经结束 —— 首字延时等于总耗时，
+这是「首字延时很高、推理耗时很长」的直接成因。
+
+- **根因**：`deveco/stream_frames.go` 的 `scanStreamFrames` 先把整条上游 SSE 流读完、
+  再把分片逐个返回；`deveco/stream.go` 的 `pumpStream` 再把这些分片逐帧推给宿主。
+  宿主只能在全部生成结束后才收到第一帧。
+- **修复**：新增 `streamFrames(stream, emit)` 逐帧回调版本，`pumpStream` 改用它；
+  上游吐第一帧就立刻推给客户端，首字延时回到真实值。
+  `scanStreamFrames` 保留给「宿主不持有流 id」的同步收集路径（该路径本就需收齐全部分片）。
+- **回归测试**：新增 `TestStreamFramesEmitsFirstFrameBeforeStreamEnds`
+  （用逐行投递的 reader 模拟上游慢慢生成，验证首帧在上游流仍打开时送达）、
+  `TestStreamFramesStopsOnEmitFalse`（下游断开后立即停止读上游）、
+  `TestScanStreamFramesStillCollectsAllFrames`（同步收集路径行为不变）。
+  已做反向验证：把实现退回「读完整个流才回调」后，核心用例稳定失败。
+- **未改动**：上下文规模、thinking 开关、请求超时、账号轮换策略均未调整。
+  生产实测证明上下文大小与 thinking 都不是失败的决定变量（见下）。
+
+### 本轮生产实测结论（口径纠正，不改代码）
+
+- **受控对照推翻「thinking 是决定变量」**：同账号、同 8K 上下文下，
+  不传 thinking 与 `thinking:{"type":"enabled"}` 均 HTTP200；
+  带 thinking 只是响应体变大（1500 → 4454/5879 字节）、耗时增加。
+- **受控对照推翻「账号状态是原因」**：同账号连续 5 次全部成功；
+  换账号立刻 502，但 45 秒后同一账号又成功 → 502 是时间窗口性的网关级故障。
+- **502 是上游阶段性故障**：183 次失败里 90% 聚成 13 个时间窗，
+  每窗持续 2~45 分钟，窗与窗之间请求正常。
+- **「49.9% 失败率」是口径错误**：tracker 的 `failed=true` 记录的是「一次上游尝试」，
+  不是「一个客户端请求」。按宿主访问日志，99 个出现过上游失败的客户端请求
+  **最终 99 个全部返回 200**，代价是耗时 p50 207s、max 1010s。
+- **上游限流信号**：上游用 `HTTP 200 + SSE error frame` 返回
+  `UserSessionLimitExceeded: New session request rate exceeded`，
+  密集探测时会出现（新建会话 6 次限流 1 次，复用同一会话 6 次限流 0 次）。
+  生产日志中该特征 0 次出现（生产流量密度低），**本版不据此改动会话策略**。
+- **`exitSessionQueue` 释放语义**：按账号+模型释放，不按 Chat-Id
+  （随机 Chat-Id 释放同样返回 `{"code":200,"message":"success","data":true}`）；
+  但不带 Chat-Id 会 HTTP400，因此 Chat-Id 是必填校验字段。现有释放逻辑有效。
+
+### 新增
+
+- `scripts/deveco_prod_monitor.py`：生产只读监控脚本，
+  一键输出客户端层面失败率、TTFT 与总耗时关系、错误类型分布、
+  失败时间聚类、换号重试放大倍数与代价。
+  内置口径纪律：宿主日志 CST / tracker UTC 的 8 小时差、
+  tracker 失败记录是「上游尝试」而非「客户端请求」、
+  `failure_status` 字段不可用于失败分类。
+
 ## 0.4.0 (2026-12-14)
 
 ### Feat - 令牌续期双保险：7 小时主动 + 24 小时兜底，宿主 401 应急不误拦

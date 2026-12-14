@@ -13,17 +13,49 @@ import (
 // 与凑卡转发、槽位释放不同类。
 //
 // 最近修改时间：2026-12-14 00:05:00；改动原因：拆分流式分帧逻辑。
+// 2026-12-14 17:40:00；改动原因：新增逐帧回调版本，消除首帧缓冲。
 
 // scanStreamFrames 读取一条 SSE 流并返回可直接转发的分片。
 //
 // [参数] stream 上游流。
 // [返回] []string：分片正文。
 // 最近修改时间：2026-12-13 05:25:00；改动原因：新增 SSE 分帧读取。
+// 2026-12-14 17:40:00；改动原因：改为逐帧回调实现，消除首帧缓冲。
 //
 // 上游实测是 5 个 data 块加一个 [DONE]；这里按 data: 前缀取正文，
 // 并丢掉空值 delta 字段，避免严格 OpenAI 客户端拒绝。
+//
+// 本函数只用于「宿主不持有流 id」的同步收集路径：
+// 那条路径本来就必须收齐全部分片才能返回，不存在首帧可提前的问题。
+// 持有流 id 的异步路径必须走 streamFrames。
 func scanStreamFrames(stream interface{ Read([]byte) (int, error) }) []string {
 	frames := make([]string, 0, 16)
+	streamFrames(stream, func(frame string) bool {
+		frames = append(frames, frame)
+		return true
+	})
+	return frames
+}
+
+// streamFrames 读取一条 SSE 流，每读到一帧就立刻回调。
+//
+// [参数] stream 上游流；emit 分片回调，返回 false 时停止读取。
+// [返回] 无。
+// 最近修改时间：2026-12-14 17:40:00；改动原因：新增逐帧回调，消除首帧缓冲。
+//
+// 这是修复首字延时（TTFT）的关键：旧实现先把整条上游流读完、
+// 再逐帧转发，宿主只能在全部生成结束后才拿到第一帧，
+// 于是 TTFT 与总耗时几乎相等（生产实测 191 条成功请求里
+// 191 条的 ttft/latency 比值 >= 0.993，p50 为 0.999）。
+// 改为读到即回调后，上游吐第一帧就转发给客户端，首字延时回到真实值。
+//
+// 终止契约与 scanStreamFrames 一致：
+// event: done 与 data: [DONE] 都必须立即停止读取，
+// 否则会死等在 Keep-Alive 空闲连接上直到上游超时。
+func streamFrames(stream interface{ Read([]byte) (int, error) }, emit func(frame string) bool) {
+	if emit == nil {
+		return
+	}
 	scanner := bufio.NewScanner(stream)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
@@ -47,16 +79,19 @@ func scanStreamFrames(stream interface{ Read([]byte) (int, error) }) []string {
 			break
 		}
 		if err := decodeStreamError(payload); err != nil {
-			frames = append(frames, errorFrame(err))
+			if !emit(errorFrame(err)) {
+				return
+			}
 			continue
 		}
 		cleaned := cleanChunkJSON(payload)
 		if cleaned == "" {
 			continue
 		}
-		frames = append(frames, "data: "+cleaned+"\n\n")
+		if !emit("data: "+cleaned+"\n\n") {
+			return
+		}
 	}
-	return frames
 }
 
 // stripDataPrefix 去掉 SSE 的 data: 前缀。
