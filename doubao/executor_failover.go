@@ -49,6 +49,11 @@ type failoverParams struct {
 	Video videoParams
 	// OnDelta 是文本增量回调。
 	OnDelta func(string)
+	// OnDiscard 在本次尝试的响应被判成额度耗尽提示、需要整段丢弃时回调。
+	//
+	// 流式路径已经累计了正文帧或扣留缓冲区，必须在这里清空，否则换号成功后的新回答
+	// 会和被丢弃的额度提示拼在一起。
+	OnDiscard func()
 }
 
 // [参数] params: 本次执行的入参。
@@ -78,6 +83,12 @@ func runWithFailover(params failoverParams) (*completionResult, *StoredAuth, err
 			break
 		}
 
+		// 1. 换号重试前清掉上一次失败尝试的未下发残留：流式路径可能已经扣留了一段
+		//    正文（或累了一批未交付的帧），不清掉会拼进换号后的新回答。
+		if attempt > 0 && params.OnDiscard != nil {
+			params.OnDiscard()
+		}
+
 		ctx, cancel := context.WithTimeout(context.Background(), params.Timeout)
 		res, errRun := collectCompletionWithResume(ctx, completionRequestParams{
 			Account: current,
@@ -87,6 +98,17 @@ func runWithFailover(params failoverParams) (*completionResult, *StoredAuth, err
 			Video:   params.Video,
 		}, onDelta)
 		cancel()
+
+		// 1. 上游可能以 HTTP 200 纯文本回额度耗尽提示：它不是回答，是账号级失败，
+		//    必须走冷却与换号，否则客户端会把提示当正文收尾（「一次性回复就断开」）。
+		if errRun == nil {
+			if errQuota := quotaFailureOf(res); errQuota != nil {
+				if params.OnDiscard != nil {
+					params.OnDiscard()
+				}
+				errRun = errQuota
+			}
+		}
 
 		if errRun == nil {
 			// 1. 成功按本次请求的模型维度清账：模型级失败只涉及这一个模型，

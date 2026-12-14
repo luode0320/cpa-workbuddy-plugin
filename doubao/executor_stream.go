@@ -129,6 +129,13 @@ func collectStreamResponse(run streamRunParams) ([]byte, error) {
 		Prompt:  prompt,
 		Resume:  resume,
 		Video:   params,
+		// 额度耗尽提示被丢弃时清空已累计的帧与过滤状态，换号后的回答从干净状态重新开始。
+		OnDiscard: func() {
+			chunks = nil
+			completion.Reset()
+			filter = newToolStreamFilter(len(run.toolSpecs) > 0)
+			first = true
+		},
 		OnDelta: func(delta string) {
 			completion.WriteString(delta)
 			text := filter.push(delta)
@@ -236,6 +243,8 @@ func pumpCompletionStream(run streamRunParams) {
 	promptText := prompt
 	resumeNow := resume
 	var deferBuf strings.Builder
+	// 额度提示守卫：正文开头像额度耗尽提示时先扣住，确认不是提示再放行。
+	guard := newQuotaGuard()
 	var res *completionResult
 	var used *StoredAuth
 	var errRun error
@@ -247,6 +256,7 @@ func pumpCompletionStream(run streamRunParams) {
 		completion.Reset()
 		deferBuf.Reset()
 		first = true
+		guard = newQuotaGuard()
 		// 2. 延迟窗口：本轮还要判零调用，正文先扣住不下发，免得客户端提前把回合收掉。
 		deferring := attempt+1 < maxAttempts
 		res, used, errRun = runWithFailover(failoverParams{
@@ -257,11 +267,24 @@ func pumpCompletionStream(run streamRunParams) {
 			Prompt:  promptText,
 			Resume:  resumeNow,
 			Video:   params,
+			// 额度提示这条尝试整段作废：已扣住/已累计的内容全部清掉，换号后的回答从干净状态开始。
+			// first 不重置：已下发过帧时客户端已收到首帧，重置会让后续帧重复带 role。
+			OnDiscard: func() {
+				filter = newToolStreamFilter(len(run.toolSpecs) > 0)
+				completion.Reset()
+				deferBuf.Reset()
+				guard = newQuotaGuard()
+			},
 			OnDelta: func(delta string) {
 				completion.WriteString(delta)
-				// 3. 延迟窗口内先攒着；攒够预算说明模型在正常作答，立刻放行并转实时。
+				// 额度提示守卫：扣留期间不下发任何帧。
+				released := guard.push(delta)
+				if released == "" {
+					return
+				}
+				// 延迟窗口内先攒着；攒够预算说明模型在正常作答，立刻放行并转实时。
 				if deferring {
-					deferBuf.WriteString(delta)
+					deferBuf.WriteString(released)
 					if deferBuf.Len() <= toolDeferLimit {
 						return
 					}
@@ -276,7 +299,7 @@ func pumpCompletionStream(run streamRunParams) {
 					translator.emit(streamID, payload)
 					return
 				}
-				text := filter.push(delta)
+				text := filter.push(released)
 				if text == "" {
 					return
 				}
@@ -291,6 +314,16 @@ func pumpCompletionStream(run streamRunParams) {
 		if attempt == 0 {
 			backupRes = res
 			backupUsed = used
+		}
+		// 流结束时守卫还扣着文本，说明开头可疑但整段没超上限：现在确认真不是额度提示，放行。
+		if pending := guard.release(); pending != "" {
+			if deferring {
+				deferBuf.WriteString(pending)
+			} else if text := filter.push(pending); text != "" {
+				payload := streamDelta(chat.Model, text, first)
+				first = false
+				translator.emit(streamID, payload)
+			}
 		}
 		if !deferring {
 			break
@@ -319,6 +352,9 @@ func pumpCompletionStream(run streamRunParams) {
 		used = backupUsed
 		errRun = nil
 		filter = newToolStreamFilter(len(run.toolSpecs) > 0)
+		// 被丢弃尝试重置过累计正文，回退时必须把第一次答复重新计入，否则用量估算为零。
+		completion.Reset()
+		completion.WriteString(res.Text)
 		text := filter.push(res.Text)
 		if text != "" {
 			if payload := streamDelta(chat.Model, text, first); payload != nil {
