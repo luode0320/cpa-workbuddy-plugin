@@ -19,6 +19,14 @@
 
 - 已下线插件：`gemini-provider`（2026-10-11）、`notion-provider`（2026-10-22）。**`doubao-provider` 2026-10-22 下线、2026-11-14 以工作模式 0.1.7 重新上线；0.1.8 面板重写与导入导出、0.1.9 书签一键授权、0.1.11 测试模型改别名目录 + conversation_mode 改整数、0.1.19 出站 session 组过滤（后被 0.1.21 撤销）、0.1.20 错误码文案改写、0.1.21 真实设备指纹 `s_v_web_id` 采集、0.1.22 新增网页链路别名 `doubao/web`、0.1.31~0.1.38 多账号会话粘性/拒答态/封面图/msToken 自动续期/空闲保活、0.1.39 吸收 ChinaCPA 视频生成逻辑 —— 均已上线并热重载，生产 `active_version=0.1.39`（2026-11-25）。**
 
+- **本会话（2026-12-14 20:45 - 21:00）：生产修复版被 08:30 重启抹掉后已重新装回 —— traework 1.0.8 / workbuddy 1.2.2 热重载生效，自动续期与 refreshedAt 落盘均已实测**：
+  - **回退机制查清（日志原证）**：容器 08:30:42/43 启动时宿主配置已指向旧版，日志 `plugin loaded ... traework-provider version=1.0.6`、`workbuddy-provider version=1.1.1`；随后 08:30:55 平台按「旧文件清理」删掉 `traework-provider-v1.0.7/v1.0.8`、`workbuddy-provider-v1.2.0/v1.2.1/v1.2.2`（`old plugin file removed`）。即：重启 + 配置指向旧版 → 新二进制被当孤儿删除。**运维结论：容器一旦重启，必须复核版本并按需重装**。
+  - **重装（未重启容器）**：`plugin-store/traework-provider/install?version=1.0.8`、`.../workbuddy-provider/install?version=1.2.2` 均返回 `installed` + `restart_required:false`；日志 `hot reloaded active_version=1.0.8 retired_version=1.0.6`（20:49:06）、`active_version=1.2.2 retired_version=1.1.1`（20:50:55）。**踩坑**：workbuddy 首次 install 只落盘不加载（无 hot reload 记录、`/keepalive/status` 仍是旧字段），**同版本再 install 一次才触发热重载**；traework 一次即生效。
+  - **调度口径回读（两插件一致）**：`active_interval_hours=8 / check_interval_hours=1 / refresh_threshold_hours=7 / requested_interval_hours=8`。
+  - **自动续期实测（定时轮，非手动 force）**：traework `last_run.when=2026-12-14T20:50:08+08:00`，29 账号 28 refreshed / 1 session-dead；workbuddy `20:51:58`，2/2 refreshed。凭据 `refreshedAt` 已落盘：traework 28 个 = `2026-12-14T12:50:08~10Z`（session-dead 账号无此字段，符合预期，session-dead 策略仍为 manual-toggle-only）、workbuddy 2 个 = `12:51:58Z`（此前缺字段的问题已消除）。落盘 `.so` sha256 与 release 一致：traework `c5a62cd6…561f02`、workbuddy `a94adf00…3c8b4d`。
+  - **容器未重启**：`StartedAt=2026-12-14T00:30:42Z`、`RestartCount=0`；宿主机 `config/config.yaml` mtime=20:48:54，版本元数据已持久化到 bind mount。
+  - **待取证（红线仍未闭环）**：以 12:50Z 为基准，下一轮自动续期应落在 19:50Z–20:50Z（12-15 03:50–04:50 CST），届时以 `refreshedAt` 差值确认实际间隔 ≤8h；已设自查提醒。容器若在此期间被重启，取证需重新起算。
+  - **旁证（非本轮改动，未处理）**：宿主机 `/auths` 有 3 个 workbuddy 凭据文件，CPA 清单只列 2 个（`700fd592…` 于 20:53:46 被外部写入，未进清单）。
 - **本会话（2026-12-14 19:30）：豆包思考推理能力实测 —— 「上游本来就不支持」被推翻，决定字段锁定为 `option.need_deep_think`**：
   - **用户问题**：「我们测试了豆包的模型，发现好像还是没有开启思考推理能力，是上游本来就不支持吗」。本轮结论：**不是上游不支持**。
   - **决定性证据（浏览器原始 SSE，真实点击发送，非重放）**：豆包网页端「专家」模式原始请求 `option.need_deep_think=3`、`ext.use_deep_think="3"`，原始 SSE 实测 `block_type={10000:8, 10040:2}`、`cot_switch=3,3`，UI 出现「已完成思考」折叠块 —— **上游确实会下发独立思考块 10040**。
