@@ -19,6 +19,17 @@
 
 - 已下线插件：`gemini-provider`（2026-10-11）、`notion-provider`（2026-10-22）。**`doubao-provider` 2026-10-22 下线、2026-11-14 以工作模式 0.1.7 重新上线；0.1.8 面板重写与导入导出、0.1.9 书签一键授权、0.1.11 测试模型改别名目录 + conversation_mode 改整数、0.1.19 出站 session 组过滤（后被 0.1.21 撤销）、0.1.20 错误码文案改写、0.1.21 真实设备指纹 `s_v_web_id` 采集、0.1.22 新增网页链路别名 `doubao/web`、0.1.31~0.1.38 多账号会话粘性/拒答态/封面图/msToken 自动续期/空闲保活、0.1.39 吸收 ChinaCPA 视频生成逻辑 —— 均已上线并热重载，生产 `active_version=0.1.39`（2026-11-25）。**
 
+- **本会话（2026-12-14 22:00 - 2026-12-15 00:40）：doubao-provider 1.5.1 修掉「回合回一次就断」，工具调用两轮闭环打通 —— 热重载生效、容器未重启**：
+  - **用户主诉**：「doubao一次性就回复了导致只要路由到doubao的请求都会断开, 因为doubao的回答会结束本次对话, 这是一个几乎无法使用的问题, 必须解决」。
+  - **第一段根因（1.5.0）**：插件把客户端 `tools` 整条链路吞掉，模型永远只回文本；方案改为「提示词协议 + 围栏块解析 + 标准 `tool_calls` / `function_call` 帧」，不依赖上游原生 Function Calling。
+  - **第二段根因（1.5.1，本轮）**：`doubao/convert.go` 的 `buildPrompt` 在正文为空时整条丢弃 assistant 消息，而助手发起工具调用的那条消息只有 `tool_calls`、没有 `content` → 提示词里没有「助手已调用 read_file」，模型不记得调过工具，叠加「涉及读文件就必须调用工具」规则后重复调用、永不产出正文。生产表现为第一轮出 `function_call`、回灌 `function_call_output` 后第二轮又调同一个工具、正文为空。
+  - **修复**：`chatMessage` 增 `ToolCalls` 字段与 `toolCallsText()`，`buildPrompt` 把调用记录折成「助手：调用工具 read_file({...})」并排在「工具返回：」之前（参数兼容 JSON 字符串与对象两种写法）；`toolPromptSection` 补第 6 条「已有工具返回就必须基于结果作答，禁止重复调用同一个工具」。
+  - **代码级**：新增 4 个用例（含 Responses 第二轮端到端三要素有序）+ `TestToolPromptSection` 补断言；`go vet ./...` 无输出；`go test -count=1 ./...` 112.9s、`go test -race -count=1 ./...` 139.3s 全绿；编码逐字节扫描 7 个文件 utf8 no-bom lf clean endnl，`CHANGELOG.md` 1316 CRLF / 0 孤立 LF（编辑过程一度把 `convert.go`、`executor_test.go` 写成 CRLF，已按字节还原后复核）。
+  - **发布链**：代码 `e02a263`（8 文件 +218/−9）→ CI（5 平台成功、`darwin/arm64` cancelled 属 allow_partial 常态、`Release` success）→ 资产 5/5 checksums OK → `publish-assets.py doubao-provider 1.5.1 --allow-missing` → `validate-registry.py` OK 19 plugins → registry `96cca01`（32/32 仅动 doubao 段）→ 文档 `25d7509`，全部已推 origin/main。
+  - **生产闭环（真实证据）**：install `http=200 / version:1.5.1 / restart_required:false`；日志 `plugin hot reloaded active_version=1.5.1 retired_version=1.5.0`；落盘 `.so` sha256 `3b419025…0f3f22` 与 release zip 内 `doubao-provider.so` 一致；容器 `cli-proxy-api Up 14 hours` 未重启；`configured/registered/enabled/effective` 四项均 true。行为实测：`/v1/responses` 第 1 轮 `function_call` 3 处 + 正文空 + 无围栏泄漏，第 2 轮 `function_call` 0 处 + 正文含工具结果（换 marker 复跑同样通过）；`/v1/chat/completions` 两轮同结论；8 工具场景第 2 轮正文给出「一共 5 个 .go 文件」。
+  - **未复现（如实记）**：1.5.0 首次 `/v1/responses` 探测返回「很抱歉，我没有可用的 read_file 工具」，同形态请求后续复测均正常产出 `function_call`，该次失败未复现、不归因代码。
+  - **文档**：`doc/4-bugs/2026-12-14_234500_doubao忽略tools导致agent回合回一次就断根因.md`（新增 §8 第二段根因）、`doc/5-tests/2026-12-15_003000_doubao-1.5.0至1.5.1工具调用桥接_测试记录.md`。
+  - **遗留**：`darwin/arm64` 运行器池取不到 runner（5 平台口径与 1.4.3 一致）；工具极多时提示词与首字延迟会上升，未做工具数量上限。
 - **本会话（2026-12-14 20:48 - 21:05）：opencode-provider 1.0.16 发布并修复 HTTP 499 误报 —— 热重载生效、生产行为验收通过、容器未重启**：
   - **根因**：`opencode/executor_stream.go` 流式收尾顺序为「先同步落盘用量、再关闭下游流」；用量快照落盘实测约 62ms，客户端收到 `response.completed` 后立即断开，关闭动作落入取消后的请求上下文，宿主记为 499。minimax 同路径空窗约 1ms 记为成功，故定性为 tracker 统计误报，不是上游不可用。
   - **修复**：调换顺序 —— 先 `MethodHostStreamClose`（约 236 行）再 `commitUsage`（约 241 行）；不采用「忽略所有 downstream closed」的宽泛忽略。新增 `executor_stream_test.go`（100 行）断言关闭时 usage 事件为 0；变异验证（把 commitUsage 前置）测试立即失败，证明可捕获旧顺序。`cgo-shim-build.py opencode` build/vet/test 全绿。
