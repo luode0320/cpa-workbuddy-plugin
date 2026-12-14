@@ -12,9 +12,15 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-// TestKeepAliveOAuthRecordRefreshesThenClaims 验证保活会先续期到期令牌再签到领取；
-// 判据防止用过期令牌签到或漏掉领取动作；无外部副作用。
-func TestKeepAliveOAuthRecordRefreshesThenClaims(t *testing.T) {
+// TestKeepAliveOAuthRecordRefreshesToken 验证保活只做令牌续期、不再领取签到积分。
+//
+// 2026-12-14 语义变更：签到领取已移交每日零点对齐任务（runDailySigninTask），
+// 保活任务只负责令牌续期。两者并存时保活会在任意时刻打一批签到请求，
+// 与每日签到叠加制造上游限流（生产实测全池并发领取触发 23/50 个 429）。
+//
+// 判据：过期令牌被续期并写回；签到接口一次都不被调用。
+// 无外部副作用。
+func TestKeepAliveOAuthRecordRefreshesToken(t *testing.T) {
 	var signinMethod, signinAuth string
 	fx := &oauthRefreshFixture{
 		tokenStatus: http.StatusOK,
@@ -59,13 +65,11 @@ func TestKeepAliveOAuthRecordRefreshesThenClaims(t *testing.T) {
 	if fx.tokenCalls != 1 {
 		t.Fatalf("refresh attempts = %d, want 1 for expired token", fx.tokenCalls)
 	}
-	if fx.signinCalls != 1 {
-		t.Fatalf("signin attempts = %d, want 1", fx.signinCalls)
+	// 1. 保活不再领取签到：签到接口一次都不该被打到。
+	if fx.signinCalls != 0 {
+		t.Fatalf("signin attempts = %d, want 0 because claiming moved to the daily signin task", fx.signinCalls)
 	}
-	if signinMethod != http.MethodPost {
-		t.Fatalf("signin method = %q, want POST for claim", signinMethod)
-	}
-	if signinAuth != "Bearer fresh-token" {
-		t.Fatalf("signin authorization = %q, want the refreshed token", signinAuth)
+	if signinMethod != "" || signinAuth != "" {
+		t.Fatalf("signin request leaked from keepalive: method=%q auth=%q", signinMethod, signinAuth)
 	}
 }

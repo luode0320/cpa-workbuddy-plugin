@@ -11,6 +11,39 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
+// TestProbeOAuthAccountReportsRateLimitAsUndetermined 校验面板探活把限流报成暂不可判。
+//
+// 判据：上游返回 429 时结果为「暂不可判定授权状态」，而不是「授权失败」。
+// 限流只是此刻拿不到签到状态，把它显示成失败会诱导运维误处置账号。
+// 无外部副作用。
+func TestProbeOAuthAccountReportsRateLimitAsUndetermined(t *testing.T) {
+	// 关掉退避基数：用例要验证语义，不需要真等 10 秒。
+	base := signinRetryBaseDelay
+	signinRetryBaseDelay = 0
+	t.Cleanup(func() { signinRetryBaseDelay = base })
+
+	m, _ := newTestManager(func(method string, payload []byte) ([]byte, error) {
+		if method != pluginabi.MethodHostHTTPDo {
+			return hostOK(map[string]any{}), nil
+		}
+		return hostOK(pluginapi.HTTPResponse{StatusCode: http.StatusTooManyRequests, Body: []byte(`{"msg":"too many requests"}`)}), nil
+	})
+	m.cfg.Region = "cn"
+
+	result := m.probeOAuthAccount(authRecord{Type: ProviderID, Region: "cn", KeyType: "oauth", AccessToken: "token-abc"})
+	// 限流不能报成「授权有效」：面板把 ok=true 渲染成「授权有效」，
+	// 会让运维误以为凭据已被确认。必须报失败状态，由文案区分。
+	if result.OK {
+		t.Fatalf("rate limit must not be reported as a valid credential: %+v", result)
+	}
+	if !strings.Contains(result.Message, "限流") {
+		t.Fatalf("check message = %q, want it to report the rate limit", result.Message)
+	}
+	if !strings.Contains(result.Message, "暂不可判") {
+		t.Fatalf("check message = %q, want it to say the state is undetermined", result.Message)
+	}
+}
+
 // TestFetchOAuthQuotaKeepsSigninPointsOutOfBalance 验证签到积分不写进余额口径。
 //
 // 场景：会员信息接口失败（上游异常），只有签到接口可用——上游签到日历里有

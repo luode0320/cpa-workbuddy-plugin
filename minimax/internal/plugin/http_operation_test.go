@@ -164,7 +164,7 @@ func TestQuiesceCancelsActiveHTTPHandlers(t *testing.T) {
 			var activeMu sync.Mutex
 			activeID := ""
 			var once sync.Once
-			f.responder = wrapWithCatalog(multiRouteCatalog, func(method string, payload []byte) ([]byte, error) {
+			f.setResponder(wrapWithCatalog(multiRouteCatalog, func(method string, payload []byte) ([]byte, error) {
 				switch method {
 				case pluginabi.MethodHostHTTPDo:
 					var wire hostHTTPReq
@@ -191,7 +191,7 @@ func TestQuiesceCancelsActiveHTTPHandlers(t *testing.T) {
 					}
 				}
 				return hostOK(struct{}{}), nil
-			})
+			}))
 			var request any
 			if method == pluginabi.MethodExecutorExecute {
 				request = executorRequest{ExecutorRequest: pluginapi.ExecutorRequest{AuthProvider: ProviderID, AuthAttributes: map[string]string{"api_key": testKey}, Model: "minimax/chat-model", SourceFormat: "openai", Payload: []byte(ccRequestBody)}, HostCallbackID: "scope-quiesce"}

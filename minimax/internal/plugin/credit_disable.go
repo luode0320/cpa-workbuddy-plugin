@@ -90,7 +90,7 @@ var (
 
 	// creditDisableProbe 缓存本轮探活结果，避免同一轮重复打上游。
 	// 它是内存加速，不是真相源：真相源是盘上的积分余额与 disabled 状态。
-	creditDisableProbe = map[string]bool{}
+	creditDisableProbe = map[string]creditProbeState{}
 
 	// creditDisableProbeFn 是探活注入点：生产用真实实现，单测替换为假探活。
 	// 第三个参数传 Manager，避免用匿名闭包绑定接收者。
@@ -539,25 +539,36 @@ func creditProbeKey(entry pluginapi.HostAuthFileEntry) string {
 //
 // 结果写入本轮缓存，同一轮内后续调用不再打上游。
 // [参数] ctx：调用上下文；entry：宿主账号条目。
-// [返回] true 表示账号探活成功。
-// 最近修改时间：2026-12-13 04:00:00；改动原因：改为传 Manager 给注入点。
+// [返回] true 表示账号探活明确成功。
+// 最近修改时间：2026-12-14 04:35:00；改动原因：探活改为三态，
+// 只有「明确有效」才放行恢复；「暂不可判」与「失效」都保持停用。
 func (m *Manager) creditProbeOK(ctx context.Context, entry pluginapi.HostAuthFileEntry) bool {
+	state := m.creditProbeState(ctx, entry)
+	return state.Verdict == creditProbeValid
+}
+
+// creditProbeState 取账号本轮探活结论。
+//
+// [参数] ctx：调用上下文；entry：宿主账号条目。
+// [返回] 三态探活结论；没有探活数据时返回未知态。
+// 最近修改时间：2026-12-14 04:35:00；改动原因：新增，缓存三态结论。
+func (m *Manager) creditProbeState(ctx context.Context, entry pluginapi.HostAuthFileEntry) creditProbeState {
 	key := creditProbeKey(entry)
 	if key == "" {
-		return false
+		return creditProbeState{Verdict: creditProbeUnknown}
 	}
 	creditDisableMu.Lock()
-	if ok, seen := creditDisableProbe[key]; seen {
+	if state, seen := creditDisableProbe[key]; seen {
 		creditDisableMu.Unlock()
-		return ok
+		return state
 	}
 	creditDisableMu.Unlock()
 
-	ok := creditDisableProbeFn(ctx, m, entry)
+	state := creditDisableProbeFn(ctx, m, entry)
 	creditDisableMu.Lock()
-	creditDisableProbe[key] = ok
+	creditDisableProbe[key] = state
 	creditDisableMu.Unlock()
-	return ok
+	return state
 }
 
 // forgetCreditProbe 清掉账号的探活缓存。
@@ -576,28 +587,110 @@ func forgetCreditProbe(key string) {
 // 最近修改时间：2026-12-13 04:00:00；改动原因：新增，防止上一轮结论跨轮生效。
 func resetCreditProbeForRound() {
 	creditDisableMu.Lock()
-	creditDisableProbe = map[string]bool{}
+	creditDisableProbe = map[string]creditProbeState{}
 	creditDisableMu.Unlock()
+}
+
+// creditProbeVerdict 是凭据探活的三态结论。
+//
+// 为什么必须三态：恢复闸门要求「探活成功」才放行账号，
+// 此前探活复用签到状态接口，于是上游一限流（429）就等于「凭据失效」，
+// 被签到限流挡住的账号永远恢复不了。2026-12-13 生产实测：
+// 账号 a4c68a4bef5f6cfa 签到补回 400 分（余额 9.44 -> 409.44），
+// 只要签到请求撞上 429 就再也恢复不了；限流消退后探活通过才恢复成功。
+type creditProbeVerdict int
+
+const (
+	// creditProbeInvalid 表示凭据确实失效：上游明确拒绝（401/403）。
+	creditProbeInvalid creditProbeVerdict = 0
+	// creditProbeUnknown 表示暂不可判：限流、上游异常、网络失败。
+	//
+	// 「暂不可判」不等于「失效」：保持停用是安全的，但不能用它证明账号已死。
+	creditProbeUnknown creditProbeVerdict = 1
+	// creditProbeValid 表示凭据有效：上游正常返回了会员信息。
+	creditProbeValid creditProbeVerdict = 2
+)
+
+// creditProbeState 是本轮探活结论的缓存值。
+type creditProbeState struct {
+	// Verdict 是三态结论。
+	Verdict creditProbeVerdict
+	// Known 标记该结论是否来自真实探活（false 表示没有探活数据）。
+	Known bool
 }
 
 // probeAccountForCredit 对指定账号发起一次凭据有效性探活。
 //
-// 授权账号不走开放平台推理，这里以签到状态接口作为凭据有效性的判据：
-// 令牌可用即说明账号仍然有效。不能复用 m.probeAccount——它对 Disabled 账号
-// 一律返回「账号已停用」，而恢复判定的对象恰好都是已停用账号。
+// 探活链路与签到接口解耦（2026-12-14 修复）：
+//
+// 此前探活复用签到状态接口（fetchSignin(false)），于是上游签到限流（429）
+// 会直接被当成「凭据失效」，恢复闸门被永久锁死——生产上已出现
+// 「签到补回积分后账号仍停在 disabled」的现象。
+//
+// 现在探活改用会员信息接口（get_membership_info）：
+// 它与签到领取是两条独立链路，签到被限流不影响凭据判定。
+// 结论分三态：401/403 为失效（可据此保持停用），429/5xx/网络失败为未知
+// （保持停用但不算失效），正常返回为有效。
+//
+// 不能复用 m.probeAccount——它对 Disabled 账号一律返回「账号已停用」，
+// 而恢复判定的对象恰好都是已停用账号。
+//
 // [参数] ctx：调用上下文；m：管理器，用于发宿主 HTTP 请求；entry：宿主账号条目。
-// [返回] true 表示探活成功。
-// 最近修改时间：2026-12-13 04:00:00；改动原因：改用 fetchSignin 并尊重 ctx 超时。
-func probeAccountForCredit(ctx context.Context, m *Manager, entry pluginapi.HostAuthFileEntry) bool {
+// [返回] 三态探活结论。
+// 最近修改时间：2026-12-14 04:35:00；改动原因：探活与签到接口解耦，按状态码分三态，
+// 避免上游限流被误判为凭据失效而永久锁死恢复闸门。
+func probeAccountForCredit(ctx context.Context, m *Manager, entry pluginapi.HostAuthFileEntry) creditProbeState {
 	record := readAuthRecord(entry.Path)
 	if !isOAuthRecord(record) {
-		return false
+		return creditProbeState{Verdict: creditProbeInvalid, Known: true}
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, creditDisableProbeTimeout)
 	defer cancel()
-	if _, err := m.fetchSignin(probeCtx, record, false); err != nil {
-		debugTrace("credit probe failed index=%s err=%v", entry.AuthIndex, err)
-		return false
+	state := m.probeOAuthCredential(probeCtx, record)
+	if !state.Known {
+		debugTrace("credit probe unknown index=%s", entry.AuthIndex)
+		return state
 	}
-	return true
+	switch state.Verdict {
+	case creditProbeValid:
+		return state
+	case creditProbeInvalid:
+		debugTrace("credit probe invalid index=%s", entry.AuthIndex)
+	default:
+		debugTrace("credit probe unknown index=%s", entry.AuthIndex)
+	}
+	return state
+}
+
+// probeOAuthCredential 用会员信息接口判定凭据是否仍然有效。
+//
+// [参数] ctx：调用上下文；record：授权账号凭据。
+// [返回] 三态探活结论。
+// 最近修改时间：2026-12-14 04:35:00；改动原因：新增，探活走会员信息接口。
+func (m *Manager) probeOAuthCredential(ctx context.Context, record authRecord) creditProbeState {
+	do := m.hostDoFunc()
+	if do == nil {
+		return creditProbeState{Verdict: creditProbeUnknown}
+	}
+	m.mu.RLock()
+	cfg := m.cfg
+	m.mu.RUnlock()
+	region := orDefaultRegion(record.Region, cfg.Region)
+	record = m.ensureOAuthToken(ctx, record)
+	token := strings.TrimSpace(record.AccessToken)
+	if token == "" {
+		return creditProbeState{Verdict: creditProbeInvalid, Known: true}
+	}
+	member, err := m.fetchOAuthMembership(ctx, do, region, record, token)
+	if err == nil {
+		// 上游正常返回即证明凭据有效；余额为空不影响凭据判定。
+		_ = member
+		return creditProbeState{Verdict: creditProbeValid, Known: true}
+	}
+	// 明确拒绝（401/403 且续期后仍被拒）判定为失效。
+	if errors.Is(err, errOAuthExpired) {
+		return creditProbeState{Verdict: creditProbeInvalid, Known: true}
+	}
+	// 其它失败（限流、上游异常、网络）一律按「暂不可判」处理。
+	return creditProbeState{Verdict: creditProbeUnknown}
 }

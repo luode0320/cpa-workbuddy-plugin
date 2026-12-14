@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -22,8 +23,21 @@ import (
 //   - 登录授权账号：access_token 非空，key_type 为 oauth
 
 // handleCheckin 对一个或全部登录授权账号执行每日签到。
+//
+// 2026-12-14 变更两处：
+//  1. 计数口径修正：此前按 panel.Claimable 统计 claimed，但领取成功后
+//     normalizeSignin 会把 Claimable 置为 false（已领取就不可再领），
+//     于是 claimed 恒为 0。改为按「今日已领取」统计。
+//  2. 领取成功后立即刷新额度快照并判档：签到积分当天入账，
+//     被禁用的账号不必等下一次小时级快照才恢复。
+//
+// 全量领取走共享限速器串行执行，耗时按账号数线性增长
+// （生产 50 个账号、间隔 3 秒约需 150 秒）。
+//
 // [参数] req：管理请求，body 形如 {"auth_index":"..."}；留空表示全部授权账号。
 // [返回] 每个账号的签到结果。
+// 最近修改时间：2026-12-14 05:00:00；改动原因：修正 claimed 计数口径，
+// 并在领取成功后立即刷新额度快照与恢复判档。
 func (m *Manager) handleCheckin(req pluginapi.ManagementRequest) map[string]any {
 	var body struct {
 		AuthIndex string `json:"auth_index"`
@@ -35,6 +49,7 @@ func (m *Manager) handleCheckin(req pluginapi.ManagementRequest) map[string]any 
 	if err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
+	ctx := m.workContext()
 	results := make([]map[string]any, 0, len(targets))
 	claimed, skipped := 0, 0
 	for _, entry := range targets {
@@ -43,17 +58,25 @@ func (m *Manager) handleCheckin(req pluginapi.ManagementRequest) map[string]any 
 			skipped++
 			continue
 		}
-		panel, err := m.fetchSignin(context.Background(), record, true)
+		panel, err := m.fetchSignin(ctx, record, true)
 		item := map[string]any{"auth_index": entry.AuthIndex, "label": entry.Label}
 		if err != nil {
 			item["ok"] = false
 			item["error"] = err.Error()
+			// 1. 限流与其它失败分开标记：限流是「暂不可领」，不是账号失效。
+			var signinErr *signinError
+			if errors.As(err, &signinErr) && signinErr.Kind == signinErrorRateLimited {
+				item["rate_limited"] = true
+			}
 		} else {
 			item["ok"] = true
 			item["panel"] = panel
-			if panel.Claimable {
+			// 2. 计数口径改为「今日已领取」：领取成功后 Claimable 必为 false。
+			if panel.ClaimedToday {
 				claimed++
 			}
+			// 3. 领取后立即刷新额度快照并判档，让账号当轮就恢复。
+			m.refreshCreditAfterSignin(ctx, entry)
 		}
 		results = append(results, item)
 	}

@@ -76,6 +76,13 @@ type fakeCaller struct {
 	passthroughOperations bool
 }
 
+// setResponder 在锁下替换应答器，供后台任务已启动后再改写应答的用例使用。
+func (f *fakeCaller) setResponder(fn func(string, []byte) ([]byte, error)) {
+	f.mu.Lock()
+	f.responder = fn
+	f.mu.Unlock()
+}
+
 func (f *fakeCaller) call(method string, payload []byte) ([]byte, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, capturedCall{method: method, payload: payload})
@@ -88,8 +95,13 @@ func (f *fakeCaller) call(method string, payload []byte) ([]byte, error) {
 	f.mu.Unlock()
 	var raw []byte
 	var err error
-	if f.responder != nil {
-		raw, err = f.responder(method, payload)
+	// register 会启动后台任务，它们也会经本 fakeCaller 回调；responder 可能被
+	// 测试在运行中替换，读写都必须在锁下进行，否则 -race 会报数据竞争。
+	f.mu.Lock()
+	responder := f.responder
+	f.mu.Unlock()
+	if responder != nil {
+		raw, err = responder(method, payload)
 	} else {
 		raw = hostOK(map[string]any{})
 	}

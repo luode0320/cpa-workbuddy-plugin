@@ -121,11 +121,11 @@ func signinHeaders(pathWithSearch, body, accessToken string, now time.Time) http
 
 // signinPanel 是签到状态的归一化视图。
 type signinPanel struct {
-	Claimable   bool    `json:"claimable"`
+	Claimable    bool   `json:"claimable"`
 	ClaimedToday bool   `json:"claimed_today"`
-	DayNo       int     `json:"day_no,omitempty"`
-	Points      int     `json:"points,omitempty"`
-	Message     string  `json:"message,omitempty"`
+	DayNo        int    `json:"day_no,omitempty"`
+	Points       int    `json:"points,omitempty"`
+	Message      string `json:"message,omitempty"`
 }
 
 // signinEnvelope 是签到接口的通用响应外壳。
@@ -137,10 +137,22 @@ type signinEnvelope struct {
 	Data json.RawMessage `json:"data"`
 }
 
-// fetchSignin 调用一次签到接口。
+// fetchSignin 调用签到接口。
+//
+// 三处关键行为（2026-12-14 修复）：
+//
+//  1. 走共享限速器：签到接口会被自动任务、手动签到入口、面板额度兜底
+//     与凭据探活共同调用，各链路自带节流等于没有节流。生产实测全池并发
+//     领取会触发 23/50 个 429，逐账号串行后只剩 4 个。
+//  2. 429 按限流处理并退避重试：429 只说明「此刻被限流」，不代表账号失效。
+//     此前 429 直接转成一句「签到请求失败（http 429）」，不重试、不退避、
+//     不读响应体，签到失败的账号当天永远补不回积分。
+//  3. 保留响应体摘要与 Retry-After：上游若给出建议等待时长就优先采用。
+//
 // [参数] ctx：调用上下文；record：授权账号凭据；claim：true 表示领取。
 // [返回] 归一化后的签到状态。
-// 最近修改时间：2026-12-11 16:28:00；改动原因：401/403 时先续期并重试一次。
+// 最近修改时间：2026-12-14 04:20:00；改动原因：接入共享限速器、429 退避重试，
+// 并保留上游响应体与 Retry-After 用于错误分级。
 func (m *Manager) fetchSignin(ctx context.Context, record authRecord, claim bool) (signinPanel, error) {
 	if record.AccessToken == "" {
 		return signinPanel{}, errors.New("该账号不是登录授权账号，无法签到")
@@ -175,15 +187,28 @@ func (m *Manager) fetchSignin(ctx context.Context, record authRecord, claim bool
 		}
 		return do(reqCtx, req)
 	}
+	// 3. 发请求前占用共享限速器的串行闸门，请求结束后归还。
+	//    闸门是占用式的：拿到的令牌必须归还，否则整条签到链路会卡死。
+	if err := signinLimiterFn(ctx); err != nil {
+		return signinPanel{}, err
+	}
+	defer signinLimiterReleaseFn()
 	resp, err := send(record.AccessToken)
 	if err != nil {
 		return signinPanel{}, errors.New("签到请求失败：无法连接网关")
 	}
-	// 3. 上游拒绝令牌时续期一次并重试，续期失败才提示重新授权。
+	// 4. 上游拒绝令牌时续期一次并重试，续期失败才提示重新授权。
+	//
+	//    重试必须复用当前闸门槽位，不能再调 acquire：
+	//    闸门是非重入的，第一次 acquire 已经拿到闸门，
+	//    再 acquire 会永久阻塞到 ctx 超时（2026-12-14 整包测试实测卡死）。
 	if isOAuthRejected(resp.StatusCode) {
 		refreshed, ok := m.renewOAuthTokenForRetry(ctx, record)
 		if !ok {
 			return signinPanel{}, errOAuthExpired
+		}
+		if err := signinLimiterWaitFn(ctx); err != nil {
+			return signinPanel{}, err
 		}
 		resp, err = send(refreshed.AccessToken)
 		if err != nil {
@@ -193,8 +218,35 @@ func (m *Manager) fetchSignin(ctx context.Context, record authRecord, claim bool
 			return signinPanel{}, errOAuthExpired
 		}
 	}
+	// 5. 429 是突发限流：退避后重试，仍失败才按「限流」分类返回。
+	//
+	//    退避期间同样保持闸门槽位：重试与其它账号的签到请求重叠
+	//    会再次触发上游限流，等于把一次限流放大成多次。
+	if resp.StatusCode == http.StatusTooManyRequests {
+		retryAfter := parseRetryAfter(resp.Headers.Get("Retry-After"))
+		for attempt := 1; attempt <= signinMaxRetries; attempt++ {
+			delay := signinRetryDelay(attempt, retryAfter)
+			debugTrace("signin rate limited, retry in %v attempt=%d", delay, attempt)
+			if err := signinLimiterBackoffFn(ctx, delay); err != nil {
+				return signinPanel{}, err
+			}
+			// 退避一次等待（backoff 已包含退避时长），不再叠加等待。
+			// 补齐最小间隔：重试也是一次独立请求，不能与上一次重叠。
+			if err := signinLimiterWaitFn(ctx); err != nil {
+				return signinPanel{}, err
+			}
+			resp, err = send(record.AccessToken)
+			if err != nil {
+				return signinPanel{}, errors.New("签到请求失败：无法连接网关")
+			}
+			if resp.StatusCode != http.StatusTooManyRequests {
+				break
+			}
+			retryAfter = parseRetryAfter(resp.Headers.Get("Retry-After"))
+		}
+	}
 	if resp.StatusCode >= 400 {
-		return signinPanel{}, fmt.Errorf("签到请求失败（http %d）", resp.StatusCode)
+		return signinPanel{}, newSigninError(resp.StatusCode, resp.Body, parseRetryAfter(resp.Headers.Get("Retry-After")))
 	}
 	var env signinEnvelope
 	if err := json.Unmarshal(resp.Body, &env); err != nil {

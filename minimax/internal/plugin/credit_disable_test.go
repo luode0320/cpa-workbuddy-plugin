@@ -51,13 +51,27 @@ func creditDisableFixture(t *testing.T, credit string) (*Manager, pluginapi.Host
 }
 
 // withCreditProbe 临时替换探活注入点，测试结束自动还原并清缓存。
+//
 // [参数] t：测试上下文；ok：本用例期望的探活结论。
 // [返回] 无。
 func withCreditProbe(t *testing.T, ok bool) {
 	t.Helper()
+	verdict := creditProbeInvalid
+	if ok {
+		verdict = creditProbeValid
+	}
+	withCreditProbeState(t, creditProbeState{Verdict: verdict, Known: true})
+}
+
+// withCreditProbeState 临时替换探活注入点为指定三态结论。
+//
+// [参数] t：测试上下文；state：本用例期望的探活结论。
+// [返回] 无。
+func withCreditProbeState(t *testing.T, state creditProbeState) {
+	t.Helper()
 	original := creditDisableProbeFn
-	creditDisableProbeFn = func(ctx context.Context, m *Manager, entry pluginapi.HostAuthFileEntry) bool {
-		return ok
+	creditDisableProbeFn = func(ctx context.Context, m *Manager, entry pluginapi.HostAuthFileEntry) creditProbeState {
+		return state
 	}
 	resetCreditProbeForRound()
 	t.Cleanup(func() {
@@ -492,7 +506,7 @@ func TestCreditDisableTaskLifecycle(t *testing.T) {
 func TestResetCreditProbeForRound(t *testing.T) {
 	key := creditProbeKey(pluginapi.HostAuthFileEntry{AuthIndex: "idx-reset"})
 	creditDisableMu.Lock()
-	creditDisableProbe[key] = false
+	creditDisableProbe[key] = creditProbeState{Verdict: creditProbeValid, Known: true}
 	creditDisableMu.Unlock()
 	resetCreditProbeForRound()
 	creditDisableMu.Lock()

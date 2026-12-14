@@ -332,14 +332,29 @@ func strOrNumField(source map[string]any, key string) string {
 }
 
 // probeOAuthAccount 检查一个授权账号的登录是否仍然有效。
+//
 // 授权账号不走开放平台推理，这里以签到状态接口作为凭据有效性的判据。
+//
+// 2026-12-14 变更：限流不再被报成「授权失效」。
+// 上游签到接口限流（429）只说明此刻拿不到签到状态，不代表凭据坏了；
+// 面板若把它显示成失败，运维会误判账号失效并手工处置。
+//
 // [参数] record：授权账号凭据。
 // [返回] 面板账号检查结果。
-// 最近修改时间：2026-12-11 16:10:00；改动原因：新增，此前授权账号点「探活」只会得到「凭据文件不可读」。
+// 最近修改时间：2026-12-14 04:25:00；改动原因：限流不再报「授权有效」，避免面板误导运维。
 func (m *Manager) probeOAuthAccount(record authRecord) testResult {
 	started := time.Now().UTC()
 	signin, err := m.fetchSignin(context.Background(), record, false)
 	if err != nil {
+		// 1. 限流单独成话：这是暂不可判，不是凭据失效。
+		//
+		// 不能报 OK：面板把 ok=true 渲染成「授权有效」，会让运维误以为
+		// 凭据已被确认。「暂不可判」必须返回失败状态，由面板的
+		// 诊断文案区分「暂不可判」与「授权失效」。
+		var signinErr *signinError
+		if errors.As(err, &signinErr) && signinErr.Kind == signinErrorRateLimited {
+			return testResult{OK: false, At: started.Format(time.RFC3339), LatencyMs: time.Since(started).Milliseconds(), Message: "上游限流，暂不可判定授权状态"}
+		}
 		return testResult{OK: false, At: started.Format(time.RFC3339), Message: err.Error()}
 	}
 	message := "授权有效"

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.30 (2026-12-14)
+
+### Fix - 签到与恢复链路：共享限流、429 退避、探活三态与零点对齐
+
+- 触发来源：用户长期诉求「CPA 日志没有任何问题，但会话突然断开」；本轮聚焦签到/积分恢复链路的可复现缺陷，不把余额耗尽冒充中断根因。
+- 缺陷根因：自动签到只有一条 8 小时固定 ticker，签到时刻取决于插件启动时间，导致「过了凌晨 0 点仍未签到」；批量并发签到触发上游 429（生产实测 23/50），而恢复闸门复用 `fetchSignin(false)` 探活，签到 429 被当成「凭据失效」，恢复被永久锁死。
+- 共享签到限速器（signin_limiter.go）：自动任务、手动签到、面板额度兜底与凭据探活共用同一个占用式串行闸门，带最小间隔与 429 退避重试（优先采用 Retry-After）；响应体摘要与错误分级（拒绝/限流/上游/未知）保留供人工判别。
+- 探活与签到解耦（credit_disable.go）：改用会员信息接口判定凭据，结论三态化（401/403=失效、429/5xx/网络=未知、200=有效），只有「明确有效」才放行恢复，消除上游限流锁死恢复。
+- 签到调度（oauth_auto_task.go）：保活只续令牌；签到按上游 UTC+8 日历日 00:05 触发，启动时覆盖全池补签（0.2.29 的限量 20 会让第 21~50 个账号整天排不上），失败按 30 分钟延迟重试并响应停止信号。
+- 签到成功后即时刷新额度快照并触发分档判定，账号不必等下一次小时级快照；手动签到 `claimed` 计数改为按「今日已领取」统计，并对 429 打 `rate_limited` 标记。
+- 阈值口径不变：硬禁用线 20、保活线 100、恢复线 >=100（滞回），生产池过小，抬到 100 会造成全部账号被移除与 503。
+- 风格回归：两处新增枚举由 `iota` 改为显式赋值，符合团队 Go 规则；测试 double `fakeCaller.responder` 的最小加锁修复消除数据竞争（基线已复现同一 race）。
+- 验证：`go build ./...`、`go vet ./...`、`go test ./... -count=1`、`go test -race ./... -count=1` 全绿，RACE_COUNT=0。
+- 涉及文件：minimax/internal/plugin/{accountops.go,checkin.go,credit_disable.go,oauth_auto_task.go,oauth_quota.go,signin_limiter.go,signin_limiter_test.go,signin_recovery_test.go,signin_task_test.go,credit_disable_test.go,http_operation_test.go,oauth_auto_task_test.go,oauth_quota_signin_test.go,plugin_test.go}、minimax/VERSION、minimax/CHANGELOG.md。
+
 ## 0.2.29 (2026-12-14)
 
 ### Feat - 积分分级三档（正常 / 保活 / 耗尽 / 未知）+ 恢复滞回线 + 三条线可配
