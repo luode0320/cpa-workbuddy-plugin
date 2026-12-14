@@ -366,7 +366,6 @@ func TestStatusCodeHint(t *testing.T) {
 		710022004: "人机验证",
 		710022002: "访问频繁",
 		-1:        "没有被投放",
-		710020202: "Content-Type",
 		710020702: "重放",
 		710022013: "签名",
 		710010202: "重新导入账号",
@@ -388,6 +387,14 @@ func TestStatusCodeHint(t *testing.T) {
 	// 710022004 曾在 0.1.21 被误归因为设备指纹：不得再让人去重新点授权书签。
 	if got := statusCodeHint(710022004, ""); strings.Contains(got, "授权书签") || strings.Contains(got, "设备指纹") {
 		t.Errorf("710022004 的提示不应再归因设备指纹或要求重新授权，实际 %q", got)
+	}
+	// 710020202 的上游原文是 common invalid param（超长文本也会回这个码）：
+	// 必须透传原文，不得再用「Content-Type / 请求体结构」替换。
+	if got := statusCodeHint(710020202, "common invalid param"); !strings.Contains(got, "common invalid param") {
+		t.Errorf("710020202 的提示必须带上游原文 common invalid param，实际 %q", got)
+	}
+	if got := statusCodeHint(710020202, "common invalid param"); strings.Contains(got, "Content-Type") {
+		t.Errorf("710020202 的提示不应再硬编码 Content-Type 说明，实际 %q", got)
 	}
 	if got := statusCodeHint(999999, ""); !strings.Contains(got, "未知错误") {
 		t.Errorf("未知码应回落到通用提示，实际 %q", got)

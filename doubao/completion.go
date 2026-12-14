@@ -294,7 +294,9 @@ func nowMillis() int64 {
 // 最近修改时间：2026-12-13 16:15:00；改动原因：入参收敛为单一结构体，消除阶段与续接点并存的陷阱。
 func buildCompletionRequest(input requestInput) *completionRequest {
 	sa := input.Account
-	text := input.Text
+	// 上游 text_block.text 有 262,144 字符硬上限（实测），超限统一在这里裁剪，
+	// 保证工作/技能/重试等所有形态发出去都不越过该上限。
+	text := clampPrompt(input.Text)
 	mode := input.Mode
 	resume := input.Resume
 	confirm := input.Intent.Stage == stageVideoConfirm

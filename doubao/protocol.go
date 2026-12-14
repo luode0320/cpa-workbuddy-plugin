@@ -493,8 +493,9 @@ func statusCodeHint(code int, desc string) string {
 		// 换 device_id、换 model_item_key、增删 cookie、改客户端参数集（aid=582478）、
 		// 换签名来源都无法改变结果，故这是账号维度的投放事实，请求侧无解。
 		return "该账号没有被投放到豆包工作模式（上游活动 pc_incentive_task_mvp_v3 未覆盖此账号），请求本身没有问题：请在面板改用其他账号，或在豆包电脑版参与「免费用豆包工作」活动后重试"
-	case 710020202:
-		return "上游拒绝了请求参数：请确认 Content-Type 为 application/json 且请求体结构完整"
+	// 710020202 不再硬编码文案：2026-12-15 实测它的上游原文是 common invalid param，
+	// 且超长文本（text 超过 262,144 字符）同样回这个码；丢掉 desc 会把排查引向
+	// 请求体形状，所以回落到下面的通用分支原样透传上游原文。
 	case 710020702:
 		return "上游判定该请求为重放（is_replay）：签名或请求唯一标识被复用，需重新生成请求"
 	case 710022013:

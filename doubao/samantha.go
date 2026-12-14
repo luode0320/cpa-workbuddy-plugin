@@ -213,7 +213,7 @@ func buildSamanthaRequest(sa *StoredAuth, text string, mode generationMode, deep
 	deepValue := samanthaDeepValue(deepThink)
 
 	message := samanthaMessage{
-		Content:     samanthaTextContent(text),
+		Content:     samanthaTextContent(clampPrompt(text)), // 与 /chat/completion 同一上游文本上限（262,144 字符），超限同样裁剪
 		ContentType: samanthaContentType,
 		Attachments: []any{},
 		References:  []any{},

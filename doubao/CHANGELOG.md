@@ -1,3 +1,28 @@
+## 1.5.4 (2026-12-15)
+
+### 修复
+
+- **提示词超过 262,144 字符时整条请求失败（710020202）**：长上下文会话里 `text_block.text` 一旦超过上游硬上限，上游不做截断，直接回 HTTP 200 + `STREAM_ERROR {"error_code":710020202,"error_msg":"common invalid param"}`，客户端表现为「输入输出均为 0、几秒内失败」。本地直连上游单变量二分实测（同账号同模型 `deepseek-v4-flash`、`reasoning_effort=max`）：262,144 个 Unicode 字符成功、262,145 个即失败；262,144 个 emoji（共 1,051,945 字节）成功，说明按字符（rune）计数而非字节；把文本拆成两个 content_block 不改变总量上限。现在在 `buildCompletionRequest` 与 `buildSamanthaRequest` 两处统一裁剪：未超限原样发出；超限保留头部 65,536 字符（覆盖常见系统提示词）与尾部最近对话，中段替换为带省略字符数的提示行，总长压回 262,144 以内，并输出一行日志记录裁剪前后字符数。
+  - 裁剪覆盖工作、技能、工具重试、视频与免签名 samantha 等所有形态，因为裁剪落在组装请求体的统一入口。
+  - 裁剪按 UTF-8 rune 切片，不会把多字节字符（如 emoji）切成半个。
+- **错误提示不再误导排查方向**：`710020202` 之前被硬编码成「请确认 Content-Type 与请求体结构」，但它的上游原文是 `common invalid param`，超长文本等参数问题都会回这个码。删掉该硬编码分支，走通用分支原样透传上游原文，不再把排查引向请求体形状。
+
+### 涉及文件
+
+- 新增：`doubao/prompt_limit.go`（上限常量、裁剪函数）、`doubao/prompt_limit_test.go`
+- 修改：`doubao/completion.go`（请求体入口统一裁剪）、`doubao/samantha.go`（免签名通道同步裁剪）、`doubao/protocol.go`（删除 710020202 硬编码文案）、`doubao/completion_test.go`、`doubao/VERSION`、`doubao/main.go`
+
+### 验证
+
+- 新增 6 个用例：未超限原样返回、超限裁剪保留头尾与省略标记、刚好超 1 字符也裁剪、emoji 不被截断成非法 UTF-8、`buildCompletionRequest` 与 `buildSamanthaRequest` 发往上游的 text 不超过上限。
+- `go vet ./...` 无输出；`go test -count=1 ./...` 与 `go test -race -count=1 ./...` 全量通过。
+- 真实上游验证：300,000 字符请求经裁剪后返回 HTTP 200 且包含正常 SSE 应答。
+
+### 已知限制
+
+- 裁剪只保留头尾，不按消息或轮次边界切分；被省略的中段内容对模型不可见，裁剪发生时以日志中的字符数为准。
+- 262,144 字符上限是在 `/chat/completion`（文本模式）实测所得，samantha 通道沿用同一上限值但未单独实测边界。
+
 ## 1.5.3 (2026-12-15)
 
 ### 修复
