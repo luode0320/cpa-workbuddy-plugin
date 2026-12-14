@@ -347,3 +347,4 @@ python scripts/validate-registry.py registry.json
 2026-12-12 22:20:00 docs: [项目记忆] 修正 glm-provider 登记缺口的错误表述
 2026-12-12 22:40:00 ci: [构建流程] 补齐 glm 与 free-provider 的发布登记
 2026-12-15 03:30:00 docs: [诊断文档] 修正四处口径表述并补齐第四轮校正记录
+2026-12-15 03:36:40 docs: [诊断文档] 消除压缩点与回合数单位混淆并收敛熔断断言
