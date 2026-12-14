@@ -11,6 +11,17 @@
 
 - 已下线插件：`gemini-provider`（2026-10-11）、`notion-provider`（2026-10-22）。**`doubao-provider` 2026-10-22 下线、2026-11-14 以工作模式 0.1.7 重新上线；0.1.8 面板重写与导入导出、0.1.9 书签一键授权、0.1.11 测试模型改别名目录 + conversation_mode 改整数、0.1.19 出站 session 组过滤（后被 0.1.21 撤销）、0.1.20 错误码文案改写、0.1.21 真实设备指纹 `s_v_web_id` 采集、0.1.22 新增网页链路别名 `doubao/web`、0.1.31~0.1.38 多账号会话粘性/拒答态/封面图/msToken 自动续期/空闲保活、0.1.39 吸收 ChinaCPA 视频生成逻辑 —— 均已上线并热重载，生产 `active_version=0.1.39`（2026-11-25）。**
 
+- **本会话（2026-12-14 11:47 - 12:05）：minimax-provider 签到恢复链路修复 —— 0.2.30 已发布生产（热重载生效、未重启容器）**：
+  - **来源目标**：权威 Goal `tg_mjnhx280izmxlph6ov` 仍 active（持续监控生产 minimax-oauth、排查「CPA 日志无报错但会话突然断开」）。本轮聚焦签到/积分恢复链路可复现缺陷，**不把余额耗尽冒充会话中断根因**。
+  - **根因**：① 自动签到只有 8h 固定 ticker，签到时刻随插件启动时间漂移，导致「过了凌晨 0 点仍未签到」；② 批量并发签到触发 429（实测 23/50），失败账号当天补不回积分；③ 恢复闸门复用 `fetchSignin(false)` 探活，签到 429 被误判为「凭据失效」，账号永久锁死 disabled（生产实证 a4c68a4bef5f6cfa 补回 400 分后仍停 disabled）。
+  - **修复**：共享签到限速器（占用式串行闸门 + 最小间隔 + 429 退避 + Retry-After + 错误分级）；探活改会员信息接口 + 三态（401/403 失效、429/5xx/网络未知、200 有效），仅「明确有效」放行恢复；保活只续令牌，签到按 UTC+8 00:05 触发 + 全池启动补签 + 30 分钟失败重试；签到后即时刷新额度并判档；手动签到 claimed 口径修正 + 429 标记。
+  - **偏离披露（必须显式说明）**：硬禁用线保持 **20**（不抬到 100，否则生产可用账号被全部移除造成 503），用户「低于 100 提前处理」落成**保活线 100（降权让位）**；恢复线维持 **>=100 滞回**（不按字面改成 `>0`，否则禁用/恢复振荡）。
+  - **门禁与风格**：go build/vet/test/race 全绿（RACE_COUNT=0），cgo-shim 全绿；6-review 发现两处 iota 改为显式赋值后复验 PASS；测试 double `fakeCaller.responder` 最小加锁消除基线既有 race。
+  - **发布链**：代码 `360bac2`（17 文件 +1840/-64）、registry `739189c`；tag `minimax-provider-v0.2.30`、CI run `49208163359`（Release job success，darwin/arm64 cancelled 属常态）、Release `481087507`（6 assets）→ 5 平台资产 ALL CHECKSUMS OK → validate-registry OK 19 plugins → 远端 raw version=0.2.30、逐条 size+sha 复算 ALL PASS。
+  - **生产热重载（未重启容器）**：install HTTP 200 / restart_required:false；日志 `plugin hot reloaded active_version=0.2.30 retired_version=0.2.29`；落盘 .so sha256 `776f2c09f49fafc4d889facc52c3e998ea961fa166413c27f2086b01c16d386e` 与 release zip 逐字节一致；容器 RestartCount=0、StartedAt=2026-12-14T00:30:42Z 未变；启用态 install 前后全 true。
+  - **行为取证**：热重载后 12:00:30~32 大量 auth WRITE（启动补签写回）；账号快照 total=50、enabled=41/disabled=9、credit 分布 <20=9 / 20-100=16 / >=100=25，disabled 数恰等于 <20 数（硬禁用线 20 生效）；出现 400/668/767/1026 等签到入账特征余额。面板顶层 credit=null 而 quota.credit 有值，再次印证「积分快照全为 None 是读数路径错」。
+  - **文档**：`doc/3-实施/2026-12-14_120000_..._实施总览.md`、`doc/5-tests/2026-12-14_120000_..._测试记录.md`、`doc/6-review/2026-12-14_114700_..._6-review.md` 均已落盘，机器校验 release_status=allowed。
+  - **未结案**：会话突然断开主线未定性 —— usage 499 指纹跨 provider 共有、非 minimax 特有，因果待排除自我流量后确认；21:13 样本仍无新证据；`571a9ae85c9a719d` 恢复后又 disabled 原因未查清。Goal 保持 active。
 - **本会话（2026-12-14 01:55 - 02:40）：traework-provider / workbuddy-provider 令牌续期「实际间隔 ≤8h」硬红线修复 —— 首版 8h 阈值模型被生产实测证伪，重做为「每小时判定点 + 阈值扣采样粒度 + 8h 夹紧」（1.0.8 / 1.2.2 已提交推送，CI 发布中）**：
   - **用户裁定（本轮红线，不得回退）**：「**每 8 小时至少主动续一次。**」traework / workbuddy / deveco 三个插件统一改造，其中 **deveco 交由会话 `mvs_7124e1ed6f9444a6a5f501fa9efa9ad9` 改造，本会话只复核**。
   - **首版（1.0.7 / 1.2.1）被生产实测证伪，这是本轮改造的起因**：首版模型是「**4 小时离散槽位 + 单个 8h 阈值**」——调度只在 4 个固定小时槽位触发，而判定条件是「距上次成功续期满 8h」。两者叠加在数学上必然产生 **(8h, 12h]** 的实际间隔，**再好的实现也满足不了「≤8h」**。生产实测坐实了这一点：traework 实际续期间隔约 **11.4h**、workbuddy 约 **11.1h**，均已越过 8h 红线。**结论：只把阈值字段写成 8 小时等于没改**。
