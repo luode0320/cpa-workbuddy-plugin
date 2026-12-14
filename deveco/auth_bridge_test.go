@@ -60,6 +60,26 @@ func TestBookmarkletTokenInFragment(t *testing.T) {
 	}
 }
 
+// TestBookmarkletRejectsNonCNStation 验证书签取票前先校验中国站。
+//
+// 失败背景：用户在 sg.devecostudio.huawei.com 国际站页面点书签，
+// 取到的是国际站票据，提交中国站换票得到 200 空体，回调页只报
+// "non-jwt payload"。书签必须在取票前拦住非中国站页面并给出可读原因。
+func TestBookmarkletRejectsNonCNStation(t *testing.T) {
+	script := buildBookmarkletScript()
+	for _, needle := range []string{
+		"location.hostname",
+		"window.siteId",
+		cnStationHost,
+		cnStationID,
+		"只支持中国站",
+	} {
+		if !strings.Contains(script, needle) {
+			t.Errorf("bookmarklet must guard CN station with %q", needle)
+		}
+	}
+}
+
 // TestBridgeURLUsesConfiguredPublicBaseURL 验证显式公网配置优先于观测 origin。
 func TestBridgeURLUsesConfiguredPublicBaseURL(t *testing.T) {
 	publicOriginMu.Lock()

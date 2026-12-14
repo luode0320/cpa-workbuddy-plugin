@@ -63,7 +63,7 @@ func bridgeErrorPage(detail string) pluginapi.ManagementResponse {
 //
 // [参数] state 会话标识（可为空）。
 // [返回] string 完整 HTML。
-// 最近修改时间：2026-12-13 10:00:00；改动原因：新增，书签一键授权引导。
+// 最近修改时间：2026-12-15 00:10:00；改动原因：补充仅支持中国站的站点限制与书签重装提示。
 func bridgePageHTML(state string) string {
 	var b strings.Builder
 	writeBridgeHead(&b, state, "DevEco 账号授权")
@@ -74,6 +74,7 @@ func bridgePageHTML(state string) string {
 	b.WriteString("<p style=\"margin-top:14px\"><b>② 打开华为 DevEco 页面并登录</b></p>")
 	b.WriteString("<button id=\"openHuawei\" type=\"button\">打开华为授权页</button>")
 	b.WriteString("<p style=\"margin-top:14px\"><b>③ 在 DevEco 控制台页面点一下书签</b><br>登录完成后，确认地址栏是 <code>cn.devecostudio.huawei.com/console</code>（不是 CAS 登录页），再点书签栏里的「DevEco 一键授权」；页面会自动跳回这里完成授权。</p>")
+	b.WriteString("<p style=\"margin-top:14px\"><b>只支持中国站账号</b><br>页面必须是 <code>cn.devecostudio.huawei.com</code>（siteId=1）。如果被跳到国际站 <code>sg.devecostudio.huawei.com</code>，说明浏览器出口在海外或该华为账号属于国际站：请先关闭代理（或改用中国区华为账号）再点书签。旧版书签请从步骤①重新拖装一次。</p>")
 	b.WriteString("<div id=\"hint\" class=\"note\">提示：如果浏览器不允许 javascript: 书签，展开下方「一次性脚本」，复制到华为页面的 Console 执行，效果相同。</div>")
 	b.WriteString("<details><summary>方式二：一次性脚本</summary>")
 	b.WriteString("<p style=\"margin-top:10px\">复制到华为页面的 Console 执行：</p>")

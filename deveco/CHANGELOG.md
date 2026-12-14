@@ -1,6 +1,28 @@
 # Changelog
 
-## 未发布
+## 0.4.3 (2026-12-15)
+
+### Fix - 书签授权在非中国站页面直接拦截，换票错误可定位
+
+- **根因**：用户在 `sg.devecostudio.huawei.com`（华为国际站，`siteId=5`）页面点击书签，
+  书签用相对路径在同源取到国际站 tempToken；插件 `exchangeTempToken` 固定请求中国站
+  `temptoken/check` + `site=CN`，华为对非本中国站签发的票据返回 200 空体，
+  原错误只报 `temptoken/check returned a non-jwt payload`，看不出是站点不匹配。
+- **修复**：
+  - `deveco/auth_bookmarklet.go`：书签取票前校验
+    `location.hostname === cn.devecostudio.huawei.com` 且 `window.siteId` 为空或 `1`；
+    非中国站页面直接提示原因与处理方式，不再把国际站票据送进回调。
+  - `deveco/upstream_auth.go`：`temptoken/check` 返回 200 空体时明确报
+    「票据无效、已被使用，或不是中国站签发」并提示回中国站重新取票；
+    非 JWT 响应保留 `non-jwt payload` 判据并附长度。
+  - `deveco/auth_bridge_page.go`、`deveco/panel.html`：引导页与面板补充
+    「仅支持中国站（cn.devecostudio.huawei.com，siteId=1）」、被跳到国际站时的处理办法，
+    以及旧版书签需重新拖装。
+- **回归测试**：`TestBookmarkletRejectsNonCNStation`、
+  `TestExchangeTempTokenRejectsEmptyBody`、`TestExchangeTempTokenRejectsNonJWTPayload`。
+- **涉及文件**：`deveco/auth_bookmarklet.go`、`deveco/upstream_auth.go`、
+  `deveco/auth_bridge_page.go`、`deveco/panel.html`、`deveco/auth_bridge_test.go`、
+  `deveco/upstream_auth_test.go`。
 
 ### Fix - 上游零产出流被记成成功请求
 

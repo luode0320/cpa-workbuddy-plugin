@@ -24,6 +24,16 @@ const cpaOriginPlaceholder = "__CPA_ORIGIN__"
 // 官方 apply 链接用 10101，书签按同一固定值取票即可。
 const temptokenPort = "10101"
 
+// cnStationHost 是插件唯一支持的华为 DevEco 中国站主机名。
+//
+// 华为会按账号区域或浏览器出口把授权页路由到国际站（如
+// sg.devecostudio.huawei.com，siteId=5）；国际站签发的 tempToken
+// 无法拿到中国站换票（200 空体），书签必须在取票前拦截并说明原因。
+const cnStationHost = "cn.devecostudio.huawei.com"
+
+// cnStationID 是中国站的 window.siteId（由华为页面 domain.js 注入）。
+const cnStationID = "1"
+
 // bridgeURL 构造桥接页地址；origin 取用户浏览器可访问的公网基址。
 //
 // [参数] state 会话标识。
@@ -85,11 +95,15 @@ func normalizeOrigin(raw string) string {
 //
 // [参数] 无。
 // [返回] string javascript: 开头的单行脚本（含 origin 占位符）。
-// 最近修改时间：2026-12-13 10:00:00；改动原因：新增书签一键授权脚本。
+// 最近修改时间：2026-12-15 00:10:00；改动原因：取票前校验当前页面是中国站，
+// 非中国站页面直接提示，不再把国际站票据送进回调报晦涩的 non-jwt 错误。
 func buildBookmarkletScript() string {
 	callback := "/v0/resource/plugins/" + providerName + bridgeCallbackPath
 	var b strings.Builder
 	b.WriteString("javascript:(async()=>{try{")
+	b.WriteString("const host=location.hostname;const sid=String(window.siteId||'');")
+	b.WriteString("if(host!=='" + cnStationHost + "'||(sid&&sid!=='" + cnStationID + "')){")
+	b.WriteString("alert('当前页面是华为非中国站（'+location.host+(sid?' / siteId='+sid:'')+'），本插件只支持中国站账号：请关闭代理或换用中国区华为账号，打开 https://" + cnStationHost + "/console/DevEcoIDE/apply?port=10101&appid=1008 登录后再点书签');return}")
 	b.WriteString("const r=await fetch('/authrouter/auth/api/temptoken',{credentials:'include',headers:{'Ide-Port':'" + temptokenPort + "'}});")
 	b.WriteString("const txt=await r.text();let j={};try{j=JSON.parse(txt)||{}}catch(e){}")
 	b.WriteString("let t=(j.tempToken||j.temptoken||'');")

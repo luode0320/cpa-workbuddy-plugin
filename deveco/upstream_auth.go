@@ -33,10 +33,11 @@ type userInfoPayload struct {
 //
 // [参数] ctx 上下文；tempToken 华为门户下发的中间票据。
 // [返回] string：jwtToken；error 失败原因。
-// 最近修改时间：2026-12-13 03:30:00；改动原因：新增 DevEco 令牌换取链路。
+// 最近修改时间：2026-12-15 00:10:00；改动原因：票据被拒（空体）与非 JWT 响应给出可定位原因。
 //
 // tempToken 会被服务端拼上 "&xxx" 后缀，只取第一段。
 // 响应体本身就是 JWT 文本，不是 JSON。
+// 华为对无效/非本中国站签发的票据返回 200 空体，需要和网络错误区分开。
 func (c *client) exchangeTempToken(ctx context.Context, tempToken string) (string, error) {
 	actual := strings.Split(strings.TrimSpace(tempToken), "&")[0]
 	if actual == "" {
@@ -55,8 +56,11 @@ func (c *client) exchangeTempToken(ctx context.Context, tempToken string) (strin
 		return "", err
 	}
 	jwt := strings.TrimSpace(string(raw))
+	if jwt == "" {
+		return "", fmt.Errorf("temptoken/check returned empty body: 票据无效、已被使用，或不是中国站签发的（例如 sg 国际站页面取得的票据），请在 cn.devecostudio.huawei.com 重新取票")
+	}
 	if strings.Count(jwt, ".") != 2 {
-		return "", fmt.Errorf("temptoken/check returned a non-jwt payload")
+		return "", fmt.Errorf("temptoken/check returned a non-jwt payload (len=%d)", len(jwt))
 	}
 	return jwt, nil
 }
