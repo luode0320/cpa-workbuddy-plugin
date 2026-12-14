@@ -314,3 +314,73 @@ func TestToolStreamFilterFenceSplitPrefix(t *testing.T) {
 		t.Fatalf("跨增量围栏未识别：%+v", calls)
 	}
 }
+
+// TestParseToolCallsFenceInsideArguments 确认参数里含三反引号时仍能解析出调用。
+//
+// 旧实现用正则惰性匹配花括号，参数里出现围栏就会在错的右花括号处收口，整块解不出
+// 来、最后当正文漏给客户端；客户端看到一段调用文本却没有 tool_calls，回合直接结束。
+// 最近修改时间：2026-12-15 23:20:00；改动原因：新增，围栏出现在参数内的解析回归。
+func TestParseToolCallsFenceInsideArguments(t *testing.T) {
+	fence := "```"
+	body := `{"name": "run_code", "arguments": {"code": "示例：\n` + fence + `python\nprint(1)\n` + fence + `"}}`
+	text := "先跑一下。\n" + fence + "tool_call\n" + body + "\n" + fence + "\n"
+	calls, rest := parseToolCalls(text)
+	if len(calls) != 1 {
+		t.Fatalf("参数内含围栏时应解析出 1 个调用，实际 %d，残留正文 %q", len(calls), rest)
+	}
+	if calls[0].Name != "run_code" {
+		t.Fatalf("工具名错误：%s", calls[0].Name)
+	}
+	var args map[string]any
+	if errUnmarshal := json.Unmarshal(calls[0].Arguments, &args); errUnmarshal != nil {
+		t.Fatalf("参数不是合法 JSON：%v", errUnmarshal)
+	}
+	if !strings.Contains(rest, "先跑一下。") {
+		t.Fatalf("块外正文被吞：%q", rest)
+	}
+}
+
+// TestParseToolCallsSkipsPlainFenceBeforeCall 确认普通代码块不会让后面的调用块一起失效。
+// 最近修改时间：2026-12-15 23:20:00；改动原因：新增，多围栏扫描回归。
+func TestParseToolCallsSkipsPlainFenceBeforeCall(t *testing.T) {
+	fence := "```"
+	text := "示例：\n" + fence + "go\nx := 1\n" + fence + "\n" + fence + "tool_call\n" +
+		`{"name":"read_file","arguments":{"path":"/etc/hostname"}}` + "\n" + fence + "\n"
+	calls, rest := parseToolCalls(text)
+	if len(calls) != 1 {
+		t.Fatalf("普通代码块之后应仍能解析出调用，实际 %d", len(calls))
+	}
+	if calls[0].Name != "read_file" {
+		t.Fatalf("工具名错误：%s", calls[0].Name)
+	}
+	if !strings.Contains(rest, "示例：") {
+		t.Fatalf("块外正文被吞：%q", rest)
+	}
+}
+
+// TestParseToolCallsKeepsJSLiteralAsText 记录已知限制：参数写成 JS 对象字面量时不解析。
+//
+// 这种块不是合法 JSON，宁可原样保留也不猜参数——猜错参数会真的执行错动作。
+// 最近修改时间：2026-12-15 23:20:00；改动原因：新增，限制说明型回归。
+func TestParseToolCallsKeepsJSLiteralAsText(t *testing.T) {
+	fence := "```"
+	text := fence + "tool_call\n" + `{"name":"run_code","arguments":{todos:[{content:"x"}]}}` + "\n" + fence
+	calls, rest := parseToolCalls(text)
+	if len(calls) != 0 {
+		t.Fatalf("非 JSON 参数不应被猜成调用，实际 %+v", calls)
+	}
+	if rest != text {
+		t.Fatalf("非法块应原样保留，实际 %q", rest)
+	}
+}
+
+// TestToolPromptSectionBansNativeTools 确认提示词补上了原生工具禁令与严格 JSON 要求。
+// 最近修改时间：2026-12-15 23:20:00；改动原因：新增，针对模型自带沙箱能力抢答的规则回归。
+func TestToolPromptSectionBansNativeTools(t *testing.T) {
+	section := toolPromptSection([]toolCallSpec{{Name: "read_file", Description: "读文件"}})
+	for _, want := range []string{"不得代替上面的工具", "禁止出现任何具体文件内容", "块内必须是严格 JSON"} {
+		if !strings.Contains(section, want) {
+			t.Fatalf("提示词缺少规则 %q", want)
+		}
+	}
+}

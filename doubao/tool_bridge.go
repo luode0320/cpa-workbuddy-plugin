@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"regexp"
 	"strings"
 )
 
@@ -202,59 +201,149 @@ func toolPromptSection(specs []toolCallSpec) string {
 	b.WriteString("判断规则：\n")
 	b.WriteString("1. 只要任务涉及读取文件、执行命令、检索代码或修改文件，就必须调用工具。\n")
 	b.WriteString("2. 禁止猜测、编造或声称已经执行过工具，也不要描述并不存在的执行结果。\n")
-	b.WriteString("3. 调用工具时只输出一个代码块，块外不要写任何文字，格式严格如下：\n")
+	b.WriteString("3. 调用工具时只输出一个代码块，块外不要写任何文字，格式严格如下（块内必须是严格 JSON：键与字符串一律用双引号，不要注释、不要尾随逗号）：\n")
 	b.WriteString("```" + toolCallFence + "\n")
 	b.WriteString("{\"name\": \"工具名\", \"arguments\": {参数对象}}\n")
 	b.WriteString("```\n")
 	b.WriteString("4. 需要同时调用多个工具时，连续输出多个这样的代码块。\n")
 	b.WriteString("5. 只有完全不需要工具的信息性问题，才直接用正文回答。\n")
 	b.WriteString("6. 若【对话记录】里已经出现「工具返回：」内容，说明该工具已经执行完毕，必须直接基于它的结果作答，禁止重复调用同一个工具。\n")
+	b.WriteString("7. 你自带的联网、搜索、代码执行或沙箱能力一律不得代替上面的工具：凡是需要真实文件内容、真实命令输出，只能通过上面的工具获取。\n")
+	b.WriteString("8. 在还没有出现「工具返回：」之前，正文里禁止出现任何具体文件内容、主机名、命令输出或执行结论，这些结果只能来自工具返回。\n")
 	return b.String()
 }
 
-// toolCallPattern 匹配围栏形式的工具调用块。
-//
-// 语言标记可以是 tool_call，也允许模型省略或写成 json；是否算调用最终由块内
-// 结构判定，标记只用于缩小匹配范围。
-var toolCallPattern = regexp.MustCompile("(?s)`{3}\\s*(?:tool_call|tool|json)?\\s*(\\{.*?\\})\\s*`{3}")
-
 // parseToolCalls 从模型回复里解析工具调用。
+//
+// 不能再用正则去框 JSON：模型经常把含 "{@code ```}" 或大段代码的参数塞进
+// arguments，惰性匹配会在错的右花括号处收口，导致整块解不出来、最后当正文漏给
+// 客户端（客户端看到一段调用文本、没有 tool_calls，回合就此结束）。改为先定位
+// 围栏，再用 json.Decoder 精确量出这一个 JSON 值的边界，字符串里的花括号与反引号
+// 都不再影响判定。
 // [参数] text: 模型回复正文。
 // [返回] 解析出的调用列表与去掉调用块后的剩余正文。
-// 最近修改时间：2026-12-14 21:20:00；改动原因：新增，模型输出侧解析。
+// 最近修改时间：2026-12-15 22:55:00；改动原因：改为结构化边界扫描，修复参数内含围栏时整块漏成正文。
 func parseToolCalls(text string) ([]toolCall, string) {
 	if strings.TrimSpace(text) == "" {
 		return nil, text
 	}
-	matches := toolCallPattern.FindAllStringSubmatchIndex(text, -1)
-	if len(matches) == 0 {
-		// 没有围栏时接受「整段就是一个调用对象」的写法。
-		if call, ok := decodeToolCall(strings.TrimSpace(text)); ok {
-			return []toolCall{call}, ""
-		}
-		return nil, text
+	calls, rest, matched := scanToolBlocks(text)
+	if matched {
+		return calls, strings.TrimSpace(rest)
 	}
-	calls := make([]toolCall, 0, len(matches))
+	// 没有围栏时接受「整段就是一个调用对象」的写法。
+	if call, ok := decodeToolCall(strings.TrimSpace(text)); ok {
+		return []toolCall{call}, ""
+	}
+	return nil, text
+}
+
+// scanToolBlocks 逐个扫出围栏形式的调用块。
+//
+// 扫到围栏但结构不是调用块时只跳过这一个围栏，后面的正文与块继续参与判定，
+// 避免一个普通代码块把整段后续调用一起废掉。
+// [参数] text: 模型回复正文。
+// [返回] 调用列表、块外正文、是否至少命中一个块。
+// 最近修改时间：2026-12-15 22:55:00；改动原因：新增，替代正则匹配。
+func scanToolBlocks(text string) ([]toolCall, string, bool) {
+	var calls []toolCall
 	var rest strings.Builder
-	cursor := 0
-	for _, match := range matches {
-		if len(match) < 4 {
+	lastEnd := 0
+	search := 0
+	matched := false
+	for search < len(text) {
+		rel := strings.Index(text[search:], toolFenceMarker)
+		if rel < 0 {
+			break
+		}
+		open := search + rel
+		bodyStart, okStart := toolBlockBodyStart(text, open)
+		if !okStart {
+			search = open + len(toolFenceMarker)
 			continue
 		}
-		body := text[match[2]:match[3]]
-		call, ok := decodeToolCall(body)
-		if !ok {
+		jsonEnd, blockEnd, okEnd := toolBlockBodyEnd(text, bodyStart)
+		if !okEnd {
+			search = open + len(toolFenceMarker)
 			continue
 		}
+		call, okCall := decodeToolCall(text[bodyStart:jsonEnd])
+		if !okCall {
+			search = open + len(toolFenceMarker)
+			continue
+		}
+		rest.WriteString(text[lastEnd:open])
 		calls = append(calls, call)
-		rest.WriteString(text[cursor:match[0]])
-		cursor = match[1]
+		matched = true
+		lastEnd = blockEnd
+		search = blockEnd
 	}
-	if len(calls) == 0 {
-		return nil, text
+	if !matched {
+		return nil, text, false
 	}
-	rest.WriteString(text[cursor:])
-	return calls, strings.TrimSpace(rest.String())
+	rest.WriteString(text[lastEnd:])
+	return calls, rest.String(), true
+}
+
+// toolBlockBodyStart 定位调用块里 JSON 的起始下标。
+//
+// 围栏之后允许出现空白与 tool_call 标记；标记对不上说明这是普通代码块。
+// [参数] text: 全文；open: 开围栏下标。
+// [返回] JSON 起始下标与是否为调用块。
+// 最近修改时间：2026-12-15 22:55:00；改动原因：新增，围栏标记判定与定位合一。
+func toolBlockBodyStart(text string, open int) (int, bool) {
+	cursor := open + len(toolFenceMarker)
+	cursor += leadingSpaceLen(text[cursor:])
+	if !strings.HasPrefix(text[cursor:], toolCallFence) {
+		return 0, false
+	}
+	cursor += len(toolCallFence)
+	cursor += leadingSpaceLen(text[cursor:])
+	return cursor, true
+}
+
+// toolBlockBodyEnd 量出调用块的 JSON 结束位置与整块结束位置。
+//
+// 先用 json.Decoder 精确吃掉一个 JSON 值，再要求紧随其后（允许空白）就是闭合围栏；
+// 这样参数里出现的反引号、花括号都不会被误当成块边界。两个下标必须分开返回：
+// 前者用于切出 JSON 原文，后者用于跳过整块。
+// [参数] text: 全文；bodyStart: JSON 起始下标。
+// [返回] JSON 结束下标、整块结束下标与是否合法。
+// 最近修改时间：2026-12-15 23:10:00；改动原因：修正把围栏之后的下标当成 JSON 结束导致的整体解析失败。
+func toolBlockBodyEnd(text string, bodyStart int) (int, int, bool) {
+	valueLen := jsonValueLen(text[bodyStart:])
+	if valueLen <= 0 {
+		return 0, 0, false
+	}
+	jsonEnd := bodyStart + valueLen
+	cursor := jsonEnd
+	cursor += leadingSpaceLen(text[cursor:])
+	if !strings.HasPrefix(text[cursor:], toolFenceMarker) {
+		return 0, 0, false
+	}
+	return jsonEnd, cursor + len(toolFenceMarker), true
+}
+
+// jsonValueLen 返回开头那个 JSON 值占用的字节数。
+// [参数] raw: 待量文本。
+// [返回] 字节数；不是合法 JSON 值时返回 0。
+// 最近修改时间：2026-12-15 22:55:00；改动原因：新增，按解码器偏移量取边界。
+func jsonValueLen(raw string) int {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	var value json.RawMessage
+	if errDecode := decoder.Decode(&value); errDecode != nil {
+		return 0
+	}
+	return int(decoder.InputOffset())
+}
+
+// leadingSpaceLen 返回开头连续空白与换行的字节数。
+// [参数] raw: 待测文本。
+// [返回] 空白字节数。
+// 最近修改时间：2026-12-15 22:55:00；改动原因：新增，跳过围栏与 JSON 之间的空白。
+func leadingSpaceLen(raw string) int {
+	trimmed := strings.TrimLeft(raw, " \t\r\n")
+	return len(raw) - len(trimmed)
 }
 
 // decodeToolCall 解一个工具调用对象。

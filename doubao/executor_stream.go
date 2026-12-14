@@ -143,6 +143,36 @@ func collectStreamResponse(run streamRunParams) ([]byte, error) {
 	if errRun != nil {
 		return nil, errRun
 	}
+	// 1. 零调用兜底：这里的帧还没交给宿主，可以整段丢弃后按纠正指令重发一次。
+	if needsToolRetry(run.toolSpecs, chat) {
+		firstCalls, _ := parseToolCalls(res.Text)
+		if len(firstCalls) == 0 {
+			retryRes, retryUsed, errRetry := runWithFailover(failoverParams{
+				Account: used,
+				Timeout: time.Duration(currentConfig().StreamTimeoutSeconds) * time.Second,
+				Mode:    mode,
+				Model:   chat.Model,
+				Prompt:  prompt + toolRetryHint,
+				Resume:  resumePoint{},
+				Video:   params,
+			})
+			if errRetry == nil {
+				// 2. 重发没有增量回调，按整段重新过一遍过滤器，后续收尾逻辑不用区分来源。
+				res = retryRes
+				used = retryUsed
+				chunks = nil
+				completion.Reset()
+				first = true
+				filter = newToolStreamFilter(len(run.toolSpecs) > 0)
+				text := filter.push(res.Text)
+				if text != "" {
+					chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: streamDelta(chat.Model, text, first)})
+					first = false
+				}
+				completion.WriteString(res.Text)
+			}
+		}
+	}
 	// 视频成品只能异步回灌：确认轮的 SSE 只回一段「正在生成」的文本。
 	if errVideo := ensureVideoAsset(used, mode, resume, res); errVideo != nil {
 		return nil, errVideo
@@ -198,25 +228,105 @@ func pumpCompletionStream(run streamRunParams) {
 	filter := newToolStreamFilter(len(run.toolSpecs) > 0)
 	// 回复正文累计：终止帧要据此估算本轮用量，缺了它 usage 会是零。
 	var completion strings.Builder
-	res, used, errRun := runWithFailover(failoverParams{
-		Account: sa,
-		Timeout: time.Duration(currentConfig().StreamTimeoutSeconds) * time.Second,
-		Mode:    mode,
-		Model:   chat.Model,
-		Prompt:  prompt,
-		Resume:  resume,
-		Video:   params,
-		OnDelta: func(delta string) {
-			completion.WriteString(delta)
-			text := filter.push(delta)
-			if text == "" {
-				return
-			}
+	// 1. 零调用兜底只做一次：第一轮模型若直接给结论就丢弃重发，第二轮不再重试。
+	maxAttempts := 1
+	if needsToolRetry(run.toolSpecs, chat) {
+		maxAttempts = 2
+	}
+	promptText := prompt
+	resumeNow := resume
+	var deferBuf strings.Builder
+	var res *completionResult
+	var used *StoredAuth
+	var errRun error
+	// 重发前先留一份结果：第二次若被频控等原因打掉，宁可回到第一次的答复也别把回答丢掉。
+	var backupRes *completionResult
+	var backupUsed *StoredAuth
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		filter = newToolStreamFilter(len(run.toolSpecs) > 0)
+		completion.Reset()
+		deferBuf.Reset()
+		first = true
+		// 2. 延迟窗口：本轮还要判零调用，正文先扣住不下发，免得客户端提前把回合收掉。
+		deferring := attempt+1 < maxAttempts
+		res, used, errRun = runWithFailover(failoverParams{
+			Account: sa,
+			Timeout: time.Duration(currentConfig().StreamTimeoutSeconds) * time.Second,
+			Mode:    mode,
+			Model:   chat.Model,
+			Prompt:  promptText,
+			Resume:  resumeNow,
+			Video:   params,
+			OnDelta: func(delta string) {
+				completion.WriteString(delta)
+				// 3. 延迟窗口内先攒着；攒够预算说明模型在正常作答，立刻放行并转实时。
+				if deferring {
+					deferBuf.WriteString(delta)
+					if deferBuf.Len() <= toolDeferLimit {
+						return
+					}
+					deferring = false
+					text := filter.push(deferBuf.String())
+					deferBuf.Reset()
+					if text == "" {
+						return
+					}
+					payload := streamDelta(chat.Model, text, first)
+					first = false
+					translator.emit(streamID, payload)
+					return
+				}
+				text := filter.push(delta)
+				if text == "" {
+					return
+				}
+				payload := streamDelta(chat.Model, text, first)
+				first = false
+				translator.emit(streamID, payload)
+			},
+		})
+		if errRun != nil {
+			break
+		}
+		if attempt == 0 {
+			backupRes = res
+			backupUsed = used
+		}
+		if !deferring {
+			break
+		}
+		// 4. 延迟窗口内结束：整段零调用就丢弃重发，否则把扣住的正文放出去。
+		held := deferBuf.String()
+		deferBuf.Reset()
+		deferring = false
+		callsHeld, _ := parseToolCalls(held)
+		if len(callsHeld) == 0 && attempt+1 < maxAttempts {
+			promptText = prompt + toolRetryHint
+			resumeNow = resumePoint{}
+			continue
+		}
+		text := filter.push(held)
+		if text != "" {
 			payload := streamDelta(chat.Model, text, first)
 			first = false
 			translator.emit(streamID, payload)
-		},
-	})
+		}
+		break
+	}
+	// 5. 重发失败时回退到第一次的答复：延迟窗口内没下发过正文，回退不会重复。
+	if errRun != nil && backupRes != nil {
+		res = backupRes
+		used = backupUsed
+		errRun = nil
+		filter = newToolStreamFilter(len(run.toolSpecs) > 0)
+		text := filter.push(res.Text)
+		if text != "" {
+			if payload := streamDelta(chat.Model, text, first); payload != nil {
+				translator.emit(streamID, payload)
+			}
+			first = false
+		}
+	}
 	if errRun != nil {
 		// 错误明细带上凭证级冷却字段。
 		streamEmitErrorDetail(streamID, errRun.Error(), pluginabiErrorOf(errRun))

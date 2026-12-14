@@ -265,6 +265,29 @@ func executorExecute(raw []byte) ([]byte, error) {
 		return nil, errVideo
 	}
 
+	// 1. 模型一个调用都没给时，这次正文多半是编造或拒答：客户端收到正文会就地收尾，
+	//    表现为「一次性回复就断开」。丢弃它并按纠正指令重发一次。
+	// 2. 重发走空续接点（新会话），避免上游把同一条消息当成重复提问；
+	//    第二次结果无论好坏都直接采用，不再递归重试。
+	if needsToolRetry(toolSpecs, chat) {
+		callsFound, _ := parseToolCalls(res.Text)
+		if len(callsFound) == 0 {
+			retryRes, retryUsed, errRetry := runWithFailover(failoverParams{
+				Account: used,
+				Timeout: time.Duration(currentConfig().TimeoutSeconds) * time.Second,
+				Mode:    mode,
+				Model:   chat.Model,
+				Prompt:  prompt + toolRetryHint,
+				Resume:  resumePoint{},
+				Video:   params,
+			})
+			if errRetry == nil {
+				res = retryRes
+				used = retryUsed
+			}
+		}
+	}
+
 	answer, think := splitReasoning(res.Text)
 	if res.Reasoning != "" && think == "" {
 		think = res.Reasoning
