@@ -15,6 +15,13 @@ DevEco 生产监控：把 2026-12-14 那轮排查固化成一键复现的只读�
   - tracker 的 failed=true 记录的是「一次上游尝试」，
     不是「一个客户端请求」。客户端最终结果看宿主访问日志的 HTTP 状态。
   - tracker 的 failure_status 字段与真实失败类型不符（全 0 / 499 / 400），不可用于分类。
+  - tracker 的 time 字段是**请求发起时刻**（usage.RequestedAt.UTC()），不是结束时刻。
+    按版本切分时必须把跨界样本单独归入 cross:<标签>：发起于旧版本、
+    结束于新版本的请求实际仍跑在旧二进制上。
+  - 判断「首帧是否仍被缓冲」优先看**生成段**（latency - ttft），不要只看 ttft/latency 比值。
+    缓冲状态下生成段恒为 0；上游自身首帧慢（长思考）会让比值接近 1 但生成段仍 > 0。
+    实测：修复前生成段 p50=0.0s、gen<1s 占 100%；修复后 p50=3~8s、gen<1s 占 0~6%。
+  - 上游零产出（output_tokens=0）的请求没有可比的首帧语义，必须单独统计。
   - 生产凭据在容器内 /root/.cli-proxy-api/deveco-*.json，宿主机同路径不存在。
 
 用法:
@@ -45,8 +52,13 @@ TS_RE = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]")
 
 
 def run(cmd, timeout=180):
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    return (p.stdout or "") + (p.stderr or "")
+    # 宿主访问日志含非 ASCII 字节，Windows 默认 GBK 解码会抛 UnicodeDecodeError
+    # 并让整段 stdout 变空（表现为「客户端成功/失败恒为 0/0/0」）。
+    # 显式按 UTF-8 解码并忽略无法识别的字节。
+    p = subprocess.run(cmd, capture_output=True, timeout=timeout)
+    out = (p.stdout or b"").decode("utf-8", errors="replace")
+    err = (p.stderr or b"").decode("utf-8", errors="replace")
+    return out + err
 
 
 def parse_duration(value):
@@ -168,11 +180,46 @@ def analyze(lines):
     }
 
 
-def analyze_tracker(items):
-    """从 tracker 面板数据里算 TTFT 与总耗时的关系。"""
+def parse_tracker_time(value):
+    """解析 tracker 的 time 字段（UTC ISO8601，秒级可能带纳秒）。"""
+    text = (value or "").strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    if "." in text:
+        head, rest = text.split(".", 1)
+        tz = ""
+        for suffix in ("+00:00", "-00:00"):
+            if rest.endswith(suffix):
+                rest = rest[: -len(suffix)]
+                tz = suffix
+                break
+        text = head + "." + (rest + "000000")[:6] + tz
+    try:
+        parsed = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.astimezone(datetime.timezone.utc)
+
+
+def analyze_tracker(items, segments=None):
+    """从 tracker 面板数据里算 TTFT 与总耗时的关系。
+
+    口径要点（实测踩坑，勿删）：
+      - tracker 的 time 字段是**请求发起时刻**（usage.RequestedAt.UTC()），
+        不是结束时刻。按它切版本区间时，必须把跨界样本单独归类：
+        发起于旧版本、结束于新版本的请求仍跑在旧二进制上。
+      - tracker 每行是**一次上游尝试**，不是一次客户端请求。
+      - 上游零产出（output_tokens=0）的请求没有可比的首帧语义，
+        必须与有产出的样本分开统计，否则会污染修复效果结论。
+    """
     ratios = []
     ttfts = []
     latencies = []
+    generations = []
     for item in items:
         if item.get("failed"):
             continue
@@ -186,6 +233,13 @@ def analyze_tracker(items):
         ratios.append(ttft / latency)
         ttfts.append(ttft / 1e9)
         latencies.append(latency / 1e9)
+        # 生成段 = 总耗时 - 首字延时。首帧被缓冲到末尾时该值恒为 0，
+        # 是判断「是否还在缓冲」比 ttft/latency 比值更干净的判据：
+        # 上游本身首帧慢（长思考）会让比值接近 1，但生成段仍然 > 0。
+        generation = float(item.get("generation_ns") or 0) / 1e9
+        if generation <= 0:
+            generation = max(0.0, latency / 1e9 - ttft / 1e9)
+        generations.append(generation)
     if not ratios:
         return {}
     ratios_sorted = sorted(ratios)
@@ -200,6 +254,10 @@ def analyze_tracker(items):
         "ttft_max_sec": round(max(ttfts), 2),
         "latency_p50_sec": round(sorted(latencies)[len(latencies) // 2], 2),
         "latency_max_sec": round(max(latencies), 2),
+        "generation_p50_sec": round(sorted(generations)[len(generations) // 2], 2),
+        "generation_max_sec": round(max(generations), 2),
+        "generation_lt_1s_ratio": round(
+            sum(1 for g in generations if g < 1.0) / len(generations), 4),
     }
 
 
@@ -213,6 +271,61 @@ def fetch_tracker(ssh_prefix, curl_cmd):
     return analyze_tracker(items)
 
 
+def segment_tracker(items, cuts):
+    """按版本切换时刻把 tracker 记录分段统计。
+
+    cuts: [(标签, 起始时刻, 结束时刻 或 None), ...]，时刻用 UTC aware datetime。
+    跨界样本（发起于某版本区间、结束时刻越过下一段起点）单独归入 "cross"，
+    因为这类请求实际跑在旧二进制上，不能算进修复后样本。
+    """
+    buckets = {}
+    for item in items:
+        started = parse_tracker_time(item.get("time"))
+        if started is None:
+            continue
+        try:
+            latency = float(item.get("latency_ns") or 0) / 1e9
+        except (TypeError, ValueError):
+            latency = 0.0
+        ended = started + datetime.timedelta(seconds=latency)
+        # 按发起时刻定位所在版本区间，再判断是否跨界。
+        # 注意：区间判定必须用「发起时刻是否落在 [begin, end) 内」，
+        # 不能只比较 begin —— 否则 T >= 下一段 begin 的记录会被前一段抢走。
+        label = None
+        for name, begin, end in cuts:
+            if started < begin:
+                break
+            if end is not None and started >= end:
+                continue
+            if end is not None and ended >= end:
+                # 发起于本版本区间、结束时刻越过下一段起点：仍跑在本版本二进制上
+                label = "cross:" + name
+            else:
+                label = name
+            break
+        if label is None:
+            label = "before:" + (cuts[0][0] if cuts else "first_cut")
+        if label not in buckets:
+            buckets[label] = []
+        buckets[label].append(item)
+
+    out = {}
+    for label, rows in sorted(buckets.items()):
+        with_output = [
+            r for r in rows if (r.get("output_tokens") or 0) > 0 and not r.get("failed")
+        ]
+        zero_output = [
+            r for r in rows if (r.get("output_tokens") or 0) == 0 and not r.get("failed")
+        ]
+        out[label] = {
+            "rows": len(rows),
+            "failed_rows": sum(1 for r in rows if r.get("failed")),
+            "with_output": analyze_tracker(with_output),
+            "zero_output": analyze_tracker(zero_output),
+        }
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description="DevEco 生产只读监控")
     parser.add_argument("--host", default="", help="SSH 目标 user@host")
@@ -221,6 +334,14 @@ def main():
     parser.add_argument("--local", action="store_true", help="直接在生产宿主机上运行")
     parser.add_argument("--hours", type=int, default=24)
     parser.add_argument("--json", action="store_true", help="输出 JSON")
+    parser.add_argument(
+        "--cut",
+        action="append",
+        default=[],
+        metavar="LABEL=ISO8601_UTC",
+        help="版本切换时刻，可重复。按顺序给出分段边界；"
+             "tracker 的 time 是请求发起时刻，跨界样本单独归入 cross:<标签>。",
+    )
     args = parser.parse_args()
 
     if args.local:
@@ -264,6 +385,26 @@ def main():
             tracker = fetch_tracker(None, curl_cmd)
             if tracker:
                 result["tracker_view"] = tracker
+            if args.cut:
+                out = run(curl_cmd)
+                try:
+                    data = json.loads(out)
+                except json.JSONDecodeError:
+                    data = {}
+                cuts = []
+                for index, spec in enumerate(args.cut):
+                    if "=" not in spec:
+                        parser.error("--cut 需要 LABEL=ISO8601_UTC 形式")
+                    label, _, raw = spec.partition("=")
+                    begin = parse_tracker_time(raw)
+                    if begin is None:
+                        parser.error("--cut 时间无法解析: %s" % raw)
+                    end = None
+                    if index + 1 < len(args.cut):
+                        _, _, next_raw = args.cut[index + 1].partition("=")
+                        end = parse_tracker_time(next_raw)
+                    cuts.append((label, begin, end))
+                result["tracker_segments"] = segment_tracker(data.get("items") or [], cuts)
         except Exception as exc:  # 监控脚本不允许因面板不可读而整体失败
             result["tracker_error"] = str(exc)[:200]
 
@@ -293,6 +434,20 @@ def main():
         print("ttft/latency >=0.97 占比 : %.1f%%  (接近 1 即首帧被缓冲到末尾)" % (
             t["buffered_ratio_ge_0_97"] * 100))
         print("ttft p50/max            : %.1fs / %.1fs" % (t["ttft_p50_sec"], t["ttft_max_sec"]))
+    if "tracker_segments" in result:
+        print()
+        print("=== 按版本分段（tracker.time = 请求发起时刻）===")
+        for label, seg in result["tracker_segments"].items():
+            print("[%s] 行数 %d 失败行 %d" % (label, seg["rows"], seg["failed_rows"]))
+            for kind in ("with_output", "zero_output"):
+                s = seg.get(kind) or {}
+                if not s:
+                    continue
+                print("   %-12s n=%-4d 比值p50=%.4f  >=0.97: %.1f%%  ttft p50=%.1fs  gen p50=%.1fs  gen<1s: %.1f%%" % (
+                    kind, s["samples"], s["ttft_over_latency_p50"],
+                    s["buffered_ratio_ge_0_97"] * 100, s["ttft_p50_sec"],
+                    s.get("generation_p50_sec", 0.0),
+                    s.get("generation_lt_1s_ratio", 0.0) * 100))
     return 0
 
 
