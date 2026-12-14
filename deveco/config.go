@@ -14,7 +14,7 @@ const (
 	// 宿主按前缀过滤。从 providerName 派生会在改名时静默搁浅全部凭据。
 	authFilePrefix = "deveco-"
 
-	pluginVersion = "0.3.1"
+	pluginVersion = "0.4.0"
 	pluginRepo    = "https://github.com/luode0320/cpa-workbuddy-plugin"
 
 	// defaultUpstreamBase 是华为 DevEco Code 的 MaaS 网关基址（官方二进制硬编码常量）。
@@ -28,10 +28,11 @@ const (
 	// defaultClientVersion 是上报给上游的 CLI 插件版本号，
 	// 官方二进制用 CLI.<version> 形态请求模型清单。
 	defaultClientVersion = "0.2.6"
-	// defaultRefreshIntervalSecs 是交给宿主的续期节奏。
-	// access token 有效期未实测，取保守值：宁可多续几次也不让凭据静默过期。
-	defaultRefreshIntervalSecs = 20 * 60
-	// minRefreshIntervalSecs 拒绝会让宿主高频打上游的畸形配置。
+	// minRefreshIntervalSecs 是两次真正打上游之间的最小间隔（秒）。
+	//
+	// 它不是用户可调项：换票节奏由 keepaliveDue 按 refreshed_at 决定，
+	// 这个下限只用于给「贴齐到期时刻」的调度结果兜底，
+	// 防止极端参数把间隔压到几秒钟一次。
 	minRefreshIntervalSecs = 300
 	// defaultModelCacheSecs 是动态模型清单的缓存时长。
 	defaultModelCacheSecs = 30 * 60
@@ -69,8 +70,6 @@ type featureConfig struct {
 	CallbackPort int `yaml:"callback_port"`
 	// CallbackBindHost 是回环监听地址，容器内需改为 0.0.0.0。
 	CallbackBindHost string `yaml:"callback_bind_host"`
-	// RefreshIntervalSecs 是交给宿主的续期节奏（秒）。
-	RefreshIntervalSecs *int `yaml:"refresh_interval_seconds"`
 	// ModelCacheSecs 是动态模型清单缓存时长（秒）。
 	ModelCacheSecs *int `yaml:"model_cache_seconds"`
 	// RequestTimeoutSecs 是上游调用超时（秒）。

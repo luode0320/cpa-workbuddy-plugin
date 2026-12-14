@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // tempTokenPath 是 tempToken 换 jwtToken 的端点。
@@ -134,10 +135,13 @@ func (c *client) exchangeCredentials(ctx context.Context, tempToken string) (*st
 //
 // [参数] ctx 上下文；sa 待续期的凭据。
 // [返回] error 失败原因。
-// 最近修改时间：2026-12-13 03:30:00；改动原因：新增 DevEco 凭据续期。
+// 最近修改时间：2026-12-14 04:20:00；改动原因：续期成功后记录 refreshed_at，供主动续期判定记账。
 //
 // 续期走 refresh=true 语义。失败时保留原凭据不动，
 // 绝不用空值覆盖已有的可用令牌。
+//
+// 只有换票成功才写 refreshedAt：失败时若照写，会把「上次成功续期时刻」
+// 推到实际没成功的时刻，主动续期判定就永远不会再次触发。
 func (c *client) refreshCredential(ctx context.Context, sa *storedAuth) error {
 	if sa == nil {
 		return fmt.Errorf("no credential")
@@ -154,5 +158,6 @@ func (c *client) refreshCredential(ctx context.Context, sa *storedAuth) error {
 	if next.Account.UID != "" {
 		sa.Account.UID = next.Account.UID
 	}
+	sa.RefreshedAt = time.Now().Unix()
 	return nil
 }

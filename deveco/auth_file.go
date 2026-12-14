@@ -12,10 +12,14 @@ import (
 //
 // [参数] sa 解析后的凭据；disabled 是否禁用。
 // [返回] []byte 落盘正文；error 序列化失败原因。
-// 最近修改时间：2026-12-13 06:40:00；改动原因：新增面板授权登录落盘。
+// 最近修改时间：2026-12-14 04:40:00；改动原因：保留 refreshedAt 顶层键，避免续期基准在导入/登录后丢失。
 //
 // 正文必须是「顶层元数据 + 嵌套 auth/account」形态：宿主据 type/provider 认领，
 // parseStored 据 auth 键走嵌套分支，两边都靠这一层结构对齐。
+//
+// refreshedAt 必须显式带出：这个函数是白名单式构造，只挑要落的键，
+// 不带它就会在导入或重新登录后丢掉续期基准，
+// 主动续期判定会误判成「从未续期过」而立刻多刷一次。
 func buildAuthFileJSON(sa *storedAuth, disabled bool) ([]byte, error) {
 	if sa == nil {
 		return nil, fmt.Errorf("nil storedAuth")
@@ -28,7 +32,7 @@ func buildAuthFileJSON(sa *storedAuth, disabled bool) ([]byte, error) {
 	if err := json.Unmarshal(raw, &nested); err != nil {
 		return nil, err
 	}
-	return json.Marshal(map[string]any{
+	payload := map[string]any{
 		"type":     providerName,
 		"provider": providerName,
 		"logo":     pluginLogoURL,
@@ -36,7 +40,11 @@ func buildAuthFileJSON(sa *storedAuth, disabled bool) ([]byte, error) {
 		"note":     sa.Note,
 		"auth":     nested["auth"],
 		"account":  nested["account"],
-	})
+	}
+	if sa.RefreshedAt > 0 {
+		payload["refreshedAt"] = sa.RefreshedAt
+	}
+	return json.Marshal(payload)
 }
 
 // hostAuthSaveJSON 通过宿主保存一个认证文件。

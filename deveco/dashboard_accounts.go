@@ -64,6 +64,9 @@ func accountRowFor(entry pluginapi.HostAuthFileEntry) (accountRow, *storedAuth) 
 	if exp := sa.Auth.ExpiresAt; exp > 0 {
 		row.TokenExpiry = time.Unix(exp, 0).UTC().Format(time.RFC3339)
 	}
+	if sa.RefreshedAt > 0 {
+		row.RefreshedAt = time.Unix(sa.RefreshedAt, 0).UTC().Format(time.RFC3339)
+	}
 	if row.Label == "" {
 		row.Label = sa.displayName()
 	}

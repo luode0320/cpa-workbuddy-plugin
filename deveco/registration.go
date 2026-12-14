@@ -18,10 +18,12 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 	case pluginabi.MethodPluginRegister, pluginabi.MethodPluginReconfigure:
 		loadConfig(registrationConfigYAML(request))
 		startBalanceLoop()
+		startRenewLoop()
 		return okEnvelope(pluginRegistration())
 
 	case pluginabi.MethodPluginQuiesce, pluginabi.MethodPluginShutdown:
 		stopBalanceLoop()
+		stopRenewLoop()
 		closeAllLoginSessions()
 		return okEnvelope(map[string]any{"ok": true})
 

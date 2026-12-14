@@ -54,12 +54,24 @@ func buildLoginURL(cfg featureConfig, port int, secret string) string {
 
 // handleRefreshAuth 用已存的 jwtToken 续期 accessToken。
 //
-// 连续失败时按失败次数递增退避，避免宿主高频空打上游；
-// 成功一次即清零退避计数。
+// 这里无条件换票，不做「未到期就跳过」的判定。
+//
+// 为什么不能跳过：宿主有三条路径会调到这里——定时调度、401 应急续期
+// （conductor_refresh.go 的 tryRefreshAfterUnauthorized）和管理端手动强制刷新。
+// 三条路径在插件侧收到的请求完全一样，没有可区分的标志；
+// 一旦在这里按「未到期」跳过，401 应急续期就会失效：
+// access token 已经失效、宿主正在救急，插件却回一句「还没到期」而不换票。
+// 换票成本远低于「凭据过期后才发现」，因此这个入口一律真换票。
+//
+// 续期节奏由插件自己的每小时循环（renew_loop.go）控制：
+// 那条路径按 keepaliveDue 判定「这轮要不要真换票」，
+// 所以这里无条件换票不会造成高频空打上游。
+//
+// 连续失败时按失败次数递增退避，避免宿主高频空打上游；成功一次即清零退避计数。
 //
 // [参数] raw 宿主请求字节。
 // [返回] []byte 回包字节；error 续期失败原因。
-// 最近修改时间：2026-12-13 23:30:00；改动原因：接入续期退避闸门。
+// 最近修改时间：2026-12-14 05:20:00；改动原因：改为无条件换票，保住宿主 401 应急续期路径。
 func handleRefreshAuth(raw []byte) ([]byte, error) {
 	var req pluginapi.AuthRefreshRequest
 	if err := json.Unmarshal(raw, &req); err != nil {

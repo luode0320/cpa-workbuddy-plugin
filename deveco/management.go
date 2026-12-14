@@ -30,6 +30,8 @@ func managementRegistration() pluginapi.ManagementRegistrationResponse {
 		Routes: []pluginapi.ManagementRoute{
 			{Method: http.MethodGet, Path: base + "/accounts", Description: "DevEco 账号列表：身份、令牌到期、配额与错误信息。"},
 			{Method: http.MethodPost, Path: base + "/refresh", Description: "强制刷新全部账号的配额与令牌状态。"},
+			{Method: http.MethodPost, Path: base + "/renew", Description: "保号刷新：强制为全部账号（或 auth_index 指定账号）换一次新令牌。"},
+			{Method: http.MethodGet, Path: base + "/renew/status", Description: "续期状态：承诺间隔、判定粒度、触发阈值与 24h 兜底窗口。"},
 			{Method: http.MethodGet, Path: base + "/models", Description: "某账号可用模型列表（auth_index 查询参数）。"},
 			{Method: http.MethodPost, Path: base + "/test-active", Description: "对某账号的指定模型发起一次最小推理探测（body: {auth_index, model}）。"},
 			{Method: http.MethodPost, Path: base + "/login/start", Description: "发起书签授权，返回引导页地址与轮询 state。"},
@@ -87,6 +89,10 @@ func handleManagement(raw []byte) ([]byte, error) {
 			})
 		}
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, dashboard))
+	case req.Method == http.MethodPost && path == base+"/renew":
+		return okEnvelope(handleRenewNow(req))
+	case req.Method == http.MethodGet && path == base+"/renew/status":
+		return okEnvelope(handleRenewStatus())
 	case req.Method == http.MethodGet && path == base+"/models":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, dashboardModels(req.Query.Get("auth_index"))))
 	case req.Method == http.MethodPost && path == base+"/test-active":

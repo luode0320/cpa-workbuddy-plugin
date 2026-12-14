@@ -48,11 +48,6 @@ func pluginConfigFields() []pluginapi.ConfigField {
 			Description: "授权回调监听地址（默认 127.0.0.1；容器内需改为 0.0.0.0）。",
 		},
 		{
-			Name:        "refresh_interval_seconds",
-			Type:        pluginapi.ConfigFieldTypeInteger,
-			Description: "凭据续期节奏（秒，默认 1200，最小 300）。",
-		},
-		{
 			Name:        "model_cache_seconds",
 			Type:        pluginapi.ConfigFieldTypeInteger,
 			Description: "动态模型清单缓存时长（秒，默认 1800，0 表示每次回源）。",

@@ -182,6 +182,7 @@ button:disabled{opacity:.5;cursor:default}
   <div class="bar">
     <button id="loginBtn" onclick="startLogin()">授权登录账号</button>
     <button class="sec" onclick="refreshAll()">刷新配额</button>
+    <button class="sec" id="renewBtn" onclick="renewNow()">保号刷新</button>
     <button class="sec" onclick="load()">重新加载</button>
     <button class="sec" onclick="openImportModal()">导入账号</button>
     <button class="sec" onclick="exportJSON()">导出 JSON</button>
@@ -478,6 +479,18 @@ async function refreshAll(){
     toast("已刷新配额","ok","账号列表已回源更新");
     await load();
   }catch(e){toast("刷新失败","err",e&&e.message?e.message:String(e))}
+}
+
+async function renewNow(){
+  const btn=document.getElementById("renewBtn");
+  busy(btn,true,"换票中…");
+  try{
+    const d=await api("/renew",{method:"POST"});
+    if(d.error)throw new Error(d.error);
+    toast("保号刷新完成","ok","已换票 "+(d.refreshed||0)+" 个账号");
+    await load();
+  }catch(e){toast("保号刷新失败","err",e&&e.message?e.message:String(e))}
+  finally{busy(btn,false)}
 }
 
 async function startLogin(){

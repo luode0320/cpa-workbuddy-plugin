@@ -103,9 +103,14 @@ func TestJWTExpiry(t *testing.T) {
 	}
 }
 
-// TestToAuthDataCarriesRefreshKeys 验证凭据元数据带齐宿主续期调度键。
-// 缺 refresh_interval_seconds 时宿主续期链会断，凭据在一次 NextRefreshAfter
-// 过期后就再也不被续期；access_token / refresh_token 同时启用 401 兜底续期。
+// TestToAuthDataCarriesRefreshKeys 验证凭据元数据带齐宿主 401 兜底续期键。
+// access_token / refresh_token 是宿主 authHasRefreshCredential 读取的键，
+// 它们启用宿主的 401 应急续期路径。
+//
+// 本轮修掉的缺陷：这里原本还下发 refresh_interval_seconds，
+// 宿主读到后会把凭据按该间隔排进自动续期堆，每次到期都真调一次换票，
+// 而插件入口按 401 应急要求必须无条件换票，
+// 两者相乘的结果是每小时真换一张票，与 8 小时口径直接冲突。
 func TestToAuthDataCarriesRefreshKeys(t *testing.T) {
 	sa := &storedAuth{
 		Auth:    storedTokens{AccessToken: "at-1", JWTToken: "jt-1", ExpiresAt: 1790000000},
@@ -124,8 +129,8 @@ func TestToAuthDataCarriesRefreshKeys(t *testing.T) {
 	if _, ok := data.Metadata["refresh_token"]; !ok {
 		t.Error("metadata missing refresh_token")
 	}
-	if _, ok := data.Metadata["refresh_interval_seconds"]; !ok {
-		t.Error("metadata missing refresh_interval_seconds")
+	if _, ok := data.Metadata["refresh_interval_seconds"]; ok {
+		t.Error("metadata must not carry refresh_interval_seconds: the host would schedule hourly real exchanges")
 	}
 	if data.NextRefreshAfter.IsZero() {
 		t.Error("NextRefreshAfter must be scheduled")

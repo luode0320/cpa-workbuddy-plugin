@@ -14,6 +14,12 @@ type storedAuth struct {
 	Account storedAccount `json:"account"`
 	// Note 是宿主渲染的凭据备注。
 	Note string `json:"note,omitempty"`
+	// RefreshedAt 是上一次成功续期的时间戳（秒）。
+	//
+	// 主动续期判定依赖它：距上次成功续期满阈值就触发一次换票，
+	// 不必等到 access token 临期。它落在顶层而不是 auth 嵌套内，
+	// 因为宿主落盘走 mergedStorageJSON，顶层键才能稳定保留在物理文件里。
+	RefreshedAt int64 `json:"refreshedAt,omitempty"`
 }
 
 // storedTokens 保存一个账号的令牌组。
@@ -22,7 +28,9 @@ type storedTokens struct {
 	AccessToken string `json:"accessToken"`
 	// JWTToken 是换 access token 用的长期 JWT，续期时复用。
 	JWTToken string `json:"jwtToken"`
-	// ExpiresAt 是 access token 的过期时间戳（秒），取自 JWT 的 exp 声明。
+	// ExpiresAt 取自 JWT 的 exp 声明（约 30 天后的长期票据有效期），
+	// 不是 access token 自身有效期。上游不返回 access token 有效期，
+	// 24 小时兜底因此改为「距上次换票满 24 小时」，不以本字段为锚。
 	ExpiresAt int64 `json:"expiresAt"`
 }
 
@@ -56,6 +64,7 @@ func parseStored(raw []byte) (*storedAuth, error) {
 			AccessToken string `json:"accessToken"`
 			JWTToken    string `json:"jwtToken"`
 			ExpiresAt   int64  `json:"expiresAt"`
+			RefreshedAt int64  `json:"refreshedAt"`
 			UID         string `json:"uid"`
 			UserID      string `json:"userId"`
 			Name        string `json:"name"`
@@ -76,7 +85,8 @@ func parseStored(raw []byte) (*storedAuth, error) {
 				Name:     flat.Name,
 				Nickname: flat.Nickname,
 			},
-			Note: flat.Note,
+			Note:        flat.Note,
+			RefreshedAt: flat.RefreshedAt,
 		}
 	}
 	if strings.TrimSpace(sa.Auth.AccessToken) == "" {

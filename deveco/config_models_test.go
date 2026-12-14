@@ -43,21 +43,6 @@ func TestUpstreamBaseStripsTrailingSlash(t *testing.T) {
 	}
 }
 
-// TestRefreshIntervalHasFloor 验证续期间隔有下限。
-// 高频打上游会被网关限流，凭据也会掉出刷新堆。
-func TestRefreshIntervalHasFloor(t *testing.T) {
-	low := 10
-	cfg := featureConfig{RefreshIntervalSecs: &low}
-	if got := cfg.refreshIntervalSeconds(); got != minRefreshIntervalSecs {
-		t.Errorf("refreshIntervalSeconds = %d, want %d", got, minRefreshIntervalSecs)
-	}
-	high := 3600
-	cfg2 := featureConfig{RefreshIntervalSecs: &high}
-	if got := cfg2.refreshIntervalSeconds(); got != 3600 {
-		t.Errorf("refreshIntervalSeconds = %d, want 3600", got)
-	}
-}
-
 // TestModelCacheSecondsAllowsZero 验证缓存时长允许 0。
 // 0 表示每次回源，是合法的运维选择。
 func TestModelCacheSecondsAllowsZero(t *testing.T) {

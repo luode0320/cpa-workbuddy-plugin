@@ -86,21 +86,6 @@ func (c featureConfig) callbackPort() int {
 	return c.CallbackPort
 }
 
-// refreshIntervalSeconds 返回交给宿主的续期节奏。
-//
-// [参数] 无。
-// [返回] int：秒数。
-// 最近修改时间：2026-12-13 02:40:00；改动原因：拆分配置访问器以满足单文件 200 行基线。
-func (c featureConfig) refreshIntervalSeconds() int {
-	if c.RefreshIntervalSecs == nil {
-		return defaultRefreshIntervalSecs
-	}
-	if *c.RefreshIntervalSecs < minRefreshIntervalSecs {
-		return minRefreshIntervalSecs
-	}
-	return *c.RefreshIntervalSecs
-}
-
 // modelCacheSeconds 返回动态模型清单缓存时长。
 //
 // [参数] 无。

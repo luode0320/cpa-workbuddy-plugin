@@ -17,6 +17,10 @@ type accountRow struct {
 	Note      string `json:"note,omitempty"`
 	// TokenExpiry 是 access token 到期时间，RFC3339 UTC。
 	TokenExpiry string `json:"token_expiry,omitempty"`
+	// RefreshedAt 是上次成功换票的时刻，RFC3339 UTC。
+	//
+	// 主动续期判定依赖它：距这个时刻满 7 小时就触发下一次换票。
+	RefreshedAt string `json:"refreshed_at,omitempty"`
 	// QuotaEnabled 表示上游周期配额是否生效。
 	QuotaEnabled bool `json:"quota_enabled"`
 	// QuotaPeriodHours 是配额周期小时数。
