@@ -337,3 +337,66 @@ func TestStreamFramesNormalCompletionReturnsNoError(t *testing.T) {
 		t.Fatalf("streamFrames returned %v, want nil for a normally terminated stream", err)
 	}
 }
+
+// TestShouldFailEmptyStream 验证「上游零产出」判定的四种终止形态。
+//
+// 判据来源：宿主 readStreamBootstrap 只认「流关闭且零 payload」为 empty_stream，
+// 与上游是否发过 [DONE] / event: done 无关；插件侧的记账必须与之对齐，
+// 否则失败请求会被当成成功，把刚坏掉的账号记成健康。
+//
+// 判定只影响插件侧记账，不改变推给宿主的帧，因此这里只测判据本身。
+func TestShouldFailEmptyStream(t *testing.T) {
+	cases := []struct {
+		name           string
+		readErr        error
+		emitted        int
+		downstreamGone bool
+		want           bool
+	}{
+		{
+			name:    "零产出后正常关闭",
+			readErr: nil,
+			emitted: 0,
+			want:    true,
+		},
+		{
+			name:    "有输出后正常关闭",
+			readErr: nil,
+			emitted: 3,
+			want:    false,
+		},
+		{
+			name:           "下游客户端先断开",
+			readErr:        nil,
+			emitted:        0,
+			downstreamGone: true,
+			want:           false,
+		},
+		{
+			name:    "读取中途出错",
+			readErr: io.ErrUnexpectedEOF,
+			emitted: 0,
+			want:    false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldFailEmptyStream(tc.readErr, tc.emitted, tc.downstreamGone); got != tc.want {
+				t.Fatalf("shouldFailEmptyStream(%v, %d, %v) = %v, want %v",
+					tc.readErr, tc.emitted, tc.downstreamGone, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestClassifyFailureIgnoresEmptyStream 验证零产出错误不会被判成冷却类故障。
+//
+// 判据：生产实测 empty_stream 在 8 秒内命中 4 个不同凭据，呈现网关级故障；
+// 而插件冷却是「账号 × 模型」粒度，把它判成瞬时或模型级会连带冻住健康账号。
+// 因此 errUpstreamEmptyStream 的文案刻意不含任何冷却关键词，
+// classifyFailure 必须返回 failureClassNone（recordExecutorOutcome 随之不做冷却）。
+func TestClassifyFailureIgnoresEmptyStream(t *testing.T) {
+	if got := classifyFailure(errUpstreamEmptyStream); got != failureClassNone {
+		t.Fatalf("classifyFailure(errUpstreamEmptyStream) = %q, want %q", got, failureClassNone)
+	}
+}

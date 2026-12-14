@@ -1,14 +1,39 @@
 # Changelog
 
+## 未发布
+
+### Fix - 上游零产出流被记成成功请求
+
+- **根因**：`deveco/stream.go` 的 `pumpStream` 在流正常关闭后无条件走
+  `recordExecutorOutcome(req, nil)`，把「上游一帧没输出就关流」也记成成功，
+  还顺带清掉「账号 × 模型」的失败计数。宿主在同一情形下判
+  `empty_stream: upstream stream closed before first payload` 失败，两边结论相反。
+- **修复**：新增 `shouldFailEmptyStream` 判据
+  （`readErr == nil && !downstreamGone && emitted == 0`），
+  零产出时记 `errUpstreamEmptyStream` 失败并打一条 `upstream stream produced no output` 日志。
+  流行为不变——刻意不发错误帧，理由见下条。
+- **不做的事**：不给宿主补发错误帧。插件错误帧经 `callHostStreamEmit` 会变成纯文本，
+  丢掉 `Code`/`Retryable`；而 `Retryable` 并不参与宿主重试判据
+  （`isRequestRetryRoundError` 只看状态码与瞬时传输关键词，`empty_stream` 两者都不命中），
+  所以发错误帧换不到任何重试，只会把下发给客户端的 `retryable:true` 降级成 `false`。
+- **已知限制**：用量面板的 `failed` 字段仍不会记成失败。该字段来自插件适配器的
+  `reporter.PublishFailure`，只有流里出现 `chunk.Err` 才触发，而宿主的 `empty_stream`
+  判定发生在适配器之后。在现有插件 ABI 下二者不可兼得，本轮选择保住错误语义。
+- **回归测试**：`TestShouldFailEmptyStream`（四种终止形态）、
+  `TestClassifyFailureIgnoresEmptyStream`（零产出不进冷却表）。
+
+### Docs - 校正 0.4.2 根因的证据边界
+
+- 日志里 `use of closed network connection` 共 16 次，16/16 都带 `err=Post` 前缀，
+  属**请求发起阶段**失败，不能作为「流读取中途断开」的证据；三处相关表述已校正。
+
 ## 0.4.2 (2026-12-14)
 
 ### Fix - 上游流中途断开被记成成功请求
 
 - **根因**：`deveco/stream_frames.go` 的 `streamFrames` 只看 `scanner.Scan()` 的返回值，
-  没有取 `scanner.Err()`。上游连接被切断时（生产实测
-  `write tcp ... use of closed network connection`，24 小时内多次出现），
-  扫描循环直接退出、函数返回 nil，于是 `pumpStream` 走
-  `recordExecutorOutcome(req, nil)` 把这次请求记成**成功**：
+  没有取 `scanner.Err()`。上游流读取中途断开时扫描循环直接退出、函数返回 nil，
+  于是 `pumpStream` 走 `recordExecutorOutcome(req, nil)` 把这次请求记成**成功**：
   客户端拿到半截答案、用量面板记成功、模型级冷却也不触发，
   下一轮继续打同一个已经坏掉的上游。
 - **修复**：`streamFrames` 改为返回 `error`，把 `scanner.Err()` 原样交回；
