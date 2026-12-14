@@ -215,7 +215,7 @@ print(media[0]["url"])
 ## 已知限制
 
 - 上游不返回 token 用量，响应里的 `usage` 是按字符估算（`estimated: true`）
-- 豆包客户端协议不支持 Function Calling，`tools` 参数会被忽略
+- 豆包客户端协议没有原生 Function Calling：带 `tools` 的请求走插件内的工具调用桥接——工具清单与参数 Schema 写进提示词，模型用语言标记 `tool_call` 的围栏块表达调用，插件翻成标准 `tool_calls` / `function_call`。不带 `tools` 的普通聊天零介入，视频形态与 `tool_choice=none` 不启用
 - 视频生成要等 1~5 分钟，产物地址有 `url_expire`，过期后需要重新生成
 - 视频模型代号固定为 `seedance_v2.0_mini`，插件不让调用方指定（换模型属能力变更，
   不是参数）

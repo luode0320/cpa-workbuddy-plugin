@@ -40,6 +40,10 @@ func executorExecuteStream(raw []byte) ([]byte, error) {
 	params := normalizeVideoParams(chat.VideoDuration, chat.VideoResolution, chat.VideoRatio)
 	prompt = appendVideoParamHint(prompt, mode, params)
 
+	// 工具协议与视频参数并列注入：只有文本形态会真正带上工具。
+	toolSpecs := toolSpecsForRequest(chat, mode)
+	prompt += toolPromptSection(toolSpecs)
+
 	// 同步收集模式：宿主未提供 stream_id 时一次性返回全部帧。
 	run := streamRunParams{
 		account:    sa,
@@ -48,6 +52,7 @@ func executorExecuteStream(raw []byte) ([]byte, error) {
 		video:      params,
 		chat:       chat,
 		prompt:     prompt,
+		toolSpecs:  toolSpecs,
 		translator: newStreamTranslator(newTranslateParams(req, chat)),
 	}
 	if streamID == "" {
@@ -94,6 +99,7 @@ type streamRunParams struct {
 	video      videoParams
 	chat       *chatRequest
 	prompt     string
+	toolSpecs  []toolCallSpec
 	translator *streamTranslator
 }
 
@@ -111,6 +117,8 @@ func collectStreamResponse(run streamRunParams) ([]byte, error) {
 	params := run.video
 	var chunks []pluginapi.ExecutorStreamChunk
 	first := true
+	// 带工具时把调用块从正文里摘出来，普通聊天不介入。
+	filter := newToolStreamFilter(len(run.toolSpecs) > 0)
 	// 回复正文累计：终止帧要据此估算本轮用量，缺了它 usage 会是零。
 	var completion strings.Builder
 	res, used, errRun := runWithFailover(failoverParams{
@@ -123,7 +131,11 @@ func collectStreamResponse(run streamRunParams) ([]byte, error) {
 		Video:   params,
 		OnDelta: func(delta string) {
 			completion.WriteString(delta)
-			payload := streamDelta(chat.Model, delta, first)
+			text := filter.push(delta)
+			if text == "" {
+				return
+			}
+			payload := streamDelta(chat.Model, text, first)
 			first = false
 			chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: payload})
 		},
@@ -140,8 +152,22 @@ func collectStreamResponse(run streamRunParams) ([]byte, error) {
 	for _, payload := range streamAssetFrames(chat.Model, res.Assets) {
 		chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: payload})
 	}
-	// 终止帧：finish_reason=stop，宿主据此收尾；同时带上本轮用量。
-	chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: streamStopFrameWithUsage(chat.Model, res.resumePointOf(), prompt, completion.String())})
+	// 先把被扣住的正文补发，再按是否命中工具调用决定终止帧形态。
+	restText, calls := filter.finish()
+	if restText != "" {
+		chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: streamDelta(chat.Model, restText, first)})
+		first = false
+	}
+	if len(calls) > 0 {
+		if payload := streamToolCallFrames(chat.Model, calls); payload != nil {
+			chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: payload})
+		}
+		// 工具调用收尾：finish_reason=tool_calls，客户端据此进入下一轮。
+		chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: streamToolStopFrame(chat.Model, res.resumePointOf(), prompt, completion.String())})
+	} else {
+		// 终止帧：finish_reason=stop，宿主据此收尾；同时带上本轮用量。
+		chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: streamStopFrameWithUsage(chat.Model, res.resumePointOf(), prompt, completion.String())})
+	}
 
 	// 1. 先把整条流翻译成客户端格式。
 	chunks = translator.translateChunks(chunks)
@@ -168,6 +194,8 @@ func pumpCompletionStream(run streamRunParams) {
 	defer streamClose(streamID)
 
 	first := true
+	// 带工具时把调用块从正文里摘出来，普通聊天不介入。
+	filter := newToolStreamFilter(len(run.toolSpecs) > 0)
 	// 回复正文累计：终止帧要据此估算本轮用量，缺了它 usage 会是零。
 	var completion strings.Builder
 	res, used, errRun := runWithFailover(failoverParams{
@@ -180,7 +208,11 @@ func pumpCompletionStream(run streamRunParams) {
 		Video:   params,
 		OnDelta: func(delta string) {
 			completion.WriteString(delta)
-			payload := streamDelta(chat.Model, delta, first)
+			text := filter.push(delta)
+			if text == "" {
+				return
+			}
+			payload := streamDelta(chat.Model, text, first)
 			first = false
 			translator.emit(streamID, payload)
 		},
@@ -205,7 +237,22 @@ func pumpCompletionStream(run streamRunParams) {
 	for _, payload := range streamAssetFrames(chat.Model, res.Assets) {
 		translator.emit(streamID, payload)
 	}
-	if payload := streamStopFrameWithUsage(chat.Model, res.resumePointOf(), prompt, completion.String()); payload != nil {
+	// 补发被扣住的正文，再按是否命中工具调用决定收尾形态。
+	restText, calls := filter.finish()
+	if restText != "" {
+		if payload := streamDelta(chat.Model, restText, first); payload != nil {
+			translator.emit(streamID, payload)
+		}
+		first = false
+	}
+	if len(calls) > 0 {
+		if payload := streamToolCallFrames(chat.Model, calls); payload != nil {
+			translator.emit(streamID, payload)
+		}
+		if payload := streamToolStopFrame(chat.Model, res.resumePointOf(), prompt, completion.String()); payload != nil {
+			translator.emit(streamID, payload)
+		}
+	} else if payload := streamStopFrameWithUsage(chat.Model, res.resumePointOf(), prompt, completion.String()); payload != nil {
 		translator.emit(streamID, payload)
 	}
 	// 终止帧：跨格式下由翻译器生成。

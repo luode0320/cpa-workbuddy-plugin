@@ -37,6 +37,13 @@ type chatRequest struct {
 	Model string `json:"model"`
 	// Messages 是消息数组原文。
 	Messages json.RawMessage `json:"messages"`
+	// Tools 是客户端声明的可用工具清单原文。
+	//
+	// 上游没有原生 Function Calling，工具清单经提示词注入后由模型以围栏块表达
+	// 调用意图，再翻回标准 tool_calls；这里只保留原文，解析在构造提示词时做。
+	Tools json.RawMessage `json:"tools,omitempty"`
+	// ToolChoice 是客户端对工具选择的约束，"none" 表示本轮禁止调用。
+	ToolChoice json.RawMessage `json:"tool_choice,omitempty"`
 	// Stream 表示客户端是否要求流式返回。
 	Stream bool `json:"stream"`
 	// ConversationID 是续接点之一：上一轮响应的 conversation_id。
@@ -233,6 +240,10 @@ func executorExecute(raw []byte) ([]byte, error) {
 	params := normalizeVideoParams(chat.VideoDuration, chat.VideoResolution, chat.VideoRatio)
 	prompt = appendVideoParamHint(prompt, mode, params)
 
+	// 工具协议只对文本形态有意义：视频管线不接受工具，注入只会污染提示词。
+	toolSpecs := toolSpecsForRequest(chat, mode)
+	prompt += toolPromptSection(toolSpecs)
+
 	res, used, errRun := runWithFailover(failoverParams{
 		Account: sa,
 		Timeout: time.Duration(currentConfig().TimeoutSeconds) * time.Second,
@@ -263,6 +274,8 @@ func executorExecute(raw []byte) ([]byte, error) {
 		answer = describeAssets(res.Assets)
 	}
 	resp := buildChatCompletion(chat.Model, answer, think, res.ConversationID, prompt)
+	// 带工具的请求要把围栏块翻成标准 tool_calls：agent 客户端靠它继续下一轮。
+	applyToolCallsToResponse(resp, toolSpecs, answer, think)
 	attachAssets(resp, res.Assets)
 	// 把续接点回给客户端：视频要靠它发第二轮，不认识的客户端会忽略这些扩展字段。
 	attachResumePoint(resp, res.resumePointOf())

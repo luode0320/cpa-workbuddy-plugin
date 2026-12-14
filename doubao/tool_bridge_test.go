@@ -1,0 +1,311 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// TestParseToolSpecs 覆盖两种工具声明形态。
+// 最近修改时间：2026-12-14 21:55:00；改动原因：新增，工具清单解析回归。
+func TestParseToolSpecs(t *testing.T) {
+	chatForm := json.RawMessage(`[{"type":"function","function":{"name":"get_weather","description":"查天气","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}}]`)
+	specs := parseToolSpecs(chatForm)
+	if len(specs) != 1 {
+		t.Fatalf("chat 形态应解析出 1 个工具，实际 %d", len(specs))
+	}
+	if specs[0].Name != "get_weather" || specs[0].Description != "查天气" {
+		t.Fatalf("chat 形态字段不正确：%+v", specs[0])
+	}
+	if !strings.Contains(string(specs[0].Parameters), "city") {
+		t.Fatalf("参数 schema 丢失：%s", string(specs[0].Parameters))
+	}
+
+	flatForm := json.RawMessage(`[{"type":"function","name":"read_file","parameters":{"type":"object"}}]`)
+	flat := parseToolSpecs(flatForm)
+	if len(flat) != 1 || flat[0].Name != "read_file" {
+		t.Fatalf("扁平形态解析失败：%+v", flat)
+	}
+
+	if got := parseToolSpecs(nil); got != nil {
+		t.Fatalf("空清单应返回 nil，实际 %v", got)
+	}
+}
+
+// TestToolPromptSection 确认提示词里带出工具名与调用格式。
+// 最近修改时间：2026-12-14 21:55:00；改动原因：新增，注入文本回归。
+func TestToolPromptSection(t *testing.T) {
+	specs := []toolCallSpec{{Name: "get_weather", Description: "查天气", Parameters: json.RawMessage(`{"type":"object"}`)}}
+	section := toolPromptSection(specs)
+	if !strings.Contains(section, "get_weather") {
+		t.Fatalf("注入文本缺工具名：%s", section)
+	}
+	if !strings.Contains(section, toolCallFence) {
+		t.Fatalf("注入文本缺围栏标记：%s", section)
+	}
+	if toolPromptSection(nil) != "" {
+		t.Fatal("空清单不应注入任何文本")
+	}
+}
+
+// TestParseToolCalls 覆盖围栏块、多块与普通正文。
+// 最近修改时间：2026-12-14 21:55:00；改动原因：新增，调用解析回归。
+func TestParseToolCalls(t *testing.T) {
+	fence := "```"
+	single := fence + "tool_call\n{\"name\":\"get_weather\",\"arguments\":{\"city\":\"杭州\"}}\n" + fence
+	calls, rest := parseToolCalls(single)
+	if len(calls) != 1 || calls[0].Name != "get_weather" {
+		t.Fatalf("单块解析失败：%+v", calls)
+	}
+	if !strings.Contains(string(calls[0].Arguments), "杭州") {
+		t.Fatalf("参数丢失：%s", string(calls[0].Arguments))
+	}
+	if rest != "" {
+		t.Fatalf("纯调用块不应留下正文，实际 %q", rest)
+	}
+
+	double := single + "\n" + fence + "tool_call\n{\"name\":\"read_file\",\"arguments\":{\"path\":\"a.txt\"}}\n" + fence
+	callsTwo, _ := parseToolCalls(double)
+	if len(callsTwo) != 2 {
+		t.Fatalf("多块应解析出 2 个调用，实际 %d", len(callsTwo))
+	}
+
+	// 普通回复里的 json 代码块不是调用，必须原样保留。
+	plain := "这是说明：\n" + fence + "json\n{\"a\":1}\n" + fence + "\n完"
+	callsPlain, restPlain := parseToolCalls(plain)
+	if len(callsPlain) != 0 {
+		t.Fatalf("普通 json 块被误判成调用：%+v", callsPlain)
+	}
+	if restPlain != plain {
+		t.Fatalf("普通正文被改动：%q", restPlain)
+	}
+
+	// 无围栏但整段是一个调用对象时也要认。
+	bare := `{"name":"get_weather","arguments":{"city":"北京"}}`
+	bareCalls, _ := parseToolCalls(bare)
+	if len(bareCalls) != 1 || bareCalls[0].Name != "get_weather" {
+		t.Fatalf("裸调用对象解析失败：%+v", bareCalls)
+	}
+}
+
+// TestToolStreamFilterPassthrough 确认普通正文首字不被扣住。
+// 最近修改时间：2026-12-14 21:55:00；改动原因：新增，直通回归。
+func TestToolStreamFilterPassthrough(t *testing.T) {
+	filter := newToolStreamFilter(true)
+	out := filter.push("杭州是")
+	if out != "杭州是" {
+		t.Fatalf("普通正文应立即放行，实际 %q", out)
+	}
+	if next := filter.push("浙江省会。"); next != "浙江省会。" {
+		t.Fatalf("后续增量应直通，实际 %q", next)
+	}
+	rest, calls := filter.finish()
+	if rest != "" || len(calls) != 0 {
+		t.Fatalf("直通模式收尾应无补发，实际 %q %+v", rest, calls)
+	}
+}
+
+// TestToolStreamFilterToolBlock 确认工具块被扣住并解析出调用。
+// 最近修改时间：2026-12-14 21:55:00；改动原因：新增，工具块过滤回归。
+func TestToolStreamFilterToolBlock(t *testing.T) {
+	fence := "```"
+	filter := newToolStreamFilter(true)
+	if out := filter.push(fence + "tool_call\n"); out != "" {
+		t.Fatalf("开启中的围栏不应下发，实际 %q", out)
+	}
+	if out := filter.push("{\"name\":\"get_weather\",\"arguments\":{\"city\":\"杭州\"}}\n"); out != "" {
+		t.Fatalf("调用体不应下发，实际 %q", out)
+	}
+	if out := filter.push(fence); out != "" {
+		t.Fatalf("闭合围栏不应下发，实际 %q", out)
+	}
+	rest, calls := filter.finish()
+	if len(calls) != 1 || calls[0].Name != "get_weather" {
+		t.Fatalf("工具块未解析出调用：%+v", calls)
+	}
+	if rest != "" {
+		t.Fatalf("不应留下正文，实际 %q", rest)
+	}
+}
+
+// TestToolStreamFilterDisabled 确认不带工具时过滤器完全不介入。
+// 最近修改时间：2026-12-14 21:55:00；改动原因：新增，关闭态回归。
+func TestToolStreamFilterDisabled(t *testing.T) {
+	filter := newToolStreamFilter(false)
+	fence := "```"
+	if out := filter.push(fence + "tool_call\n"); out != fence+"tool_call\n" {
+		t.Fatalf("关闭态应原样放行，实际 %q", out)
+	}
+	rest, calls := filter.finish()
+	if rest != "" || len(calls) != 0 {
+		t.Fatalf("关闭态收尾应为空，实际 %q %+v", rest, calls)
+	}
+}
+
+// TestApplyToolCallsToResponse 确认非流式响应被改写成 tool_calls 形态。
+// 最近修改时间：2026-12-14 21:55:00；改动原因：新增，非流式改写回归。
+func TestApplyToolCallsToResponse(t *testing.T) {
+	resp := buildChatCompletion("doubao/deepseek-v4-flash", "正文", "", "conv-1", "prompt")
+	specs := []toolCallSpec{{Name: "get_weather"}}
+	text := "```tool_call\n{\"name\":\"get_weather\",\"arguments\":{\"city\":\"杭州\"}}\n```"
+	applyToolCallsToResponse(resp, specs, text, "想一想")
+
+	choices, ok := resp["choices"].([]map[string]any)
+	if !ok || len(choices) != 1 {
+		t.Fatalf("choices 结构被破坏：%v", resp["choices"])
+	}
+	if choices[0]["finish_reason"] != "tool_calls" {
+		t.Fatalf("finish_reason 应为 tool_calls，实际 %v", choices[0]["finish_reason"])
+	}
+	message, ok := choices[0]["message"].(map[string]any)
+	if !ok {
+		t.Fatalf("message 结构不正确：%v", choices[0]["message"])
+	}
+	calls, ok := message["tool_calls"].([]map[string]any)
+	if !ok || len(calls) != 1 {
+		t.Fatalf("tool_calls 缺失：%v", message["tool_calls"])
+	}
+	function, ok := calls[0]["function"].(map[string]any)
+	if !ok || function["name"] != "get_weather" {
+		t.Fatalf("function 结构不正确：%v", calls[0]["function"])
+	}
+	if message["reasoning_content"] != "想一想" {
+		t.Fatalf("思考内容应保留，实际 %v", message["reasoning_content"])
+	}
+	if message["content"] != nil {
+		t.Fatalf("纯调用时 content 应为 nil，实际 %v", message["content"])
+	}
+
+	// 未命中工具时响应必须原样。
+	unchanged := buildChatCompletion("m", "普通回复", "", "conv-2", "prompt")
+	applyToolCallsToResponse(unchanged, specs, "普通回复", "")
+	kept, _ := unchanged["choices"].([]map[string]any)
+	if kept[0]["finish_reason"] != "stop" {
+		t.Fatalf("未命中时不应改写 finish_reason，实际 %v", kept[0]["finish_reason"])
+	}
+}
+
+// TestStreamToolCallFrames 确认流式工具调用帧结构。
+// 最近修改时间：2026-12-14 21:55:00；改动原因：新增，流式帧回归。
+func TestStreamToolCallFrames(t *testing.T) {
+	payload := streamToolCallFrames("doubao/deepseek-v4-flash", []toolCall{
+		{Name: "get_weather", Arguments: json.RawMessage(`{"city":"杭州"}`)},
+	})
+	if payload == nil {
+		t.Fatal("工具调用帧不应为空")
+	}
+	var chunk map[string]any
+	if errUnmarshal := json.Unmarshal(payload, &chunk); errUnmarshal != nil {
+		t.Fatalf("帧不是合法 JSON：%v", errUnmarshal)
+	}
+	choices, ok := chunk["choices"].([]any)
+	if !ok || len(choices) != 1 {
+		t.Fatalf("choices 结构不正确：%v", chunk["choices"])
+	}
+	choice, _ := choices[0].(map[string]any)
+	delta, _ := choice["delta"].(map[string]any)
+	calls, ok := delta["tool_calls"].([]any)
+	if !ok || len(calls) != 1 {
+		t.Fatalf("delta.tool_calls 缺失：%v", delta)
+	}
+	if choice["finish_reason"] != nil {
+		t.Fatalf("增量帧 finish_reason 应为 null，实际 %v", choice["finish_reason"])
+	}
+
+	stop := streamToolStopFrame("doubao/deepseek-v4-flash", resumePoint{ConversationID: "conv-1"}, "prompt", "正文")
+	var stopChunk map[string]any
+	if errUnmarshal := json.Unmarshal(stop, &stopChunk); errUnmarshal != nil {
+		t.Fatalf("终止帧不是合法 JSON：%v", errUnmarshal)
+	}
+	stopChoices, _ := stopChunk["choices"].([]any)
+	stopChoice, _ := stopChoices[0].(map[string]any)
+	if stopChoice["finish_reason"] != "tool_calls" {
+		t.Fatalf("终止帧 finish_reason 应为 tool_calls，实际 %v", stopChoice["finish_reason"])
+	}
+	if stopChunk["usage"] == nil {
+		t.Fatal("终止帧应带 usage")
+	}
+}
+
+// TestToolSpecsForRequest 确认视频形态与 tool_choice=none 不注入工具。
+// 最近修改时间：2026-12-14 21:55:00；改动原因：新增，启用条件回归。
+func TestToolSpecsForRequest(t *testing.T) {
+	chat := &chatRequest{Tools: json.RawMessage(`[{"type":"function","function":{"name":"t"}}]`)}
+	if got := toolSpecsForRequest(chat, generationMode{Kind: "text"}); len(got) != 1 {
+		t.Fatalf("文本形态应启用工具，实际 %+v", got)
+	}
+	if got := toolSpecsForRequest(chat, generationMode{Kind: "video"}); len(got) != 0 {
+		t.Fatalf("视频形态不应启用工具，实际 %+v", got)
+	}
+	chat.ToolChoice = json.RawMessage(`"none"`)
+	if got := toolSpecsForRequest(chat, generationMode{Kind: "text"}); len(got) != 0 {
+		t.Fatalf("tool_choice=none 不应启用工具，实际 %+v", got)
+	}
+}
+
+// TestToolStreamFilterFenceAfterText 覆盖「先写正文、再输出调用块」的真实分片。
+//
+// 上游实测的分片方式是 fence 与标记都会被切开，旧实现在这里会整块漏成正文，
+// 客户端拿不到工具调用，会话直接断掉。这条用例锁的就是这个行为。
+// 最近修改时间：2026-12-14 23:15:00；改动原因：新增，正文之后出现调用块的回归。
+func TestToolStreamFilterFenceAfterText(t *testing.T) {
+	fence := "```"
+	filter := newToolStreamFilter(true)
+	var got strings.Builder
+	got.WriteString(filter.push("我先看一下文件。\n"))
+	for _, delta := range []string{fence, "tool", "_call\n", `{"name":"read_file","arguments":{"path":"/tmp/a.txt"}}`, "\n", fence} {
+		got.WriteString(filter.push(delta))
+	}
+	rest, calls := filter.finish()
+	if len(calls) != 1 || calls[0].Name != "read_file" {
+		t.Fatalf("正文之后的调用块未解析出来：%+v（已下发 %q）", calls, got.String())
+	}
+	if strings.Contains(got.String(), "tool_call") {
+		t.Fatalf("调用块被当成正文下发：%q", got.String())
+	}
+	if !strings.Contains(got.String(), "我先看一下文件") {
+		t.Fatalf("调用块之前的正文被吞掉：%q", got.String())
+	}
+	if rest != "" {
+		t.Fatalf("不应留下正文，实际 %q", rest)
+	}
+}
+
+// TestToolStreamFilterPlainCodeBlock 确认普通代码块不会被误判成调用。
+// 最近修改时间：2026-12-14 23:15:00；改动原因：新增，误判防护回归。
+func TestToolStreamFilterPlainCodeBlock(t *testing.T) {
+	fence := "```"
+	filter := newToolStreamFilter(true)
+	var got strings.Builder
+	for _, delta := range []string{"示例代码：\n", fence, "go\n", "x := 1\n", fence, "\n完"} {
+		got.WriteString(filter.push(delta))
+	}
+	rest, calls := filter.finish()
+	if len(calls) != 0 {
+		t.Fatalf("普通代码块被误判成调用：%+v", calls)
+	}
+	want := "示例代码：\n" + fence + "go\nx := 1\n" + fence + "\n完"
+	if all := got.String() + rest; all != want {
+		t.Fatalf("普通代码块正文被改动：\n got=%q\nwant=%q", all, want)
+	}
+}
+
+// TestToolStreamFilterFenceSplitPrefix 覆盖围栏前缀被切在两个增量之间。
+// 最近修改时间：2026-12-14 23:15:00；改动原因：新增，前缀跨增量识别回归。
+func TestToolStreamFilterFenceSplitPrefix(t *testing.T) {
+	fence := "```"
+	filter := newToolStreamFilter(true)
+	if head := filter.push("正文`"); head != "正文" {
+		t.Fatalf("应扣住围栏前缀，实际 %q", head)
+	}
+	if mid := filter.push("``tool_call\n{\"name\":\"read_file\",\"arguments\":{}}"); mid != "" {
+		t.Fatalf("调用块被下发：%q", mid)
+	}
+	if tail := filter.push(fence); tail != "" {
+		t.Fatalf("闭合围栏被下发：%q", tail)
+	}
+	_, calls := filter.finish()
+	if len(calls) != 1 || calls[0].Name != "read_file" {
+		t.Fatalf("跨增量围栏未识别：%+v", calls)
+	}
+}

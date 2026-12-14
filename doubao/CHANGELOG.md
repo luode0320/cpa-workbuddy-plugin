@@ -1,3 +1,27 @@
+## 1.5.0 (2026-12-14)
+
+### 新增
+
+- **工具调用桥接（提示词协议上的 Function Calling）**：豆包网页端协议没有原生 Function Calling，插件过去把客户端 `tools` 整体忽略。在 agent 客户端里这等于「模型不返回 tool_call = 本轮答完了」：只要请求路由到 doubao，工具型对话回一次就被判定收尾，整段任务断在半路。现在插件把工具清单、参数 JSON Schema 与调用格式写进提示词，模型用语言标记为 `tool_call` 的围栏块表达调用意图，插件再把围栏块翻成标准 `tool_calls`（Chat Completions）与 `function_call` 事件（Responses），Chat 与 Responses 两类客户端都能继续下一轮。
+- **只在需要的请求上启用**：请求带 `tools`、形态不是视频、`tool_choice` 不是 `none` 时才注入并解析；普通聊天零介入，提示词与首字延迟都不变。
+- **非流式与流式两条路径都覆盖**：非流式改写 `choices[].message.tool_calls` 并把 `finish_reason` 改成 `tool_calls`；流式用增量过滤器把调用块从正文里摘出来，先照常下发正文，收尾补发 `tool_calls` 增量帧与 `finish_reason=tool_calls` 终止帧。
+
+### 修复
+
+- **模型「先说话再调用」时调用块整段漏成正文**：上游增量会把围栏切成 `'```'`、`'tool'`、`'_call'` 等碎片。早期实现一旦判定为普通正文就彻底放行，后面出现的调用块全部漏成可见文本，客户端照样收不到工具调用。现在过滤器始终保留尾部围栏前缀、跨增量识别围栏并比对 `tool_call` 标记，比对不上立即放行，普通代码块只多等一个增量。
+- **提示词必须显式禁止编造执行结果**：不加「禁止猜测 / 编造 / 声称已执行」条款时，模型会自称已读过文件并编造内容，客户端拿到假结果。
+
+### 涉及文件
+
+- 新增：`doubao/tool_bridge.go`、`doubao/tool_bridge_test.go`、`doubao/tool_bridge_responses_test.go`
+- 修改：`doubao/executor.go`（`chatRequest.Tools` / `ToolChoice`、非流式注入与改写）、`doubao/executor_stream.go`（流式注入与过滤）、`doubao/README.md`（已知限制更新）、`doubao/VERSION`、`doubao/main.go`（版本号 1.4.3 → 1.5.0）
+
+### 验证
+
+- 11 个新增用例覆盖：工具清单两种声明形态、注入文本、调用解析与误判防护、过滤器直通 / 工具块 / 正文后调用 / 普通代码块 / 前缀分片、非流式改写、流式帧、启用条件、Responses 全链路（`function_call` 与 `response.completed` 恰好一次）。
+- `go test -count=1 ./...` 全量通过；`go test -race -count=1 ./...` 通过。
+
+
 ## 1.4.3 (2026-12-14)
 
 ### 修复
