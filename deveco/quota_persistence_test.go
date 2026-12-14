@@ -374,3 +374,74 @@ func TestApplyQuotasRefreshCallsUpstream(t *testing.T) {
 		t.Errorf("QuotaRemaining = %v, want the upstream value 70", rows[0].QuotaRemaining)
 	}
 }
+
+// TestApplyQuotasOnlyTargetAuthIndex 验证指定单账号刷新只回源目标账号。
+//
+// 判据：仅目标账号打到上游并拿到新值，另一个账号只读快照且不回源。
+func TestApplyQuotasOnlyTargetAuthIndex(t *testing.T) {
+	isolateQuotaSnapshotPath(t)
+	var hits int
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		body := map[string]any{
+			"code": 0,
+			"data": map[string]any{
+				"userHourly": map[string]any{
+					"enabled":       true,
+					"nextResetTime": "2026-12-15 08:00:00",
+					"periodHours":   24,
+					"usage": map[string]any{
+						"pool-a": map[string]any{"total": 100, "used": 30, "remaining": 70},
+					},
+				},
+			},
+		}
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Errorf("marshal quota body: %v", err)
+			return
+		}
+		if _, err := w.Write(raw); err != nil {
+			t.Errorf("write quota body: %v", err)
+		}
+	}))
+	defer server.Close()
+
+	cfg := defaultFeatureConfig()
+	cfg.UpstreamBase = server.URL
+	setConfigForTest(cfg)
+	t.Cleanup(resetConfigForTest)
+
+	recordQuotaSnapshot("auth-2", &quotaSnapshot{
+		Enabled:   true,
+		Models:    []quotaPool{{Name: "pool-a", Total: 100, Used: 45, Remaining: 55}},
+		FetchedAt: time.Now().UTC(),
+	})
+	rows := []accountRow{
+		{AuthIndex: "auth-1", Name: "deveco-1.json", Status: "ok"},
+		{AuthIndex: "auth-2", Name: "deveco-2.json", Status: "ok"},
+	}
+	creds := []*storedAuth{{}, {}}
+
+	applyQuotas(quotaApplyParams{Rows: rows, Creds: creds, Force: true, OnlyAuthIndex: "auth-1"})
+
+	mu.Lock()
+	hitsAfter := hits
+	mu.Unlock()
+	if hitsAfter != 1 {
+		t.Errorf("upstream hits = %d, want 1 when only auth-1 is refreshed", hitsAfter)
+	}
+	if rows[0].QuotaRemaining == nil || *rows[0].QuotaRemaining != 70 {
+		t.Errorf("auth-1 QuotaRemaining = %v, want the upstream value 70", rows[0].QuotaRemaining)
+	}
+	if rows[1].QuotaRemaining == nil || *rows[1].QuotaRemaining != 55 {
+		t.Errorf("auth-2 QuotaRemaining = %v, want the snapshot value 55", rows[1].QuotaRemaining)
+	}
+	if !rows[1].Stale {
+		t.Error("auth-2 Stale = false, want true for snapshot-sourced quota")
+	}
+}

@@ -9,10 +9,10 @@ import (
 
 // collectAccounts 遍历宿主已知凭据并组装账号行。
 //
-// [参数] force 是否强制回源配额。
+// [参数] force 是否强制回源配额；onlyAuthIndex 非空时只回源该凭据索引的账号。
 // [返回] []accountRow：账号行。
-// 最近修改时间：2026-12-13 06:00:00；改动原因：新增面板数据组装。
-func collectAccounts(force bool) []accountRow {
+// 最近修改时间：2026-12-15 01:30:00；改动原因：支持按 auth_index 单账号回源。
+func collectAccounts(force bool, onlyAuthIndex string) []accountRow {
 	entries, err := hostAuthList()
 	if err != nil {
 		return []accountRow{{Name: "-", Status: "读取凭据失败", Err: truncate(err.Error(), 160)}}
@@ -25,7 +25,7 @@ func collectAccounts(force bool) []accountRow {
 		rows = append(rows, row)
 		creds = append(creds, sa)
 	}
-	applyQuotas(quotaApplyParams{Rows: rows, Creds: creds, Force: force})
+	applyQuotas(quotaApplyParams{Rows: rows, Creds: creds, Force: force, OnlyAuthIndex: onlyAuthIndex})
 	return rows
 }
 

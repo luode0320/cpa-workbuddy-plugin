@@ -67,11 +67,11 @@ var (
 
 // buildDashboard 组装面板需要的账号列表。
 //
-// [参数] force 是否强制回源配额。
+// [参数] force 是否强制回源配额；onlyAuthIndex 非空时只回源该凭据索引的账号。
 // [返回] map[string]any：面板数据。
-// 最近修改时间：2026-12-13 06:00:00；改动原因：新增面板数据组装。
-func buildDashboard(force bool) map[string]any {
-	rows := collectAccounts(force)
+// 最近修改时间：2026-12-15 01:30:00；改动原因：支持按 auth_index 单账号回源。
+func buildDashboard(force bool, onlyAuthIndex string) map[string]any {
+	rows := collectAccounts(force, onlyAuthIndex)
 	cfg := currentConfig()
 	summary := summarizeAccounts(rows)
 	summary["quota_total"] = sumAccountQuota(rows)

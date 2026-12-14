@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.4 (2026-12-15)
+
+### Feat - 面板每个账号卡片新增独立「刷新配额」
+
+- **背景**：此前只有顶部的全量「刷新配额」会把所有账号一起打上游，只想更新单个账号配额时无法避免误刷新其它账号。
+- **实现**：
+  - `POST /v0/management/plugins/deveco-provider/refresh` 支持 `auth_index`（query 或 body `{"auth_index": "..."}`）；指定时仅该账号回源，其余账号继续读持久化快照；不指定时保持全量回源。
+  - `deveco/panel.html`：账号卡片操作区新增「刷新配额」按钮，点击只刷新该账号并 toast 结果；无快照提示文案改为指向卡片按钮；全量刷新补充 `error` 字段判断。
+  - 指定 `auth_index` 不存在或凭据不可读时返回 404 + error，面板提示失败而不是静默成功。
+- **回归测试**：`TestApplyQuotasOnlyTargetAuthIndex`。
+- **涉及文件**：`deveco/management.go`、`deveco/dashboard.go`、`deveco/dashboard_accounts.go`、`deveco/dashboard_quota.go`、`deveco/panel.html`、`deveco/quota_persistence_test.go`。
+
 ## 0.4.3 (2026-12-15)
 
 ### Fix - 书签授权在非中国站页面直接拦截，换票错误可定位

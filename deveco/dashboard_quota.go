@@ -14,15 +14,18 @@ type quotaApplyParams struct {
 	Creds []*storedAuth
 	// Force 表示是否强制回源。
 	Force bool
+	// OnlyAuthIndex 非空时只回源该凭据索引的账号，其余账号仍读持久化快照。
+	OnlyAuthIndex string
 }
 
 // applyQuotas 给每个账号行填入配额信息。
 //
-// 默认路径只读持久化快照，只有显式「刷新配额」才回源。
+// 默认路径只读持久化快照，只有显式「刷新配额」才回源；
+// 指定 OnlyAuthIndex 时仅目标账号回源，其余账号退回快照路径。
 //
 // [参数] params 本次填充的输入。
 // [返回] 无。
-// 最近修改时间：2026-12-14 00:40:00；改动原因：参数收敛到结构体。
+// 最近修改时间：2026-12-15 01:30:00；改动原因：支持按 auth_index 单账号回源。
 func applyQuotas(params quotaApplyParams) {
 	// 1. 默认路径只读持久化快照。
 	if !params.Force {
@@ -31,9 +34,13 @@ func applyQuotas(params quotaApplyParams) {
 		}
 		return
 	}
-	// 2. 显式刷新才回源，多账号并行发起。
+	// 2. 显式刷新才回源，多账号并行发起；限定单账号时其余账号走快照。
 	var wg sync.WaitGroup
 	for i := range params.Rows {
+		if params.OnlyAuthIndex != "" && params.Rows[i].AuthIndex != params.OnlyAuthIndex {
+			fillQuotaFromSnapshot(&params.Rows[i])
+			continue
+		}
 		if params.Creds[i] == nil {
 			// 凭据读不出来的账号没有回源能力，状态由身份装配阶段标记。
 			continue

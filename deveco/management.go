@@ -23,13 +23,13 @@ var panelHTML []byte
 //
 // [参数] 无。
 // [返回] pluginapi.ManagementRegistrationResponse：登记信息。
-// 最近修改时间：2026-12-13 07:40:00；改动原因：新增导入导出路由，移除配置展示路由。
+// 最近修改时间：2026-12-15 01:30:00；改动原因：刷新配额路由描述支持指定 auth_index。
 func managementRegistration() pluginapi.ManagementRegistrationResponse {
 	base := "/plugins/" + providerName
 	return pluginapi.ManagementRegistrationResponse{
 		Routes: []pluginapi.ManagementRoute{
 			{Method: http.MethodGet, Path: base + "/accounts", Description: "DevEco 账号列表：身份、令牌到期、配额与错误信息。"},
-			{Method: http.MethodPost, Path: base + "/refresh", Description: "强制刷新全部账号的配额与令牌状态。"},
+			{Method: http.MethodPost, Path: base + "/refresh", Description: "强制刷新全部账号（或 auth_index 指定账号）的配额与令牌状态。"},
 			{Method: http.MethodPost, Path: base + "/renew", Description: "保号刷新：强制为全部账号（或 auth_index 指定账号）换一次新令牌。"},
 			{Method: http.MethodGet, Path: base + "/renew/status", Description: "续期状态：承诺间隔、判定粒度、触发阈值与 24h 兜底窗口。"},
 			{Method: http.MethodGet, Path: base + "/models", Description: "某账号可用模型列表（auth_index 查询参数）。"},
@@ -53,7 +53,7 @@ func managementRegistration() pluginapi.ManagementRegistrationResponse {
 //
 // [参数] raw 宿主请求字节。
 // [返回] []byte 回包字节；error 处理失败原因。
-// 最近修改时间：2026-12-13 10:00:00；改动原因：书签授权资源路由与回调分派。
+// 最近修改时间：2026-12-15 01:30:00；改动原因：刷新配额支持按 auth_index 单账号回源。
 func handleManagement(raw []byte) ([]byte, error) {
 	var req pluginapi.ManagementRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
@@ -79,9 +79,28 @@ func handleManagement(raw []byte) ([]byte, error) {
 	base := "/v0/management/plugins/" + providerName
 	switch {
 	case req.Method == http.MethodGet && path == base+"/accounts":
-		return okEnvelope(mgmtJSONResponse(http.StatusOK, buildDashboard(req.Query.Get("refresh") == "1")))
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, buildDashboard(req.Query.Get("refresh") == "1", "")))
 	case req.Method == http.MethodPost && path == base+"/refresh":
-		dashboard := buildDashboard(true)
+		authIndex := strings.TrimSpace(req.Query.Get("auth_index"))
+		if authIndex == "" && len(req.Body) > 0 {
+			var body struct {
+				AuthIndex string `json:"auth_index"`
+			}
+			if err := json.Unmarshal(req.Body, &body); err != nil {
+				return okEnvelope(mgmtJSONResponse(http.StatusBadRequest, map[string]any{"error": err.Error()}))
+			}
+			authIndex = strings.TrimSpace(body.AuthIndex)
+		}
+		// 指定单账号时先确认凭据可读，避免不存在的 auth_index 被静默当成成功。
+		if authIndex != "" {
+			if sa, err := credentialsForAuth(authIndex); err != nil || sa == nil {
+				return okEnvelope(mgmtJSONResponse(http.StatusNotFound, map[string]any{
+					"error":      "read credential failed",
+					"auth_index": authIndex,
+				}))
+			}
+		}
+		dashboard := buildDashboard(true, authIndex)
 		// 回源成功后立刻落盘快照。
 		if errPersist := persistQuotaSnapshot(); errPersist != nil {
 			logWarn("quota snapshot persist failed", map[string]any{

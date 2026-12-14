@@ -426,7 +426,7 @@ function badgeOf(a){
 }
 
 function quotaHTML(a){
-  if(a.quota_snapshot_missing)return '<div class="pkgs">暂无配额快照，点上方「刷新配额」回源一次</div>';
+  if(a.quota_snapshot_missing)return '<div class="pkgs">暂无配额快照，点本卡片「刷新配额」回源一次</div>';
   if(!a.quota_enabled&&!a.quota_amount)return '<div class="pkgs">上游未启用周期配额</div>';
   // 账号卡片只用后端算好的账号级合计数值，不展示上游模型名与别名。
   const total=Number(a.quota_amount)||0;
@@ -458,7 +458,8 @@ function card(a){
   if(a.error)rows.push('<div class="row"><span class="k">错误</span><span class="v err">'+esc(a.error)+"</span></div>");
   return '<div class="card" data-auth="'+esc(a.auth_index||"")+'"><h2><span>'+esc(label)+"</span>"+badgeOf(a)+"</h2>"+
     '<div class="uid">'+esc(who||"（无身份信息）")+"</div>"+rows.join("")+quotaHTML(a)+
-    '<div class="actions"><button class="sec" data-act="test">测试模型</button>'+
+    '<div class="actions"><button class="sec" data-act="refresh">刷新配额</button>'+
+    '<button class="sec" data-act="test">测试模型</button>'+
     '<button class="danger" data-act="delete">删除</button></div></div>';
 }
 
@@ -467,7 +468,9 @@ function bindCards(root){
     const authIndex=el.getAttribute("data-auth");
     el.querySelectorAll("button[data-act]").forEach(btn=>{
       btn.addEventListener("click",()=>{
-        if(btn.getAttribute("data-act")==="test")openTestModal(authIndex);
+        const act=btn.getAttribute("data-act");
+        if(act==="test")openTestModal(authIndex);
+        else if(act==="refresh")refreshOne(authIndex,btn);
         else openDeleteModal(authIndex);
       });
     });
@@ -476,10 +479,23 @@ function bindCards(root){
 
 async function refreshAll(){
   try{
-    await api("/refresh",{method:"POST"});
+    const d=await api("/refresh",{method:"POST"});
+    if(d.error)throw new Error(d.error);
     toast("已刷新配额","ok","账号列表已回源更新");
     await load();
   }catch(e){toast("刷新失败","err",e&&e.message?e.message:String(e))}
+}
+
+async function refreshOne(authIndex,btn){
+  if(!authIndex)return;
+  busy(btn,true,"刷新中…");
+  try{
+    const d=await api("/refresh?auth_index="+encodeURIComponent(authIndex),{method:"POST"});
+    if(d.error)throw new Error(d.error);
+    toast("已刷新配额","ok","该账号配额已回源更新");
+    await load();
+  }catch(e){toast("刷新失败","err",e&&e.message?e.message:String(e))}
+  finally{busy(btn,false)}
 }
 
 async function renewNow(){
