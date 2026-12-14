@@ -172,6 +172,65 @@ func TestToolCallsNonStreamTranslateToResponses(t *testing.T) {
 	}
 }
 
+// TestResponsesRound2KeepsToolCallRecord 验证 Responses 第二轮折叠出的提示词完整。
+//
+// 生产实测暴露过这个问题：第一轮正常产出 function_call，客户端回灌
+// function_call_output 之后模型又调一次工具、始终不给正文，agent 侧就是回合打转。
+// 根因是助手那条 tool_calls 消息没有正文，被折叠逻辑整条丢弃，模型不记得自己
+// 调过工具。这里锁住「调用记录 + 工具返回 + 用户问题」三者齐全且顺序正确。
+// 最近修改时间：2026-12-15 00:20:00；改动原因：新增，Responses 多轮记录回归。
+func TestResponsesRound2KeepsToolCallRecord(t *testing.T) {
+	body := json.RawMessage(`{
+		"model": "doubao/deepseek-v4-pro",
+		"stream": true,
+		"tools": [{"type":"function","name":"read_file","description":"读取文件","parameters":{"type":"object","properties":{"path":{"type":"string"}}}}],
+		"input": [
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"/etc/hostname 这个文件里写的主机名是什么？"}]},
+			{"type":"function_call","call_id":"call_abc123","name":"read_file","arguments":"{\"path\":\"/etc/hostname\"}"},
+			{"type":"function_call_output","call_id":"call_abc123","output":"db-prod-01"}
+		]
+	}`)
+	req := &pluginapi.ExecutorRequest{
+		Model:           "doubao/deepseek-v4-pro",
+		SourceFormat:    "openai-response",
+		Format:          "openai-response",
+		Stream:          true,
+		Payload:         body,
+		OriginalRequest: body,
+	}
+	payload, errTranslate := translateRequestToOpenAI(req, resolveClientFormat(req))
+	if errTranslate != nil {
+		t.Fatalf("翻译失败：%v", errTranslate)
+	}
+	chat := &chatRequest{}
+	if errUnmarshal := json.Unmarshal(payload, chat); errUnmarshal != nil {
+		t.Fatalf("解析翻译结果失败：%v", errUnmarshal)
+	}
+	prompt, errPrompt := buildPrompt(chat.Messages)
+	if errPrompt != nil {
+		t.Fatalf("折叠提示词失败：%v", errPrompt)
+	}
+	final := prompt + toolPromptSection(toolSpecsForRequest(chat, generationMode{Kind: "text"}))
+
+	for _, want := range []string{
+		"用户：/etc/hostname",
+		"助手：调用工具 read_file",
+		"工具返回：",
+		"db-prod-01",
+		"禁止重复调用同一个工具",
+	} {
+		if !strings.Contains(final, want) {
+			t.Fatalf("第二轮提示词缺少 %q：\n%s", want, final)
+		}
+	}
+	userAt := strings.Index(final, "用户：/etc/hostname")
+	callAt := strings.Index(final, "助手：调用工具 read_file")
+	resultAt := strings.Index(final, "工具返回：")
+	if !(userAt < callAt && callAt < resultAt) {
+		t.Fatalf("记录顺序应为 用户 → 助手调用 → 工具返回（%d/%d/%d）：\n%s", userAt, callAt, resultAt, final)
+	}
+}
+
 // joinFrames 把帧列表拼成一段文本供断言。
 // [参数] frames: 帧列表。
 // [返回] 拼接结果。

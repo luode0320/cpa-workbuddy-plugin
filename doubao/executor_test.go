@@ -88,6 +88,74 @@ func TestBuildPromptToolMessage(t *testing.T) {
 	}
 }
 
+// TestBuildPromptKeepsAssistantToolCalls 校验助手发起的工具调用留在对话记录里。
+//
+// 这条消息本身没有正文，早期实现按「正文为空」整条丢弃，模型于是不记得自己调过
+// 工具，下一轮重复调用同一个工具，客户端永远收不到正文，表现为回合打转。
+// [参数] t: 测试上下文。
+// [返回] 无。
+// 最近修改时间：2026-12-15 00:20:00；改动原因：新增，锁定工具调用记录不被丢弃。
+func TestBuildPromptKeepsAssistantToolCalls(t *testing.T) {
+	raw := json.RawMessage(`[
+		{"role":"user","content":"/etc/hostname 里写的主机名是什么？"},
+		{"role":"assistant","content":null,"tool_calls":[
+			{"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"/etc/hostname\"}"}}
+		]},
+		{"role":"tool","tool_call_id":"call_1","content":"db-prod-01"}
+	]`)
+	got, err := buildPrompt(raw)
+	if err != nil {
+		t.Fatalf("解析失败：%v", err)
+	}
+	for _, want := range []string{"助手：调用工具 read_file", "path", "/etc/hostname", "工具返回：", "db-prod-01"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("折叠结果缺少 %q：%s", want, got)
+		}
+	}
+	// 调用记录必须排在工具返回之前，顺序反了模型会以为结果来自更早的调用。
+	if strings.Index(got, "调用工具") > strings.Index(got, "工具返回：") {
+		t.Errorf("调用记录应先于工具返回出现：%s", got)
+	}
+}
+
+// TestBuildPromptToolCallsObjectArguments 校验参数写成对象形态时同样能折叠。
+// [参数] t: 测试上下文。
+// [返回] 无。
+// 最近修改时间：2026-12-15 00:20:00；改动原因：新增，参数两种形态兼容。
+func TestBuildPromptToolCallsObjectArguments(t *testing.T) {
+	raw := json.RawMessage(`[
+		{"role":"user","content":"看看目录"},
+		{"role":"assistant","tool_calls":[
+			{"id":"call_1","type":"function","function":{"name":"list_dir","arguments":{"path":"/tmp"}}}
+		]}
+	]`)
+	got, err := buildPrompt(raw)
+	if err != nil {
+		t.Fatalf("解析失败：%v", err)
+	}
+	if !strings.Contains(got, "调用工具 list_dir") || !strings.Contains(got, "/tmp") {
+		t.Errorf("对象形态参数应被还原成文本：%s", got)
+	}
+}
+
+// TestBuildPromptEmptyToolOutputIgnored 校验空工具输出不产生空壳记录。
+// [参数] t: 测试上下文。
+// [返回] 无。
+// 最近修改时间：2026-12-15 00:20:00；改动原因：新增，回归保护。
+func TestBuildPromptEmptyToolOutputIgnored(t *testing.T) {
+	raw := json.RawMessage(`[
+		{"role":"user","content":"查一下"},
+		{"role":"tool","content":""}
+	]`)
+	got, err := buildPrompt(raw)
+	if err != nil {
+		t.Fatalf("解析失败：%v", err)
+	}
+	if strings.Contains(got, "工具返回：") {
+		t.Errorf("空工具输出不应产生记录：%s", got)
+	}
+}
+
 // TestBuildChatCompletionShape 校验非流式响应结构。
 // [参数] t: 测试上下文。
 // [返回] 无。

@@ -46,6 +46,11 @@ func TestToolPromptSection(t *testing.T) {
 	if toolPromptSection(nil) != "" {
 		t.Fatal("空清单不应注入任何文本")
 	}
+	// 第二轮必须有「已有结果就别再调」的约束，否则模型会一直重复调用同一工具，
+	// 客户端永远收不到正文。这条规则是生产实测发现回合打转后补上的。
+	if !strings.Contains(section, "禁止重复调用同一个工具") {
+		t.Fatalf("注入文本缺重复调用约束：%s", section)
+	}
 }
 
 // TestParseToolCalls 覆盖围栏块、多块与普通正文。

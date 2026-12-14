@@ -21,6 +21,11 @@ type chatMessage struct {
 	Content json.RawMessage `json:"content"`
 	// ReasoningContent 是部分客户端回传的思考内容，仅用于拼接上下文。
 	ReasoningContent string `json:"reasoning_content,omitempty"`
+	// ToolCalls 是助手消息里发起的工具调用原文。
+	//
+	// 这类消息没有正文，内容是函数名与参数。折叠提示词时必须把它写进对话记录，
+	// 否则模型不记得自己调用过工具，下一轮会重复调用同一个工具。
+	ToolCalls json.RawMessage `json:"tool_calls,omitempty"`
 }
 
 // text 取出消息的纯文本部分。
@@ -59,13 +64,51 @@ func (m *chatMessage) text() string {
 	return strings.Join(out, "\n")
 }
 
+// toolCallsText 把助手发起的工具调用折成记录文本。
+//
+// 上游没有工具协议，调用记录只能以文本呈现。参数可能是 JSON 字符串（chat 形态）
+// 或 JSON 对象（部分客户端），两种都还原成同一个可读形态。
+// [参数] 无。
+// [返回] 调用记录文本；没有调用或无法解析时返回空串。
+// 最近修改时间：2026-12-15 00:20:00；改动原因：新增，工具调用记录折叠。
+func (m *chatMessage) toolCallsText() string {
+	if len(m.ToolCalls) == 0 {
+		return ""
+	}
+	var items []struct {
+		Function struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		} `json:"function"`
+	}
+	if json.Unmarshal(m.ToolCalls, &items) != nil {
+		return ""
+	}
+	var out []string
+	for _, item := range items {
+		name := strings.TrimSpace(item.Function.Name)
+		if name == "" {
+			continue
+		}
+		args := strings.TrimSpace(rawString(item.Function.Arguments))
+		if args == "" {
+			args = strings.TrimSpace(string(compactRaw(item.Function.Arguments)))
+		}
+		if args == "" || args == "null" {
+			args = "{}"
+		}
+		out = append(out, "调用工具 "+name+"("+args+")")
+	}
+	return strings.Join(out, "\n")
+}
+
 // buildPrompt 把 OpenAI 消息列表折叠成一段上游提示词。
 //
 // 单条用户消息是最常见形态，直接原样返回，不做任何包装；存在 system 或多轮
 // 历史时才加标注，让模型仍能分辨谁说了什么。
 // [参数] raw: OpenAI messages 数组。
 // [返回] 提示词与错误。
-// 最近修改时间：2026-10-17；改动原因：新增，多轮折叠。
+// 最近修改时间：2026-12-15 00:20:00；改动原因：助手工具调用记录不再丢弃，避免多轮重复调用工具。
 func buildPrompt(raw json.RawMessage) (string, error) {
 	if len(raw) == 0 {
 		return "", nil
@@ -80,20 +123,37 @@ func buildPrompt(raw json.RawMessage) (string, error) {
 	var turns []turn
 
 	for _, m := range msgs {
+		// 1. 正文与工具调用分别取：助手发起调用的那条消息本身没有正文。
 		text := strings.TrimSpace(m.text())
-		if text == "" {
+		calls := strings.TrimSpace(m.toolCallsText())
+		if text == "" && calls == "" {
 			continue
 		}
+		// 2. 按角色归类，工具调用记录与正文合并在同一条助手发言里。
 		switch strings.ToLower(m.Role) {
 		case "system", "developer":
-			system = append(system, text)
+			if text != "" {
+				system = append(system, text)
+			}
 		case "assistant":
-			turns = append(turns, turn{"assistant", text})
+			merged := text
+			if calls != "" {
+				if merged == "" {
+					merged = calls
+				} else {
+					merged = merged + "\n" + calls
+				}
+			}
+			turns = append(turns, turn{"assistant", merged})
 		case "tool":
 			// 上游没有工具协议，工具输出只能作为上下文文本呈现。
-			turns = append(turns, turn{"user", "工具返回：\n" + text})
+			if text != "" {
+				turns = append(turns, turn{"user", "工具返回：\n" + text})
+			}
 		default:
-			turns = append(turns, turn{"user", text})
+			if text != "" {
+				turns = append(turns, turn{"user", text})
+			}
 		}
 	}
 

@@ -178,7 +178,7 @@ func compactRaw(raw json.RawMessage) json.RawMessage {
 // toolPromptSection 生成注入提示词的工具协议说明。
 // [参数] specs: 工具清单。
 // [返回] 追加到提示词末尾的说明文本；清单为空时返回空串。
-// 最近修改时间：2026-12-14 21:20:00；改动原因：新增，工具协议注入。
+// 最近修改时间：2026-12-15 00:20:00；改动原因：补「已有工具结果必须作答」规则，避免多轮重复调用。
 func toolPromptSection(specs []toolCallSpec) string {
 	if len(specs) == 0 {
 		return ""
@@ -208,6 +208,7 @@ func toolPromptSection(specs []toolCallSpec) string {
 	b.WriteString("```\n")
 	b.WriteString("4. 需要同时调用多个工具时，连续输出多个这样的代码块。\n")
 	b.WriteString("5. 只有完全不需要工具的信息性问题，才直接用正文回答。\n")
+	b.WriteString("6. 若【对话记录】里已经出现「工具返回：」内容，说明该工具已经执行完毕，必须直接基于它的结果作答，禁止重复调用同一个工具。\n")
 	return b.String()
 }
 
