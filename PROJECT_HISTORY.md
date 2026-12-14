@@ -165,6 +165,81 @@
 
 > 按 `context-recovery-rules` 的归档口径迁入（新条目置顶、只保留最近 20 条；本项目无本地归档脚本，迁移由人工按同一格式执行）。当前交接点仍以 `PROJECT_CURRENT.md` 为准。
 
+
+### **本会话（2026-12-15 00:00 - 01:00）：doubao-provider 1.5.2 + 1.5.3 —— 「回合回一次就断」三条路径补齐并生产验证（热重载生效、容器未重启）**：
+  - **1.5.2（补齐 1.5.1 残余缺陷）**：修解析器在「调用块参数含三反引号 / 键无引号」时把整块 JSON 漏成正文（改结构化扫描 + `json.Decoder.InputOffset()` 精确量 JSON 边界）；新增「零调用兜底」（请求声明工具、最后一条 user 后无工具返回、诉求带路径或动作线索 三条同时成立时丢弃正文并按纠正指令重发一次，不递归）+ 异步流式延迟窗口扣留正文（超 512 字节即放行）；提示词补三条。生产 A 场景 6/6 `calls=1 finish=tool_calls`，B 场景 3/3 正确。
+  - **1.5.3（第三条根因：额度耗尽提示被当正文下发）**：上游以 HTTP 200 纯文本流回「近 7 天免费额度已用完，预计12月21日 21:56 恢复。开通订阅畅享更多额度。」，而原逻辑只在 `errRun != nil` 时冷却换号。新增 `doubao/quota_text.go`：`isQuotaExhaustedText`（≤120 字 + 「额度已用完」标记）+ `quotaFailureOf` 折算为 `upstreamError{StatusCode: 402}`，复用既有 402 账号级冷却（`classifyCooldownScope`）与 `shouldRotate`；`runWithFailover` 成功分支前做 quota 判定并回调 `OnDiscard` 清残留后走冷却/换号/重试，`attempt > 0` 起点同样清理；`pumpCompletionStream` 增 `quotaGuard`（开头连续文本命中 `quotaOpeners` 才扣留，首字不符立即放行，不增正常回答 TTFT）；`collectStreamResponse` 的 `OnDiscard` 清空累计状态。
+  - **代码与门禁**：新增 `quota_text.go`（137 行）/ `quota_text_test.go`（431 行，9 用例）；`CGO_ENABLED=1 go vet ./...` 无输出、`go test -count=1 ./...` ok 117.080s、`go test -race -count=1 ./...` ok 146.903s。
+  - **发布链**：1.5.2 代码 `e496113` + registry `52d4de9`（release `doubao-provider-v1.5.2` id 481861264）；1.5.3 代码 `78fb153` + registry `f11eae0`（release `doubao-provider-v1.5.3` id 481933092）；两版均 4 平台（缺 `darwin/amd64`、`darwin/arm64`，macOS runner 15 分钟取不到被 cancelled，经 `--allow-missing` 放行）；资产 sha256 自校验 OK。
+  - **生产 1.5.3 闭环（真实证据）**：install 前快照 4 项全 true（启用组）→ `POST /v0/management/plugin-store/doubao-provider/install` 返回 `http 200 / version 1.5.3 / restart_required false`；日志 `hot reloaded active_version=1.5.3 retired_version=1.5.2`；落盘 `.so` sha256 `8be3057a7ef2b5d3b636ff5ce868baaac31020515ec49c31f4f1b61fc43baaa4` 与 release zip 内一致；容器 `Up 16 hours` 未重启。
+  - **生产 1.5.3 复测**：5 轮 15 请求全部 HTTP 200，0 次额度提示泄漏；命中账号出现 `cooldown_scope=account`、`cooldown_seconds` 55→50→…→0 / 56→…→0（60s 第一档，与 `failoverCooldownFor(1)=60s` 吻合），期间请求由其他账号成功承载。`/credits` 端点（`remaining=0`、`usage_exhausted=null`）不足以判定额度耗尽，未作主证据。
+  - **`/v1/responses` 端点复验（补主流量端点）**：生产 4 小时流量 `/v1/responses` 2331 次 vs `/v1/chat/completions` 94 次（约 96% 走前者）。`/v1/responses` + `tools` + `stream` 3 轮 × 3 步 + 无工具对照共 10/10 HTTP 200：seed 3/3、a_new_task 3/3 均产出 `function_call`（`read_file`），回灌 `function_call_output` 3/3 正文带 `ser736666210288`，0 泄漏；轮间 `doubao-9` cool=104 与 120s 档一致、`doubao-c` cool=47 与 60s 档一致并递减，期间请求全部成功。
+  - **文档**：`doc/4-bugs/2026-12-14_234500_doubao忽略tools导致agent回合回一次就断根因.md`（新增 §9、§10）；`doc/5-tests/2026-12-15_002500_doubao-1.5.2至1.5.3一次性回复补全_测试记录.md`（新建，含 §5.1 `/v1/responses` 端点复验）；`doc/6-review/2026-12-15_010500_doubao-1.5.2至1.5.3一次性回复补全_6-review.md`（新建，`STYLE: PASS`，STYLE-01/02/03/06 四项）；提交 `ad9e431`（根因与测试记录）、`4205253`（6-review 与端点复验）均已推送。
+  - **残留风险（如实记录）**：① quota 判定为启发式（≤120 字且含「额度已用完」的正常回答会被保守判为失败换号一次，换号后仍可作答）；② 流式只覆盖「开头连续文本」形状，「先正文后额度提示」未覆盖（未观测到）；③ 额度命中处未加日志，验证依据为账号冷却态 + 0 泄漏；④ `darwin/amd64`、`darwin/arm64` 两版均缺，未重跑 dispatch 补齐。
+
+### **本会话（2026-12-14 22:00 - 2026-12-15 00:40）：doubao-provider 1.5.1 修掉「回合回一次就断」，工具调用两轮闭环打通 —— 热重载生效、容器未重启**：
+  - **用户主诉**：「doubao一次性就回复了导致只要路由到doubao的请求都会断开, 因为doubao的回答会结束本次对话, 这是一个几乎无法使用的问题, 必须解决」。
+  - **第一段根因（1.5.0）**：插件把客户端 `tools` 整条链路吞掉，模型永远只回文本；方案改为「提示词协议 + 围栏块解析 + 标准 `tool_calls` / `function_call` 帧」，不依赖上游原生 Function Calling。
+  - **第二段根因（1.5.1，本轮）**：`doubao/convert.go` 的 `buildPrompt` 在正文为空时整条丢弃 assistant 消息，而助手发起工具调用的那条消息只有 `tool_calls`、没有 `content` → 提示词里没有「助手已调用 read_file」，模型不记得调过工具，叠加「涉及读文件就必须调用工具」规则后重复调用、永不产出正文。生产表现为第一轮出 `function_call`、回灌 `function_call_output` 后第二轮又调同一个工具、正文为空。
+  - **修复**：`chatMessage` 增 `ToolCalls` 字段与 `toolCallsText()`，`buildPrompt` 把调用记录折成「助手：调用工具 read_file({...})」并排在「工具返回：」之前（参数兼容 JSON 字符串与对象两种写法）；`toolPromptSection` 补第 6 条「已有工具返回就必须基于结果作答，禁止重复调用同一个工具」。
+  - **代码级**：新增 4 个用例（含 Responses 第二轮端到端三要素有序）+ `TestToolPromptSection` 补断言；`go vet ./...` 无输出；`go test -count=1 ./...` 112.9s、`go test -race -count=1 ./...` 139.3s 全绿；编码逐字节扫描 7 个文件 utf8 no-bom lf clean endnl，`CHANGELOG.md` 1316 CRLF / 0 孤立 LF（编辑过程一度把 `convert.go`、`executor_test.go` 写成 CRLF，已按字节还原后复核）。
+  - **发布链**：代码 `e02a263`（8 文件 +218/−9）→ CI（5 平台成功、`darwin/arm64` cancelled 属 allow_partial 常态、`Release` success）→ 资产 5/5 checksums OK → `publish-assets.py doubao-provider 1.5.1 --allow-missing` → `validate-registry.py` OK 19 plugins → registry `96cca01`（32/32 仅动 doubao 段）→ 文档 `25d7509`，全部已推 origin/main。
+  - **生产闭环（真实证据）**：install `http=200 / version:1.5.1 / restart_required:false`；日志 `plugin hot reloaded active_version=1.5.1 retired_version=1.5.0`；落盘 `.so` sha256 `3b419025…0f3f22` 与 release zip 内 `doubao-provider.so` 一致；容器 `cli-proxy-api Up 14 hours` 未重启；`configured/registered/enabled/effective` 四项均 true。行为实测：`/v1/responses` 第 1 轮 `function_call` 3 处 + 正文空 + 无围栏泄漏，第 2 轮 `function_call` 0 处 + 正文含工具结果（换 marker 复跑同样通过）；`/v1/chat/completions` 两轮同结论；8 工具场景第 2 轮正文给出「一共 5 个 .go 文件」。
+  - **未复现（如实记）**：1.5.0 首次 `/v1/responses` 探测返回「很抱歉，我没有可用的 read_file 工具」，同形态请求后续复测均正常产出 `function_call`，该次失败未复现、不归因代码。
+  - **文档**：`doc/4-bugs/2026-12-14_234500_doubao忽略tools导致agent回合回一次就断根因.md`（新增 §8 第二段根因）、`doc/5-tests/2026-12-15_003000_doubao-1.5.0至1.5.1工具调用桥接_测试记录.md`。
+  - **遗留**：`darwin/arm64` 运行器池取不到 runner（5 平台口径与 1.4.3 一致）；工具极多时提示词与首字延迟会上升，未做工具数量上限。
+
+### **本会话（2026-12-14 20:48 - 21:05）：opencode-provider 1.0.16 发布并修复 HTTP 499 误报 —— 热重载生效、生产行为验收通过、容器未重启**：
+  - **根因**：`opencode/executor_stream.go` 流式收尾顺序为「先同步落盘用量、再关闭下游流」；用量快照落盘实测约 62ms，客户端收到 `response.completed` 后立即断开，关闭动作落入取消后的请求上下文，宿主记为 499。minimax 同路径空窗约 1ms 记为成功，故定性为 tracker 统计误报，不是上游不可用。
+  - **修复**：调换顺序 —— 先 `MethodHostStreamClose`（约 236 行）再 `commitUsage`（约 241 行）；不采用「忽略所有 downstream closed」的宽泛忽略。新增 `executor_stream_test.go`（100 行）断言关闭时 usage 事件为 0；变异验证（把 commitUsage 前置）测试立即失败，证明可捕获旧顺序。`cgo-shim-build.py opencode` build/vet/test 全绿。
+  - **发布链**：代码 `9e3779d`（5 文件 +146/−4）→ CI run `49262843741`（`Test (opencode)` success、5 平台 go-cross success、darwin/arm64 cancelled 属 allow_partial 常态）→ Release `481452671`（6 assets）→ 5/5 `sha256sum -c` OK → `publish-assets.py opencode-provider 1.0.16 --allow-missing`（sha256/size 本地计算，规避 GitHub API 未认证限流）→ `validate-registry.py` OK 19 plugins → registry `c06b61c`（66/14，仅动 opencode 条目）推送 `986e530..c06b61c`。
+  - **远端 raw 回读**：version=1.0.16、artifacts=5、`versions[]` 含 1.0.16、无旧版 URL 残留；平台 linux/amd64、linux/arm64、darwin/amd64、windows/amd64、windows/arm64（darwin/arm64 缺失、未保留槽位）。
+  - **生产 install 踩坑（重要运维结论）**：直接 `install?version=1.0.16` 返回 `plugin_manifest_invalid: direct plugin version "1.0.16" not found`，而宿主侧 curl 同一 raw URL 已拿到 1.0.16 —— 属宿主进程内 registry 视图滞后。宿主源码提供 `pluginStoreForceRefresh`（读 `refresh` 查询参数），加 `&refresh=true` 后 install 成功。**今后 install 新版本建议一律带 `refresh=true`。**
+  - **热重载生效（未重启容器）**：install 返回 `version=1.0.16 / restart_required:false`；日志 `20:55:31 hot reloaded active_version=1.0.16 retired_version=1.0.15`；回读 path=`opencode-provider-v1.0.16.so`、四项启用态全 true；容器 `RestartCount=0`、`StartedAt=2026-12-14T00:30:42Z` 未变；落盘 .so sha256 `a4f6f896…1b43d1` 与 release zip 内 `opencode-provider.so` 逐字节一致。
+  - **行为验收（499 复现）**：同款硬断客户端 `saw_completed=True elapsed_ms=2748 bytes=7637`，tracker 对应行 `failed=false / failure_status=0`（修复前同场景为 499）。
+  - **口径更正（24h 全窗口分通道复核，12,762 条分页聚集）**：opencode 在 tracker 里是**两个 provider id**，混合过滤会掩盖差异 —— `opencode-provider`（OAuth，两个 gmail 凭据）222 条 / **181 条 499（81.5%）**，集中 08:53:29–10:57:35 UTC，**该通道 10:57:35 之后零流量**（19:01 凭据 CREATE 重建后也未承流），故修复无法在该通道取得行为验证；`openai-compatible-opencode1` 270 条 / 1 失败；`opencode2` 111 条 / 0 失败。
+  - **修复后唯一 499 已定性为真实取消**：`sequence 227913 / 13:00:46 UTC / opencode1 / output_tokens=1 / ttft=911ms / generation=1.7ms` —— 流刚建立即被下游切断，语义正确的 499。**误报形态判据**：修复前 181 条中 168 条 `output_tokens > 60`（含 2103/1355/208）、median TTFT 3.4s，属长响应生成完毕后才断开；修复后唯一 499 的 output=1。**「完整响应后断开被误记失败」形态在修复后未再出现。**
+  - **未验证（不得宣称全绿）**：OAuth 通道零流量待恢复后取证；两条 api-key 通道修复前本就 0–1 次失败，样本不足以证明改善幅度；已启动持续监控，后续 499 按「output_tokens 是否远大于 1」区分误报与真实取消。
+  - **口径边界**：tracker 窗口仅最近 500 条，长期成功率需后续复看；本次为人工单次构造流量，不等于自然流量统计；`darwin/arm64` 本版缺失。
+  - **文档**：`doc/3-实施/2026-12-14_210000_opencode-provider_1.0.16发布与499误报修复_生产验收记录.md`。
+
+### **本会话（2026-12-14 20:45 - 21:00）：生产修复版被 08:30 重启抹掉后已重新装回 —— traework 1.0.8 / workbuddy 1.2.2 热重载生效，自动续期与 refreshedAt 落盘均已实测**：
+  - **回退机制查清（日志原证）**：容器 08:30:42/43 启动时宿主配置已指向旧版，日志 `plugin loaded ... traework-provider version=1.0.6`、`workbuddy-provider version=1.1.1`；随后 08:30:55 平台按「旧文件清理」删掉 `traework-provider-v1.0.7/v1.0.8`、`workbuddy-provider-v1.2.0/v1.2.1/v1.2.2`（`old plugin file removed`）。即：重启 + 配置指向旧版 → 新二进制被当孤儿删除。**运维结论：容器一旦重启，必须复核版本并按需重装**。
+  - **重装（未重启容器）**：`plugin-store/traework-provider/install?version=1.0.8`、`.../workbuddy-provider/install?version=1.2.2` 均返回 `installed` + `restart_required:false`；日志 `hot reloaded active_version=1.0.8 retired_version=1.0.6`（20:49:06）、`active_version=1.2.2 retired_version=1.1.1`（20:50:55）。**踩坑**：workbuddy 首次 install 只落盘不加载（无 hot reload 记录、`/keepalive/status` 仍是旧字段），**同版本再 install 一次才触发热重载**；traework 一次即生效。
+  - **调度口径回读（两插件一致）**：`active_interval_hours=8 / check_interval_hours=1 / refresh_threshold_hours=7 / requested_interval_hours=8`。
+  - **自动续期实测（定时轮，非手动 force）**：traework `last_run.when=2026-12-14T20:50:08+08:00`，29 账号 28 refreshed / 1 session-dead；workbuddy `20:51:58`，2/2 refreshed。凭据 `refreshedAt` 已落盘：traework 28 个 = `2026-12-14T12:50:08~10Z`（session-dead 账号无此字段，符合预期，session-dead 策略仍为 manual-toggle-only）、workbuddy 2 个 = `12:51:58Z`（此前缺字段的问题已消除）。落盘 `.so` sha256 与 release 一致：traework `c5a62cd6…561f02`、workbuddy `a94adf00…3c8b4d`。
+  - **容器未重启**：`StartedAt=2026-12-14T00:30:42Z`、`RestartCount=0`；宿主机 `config/config.yaml` mtime=20:48:54，版本元数据已持久化到 bind mount。
+  - **待取证（红线仍未闭环）**：以 12:50Z 为基准，下一轮自动续期应落在 19:50Z–20:50Z（12-15 03:50–04:50 CST），届时以 `refreshedAt` 差值确认实际间隔 ≤8h；已设自查提醒。容器若在此期间被重启，取证需重新起算。
+  - **旁证（非本轮改动，未处理）**：宿主机 `/auths` 有 3 个 workbuddy 凭据文件，CPA 清单只列 2 个（`700fd592…` 于 20:53:46 被外部写入，未进清单）。
+
+### **本会话（2026-12-14 19:30）：豆包思考推理能力实测 —— 「上游本来就不支持」被推翻，决定字段锁定为 `option.need_deep_think`**：
+  - **用户问题**：「我们测试了豆包的模型，发现好像还是没有开启思考推理能力，是上游本来就不支持吗」。本轮结论：**不是上游不支持**。
+  - **决定性证据（浏览器原始 SSE，真实点击发送，非重放）**：豆包网页端「专家」模式原始请求 `option.need_deep_think=3`、`ext.use_deep_think="3"`，原始 SSE 实测 `block_type={10000:8, 10040:2}`、`cot_switch=3,3`，UI 出现「已完成思考」折叠块 —— **上游确实会下发独立思考块 10040**。
+  - **严格单变量双向验证（每轮只改一个字段）**：仅改 `option.need_deep_think` 为 `10001` → `10040` 消失（`cot_switch=10001`）；仅改 `ext.use_deep_think` 为 `"10001"` 而 ndt 保持 3 → `10040` 仍在。**决定字段是 option.need_deep_think，ext.use_deep_think 不是决定项**。（附：ext.use_deep_think 必须写成字符串，写数字回 710020202。）
+  - **插件侧现状**：工作形态下发 `need_deep_think=10001`（completion.go:413）、文本形态下发 `0`（completion.go:518）、视频确认轮 `0`（completion.go:605），**三者都落在上游抑制区间** —— 这是插件拿不到思考块的直接原因。needDeepThinkOn=10001 定义在 doubao/protocol.go:141。
+  - **未闭环（故未宣称已修复）**：生产账号「用户194105」在 ndt=3 时仍不下发 10040；浏览器账号「用户35650007802」在服务器侧被风控拒（710022002），**无法构造同账号同环境对照组**。剩余可查维度：账号思考权益、cookie 会话族、请求头族（x-flow-trace / last-event-id / 双 Agw-Js-Conv）、浏览器运行时。
+  - **已排除维度**：flow_im_arch、各 option 字段、reasoning_effort 取值、签名（a_bogus + msToken）、请求头 UA、出口 IP、设备标识与 fp。（反向证据：生产账号**去掉签名反而被风控拒** 710022004，说明签名是必需项，与思考块无关。）
+  - **产出**：根因文档 doc/4-bugs/2026-12-14_003000_doubao思考推理表现为不支持的根因.md 已改写为窄结论（撤回「上游不下发 10040」，新增第六节浏览器实测、第七节未闭环清单）；新增 doc/5-tests/2026-12-14_193000_豆包思考推理能力实测_测试记录.md。提交 8b1372b 已推送 origin/main（HEAD=origin/main）。
+  - **本轮未改动 doubao/ 任何正式文件**（protocol.go 等属另一会话在改的范围）；临时凭据与实验产物本地/服务器均已清理；浏览器分组已 group_done(keep=true)。
+  - **下一步**：先在生产账号上打通「ndt=3 → 出 10040」，再改 needDeepThinkOn 并发布验证；在此之前不动正式代码。
+
+### **本会话（2026-12-14 11:47 - 12:05）：minimax-provider 签到恢复链路修复 —— 0.2.30 已发布生产（热重载生效、未重启容器）**：
+  - **来源目标**：权威 Goal `tg_mjnhx280izmxlph6ov` 仍 active（持续监控生产 minimax-oauth、排查「CPA 日志无报错但会话突然断开」）。本轮聚焦签到/积分恢复链路可复现缺陷，**不把余额耗尽冒充会话中断根因**。
+  - **根因**：① 自动签到只有 8h 固定 ticker，签到时刻随插件启动时间漂移，导致「过了凌晨 0 点仍未签到」；② 批量并发签到触发 429（实测 23/50），失败账号当天补不回积分；③ 恢复闸门复用 `fetchSignin(false)` 探活，签到 429 被误判为「凭据失效」，账号永久锁死 disabled（生产实证 a4c68a4bef5f6cfa 补回 400 分后仍停 disabled）。
+  - **修复**：共享签到限速器（占用式串行闸门 + 最小间隔 + 429 退避 + Retry-After + 错误分级）；探活改会员信息接口 + 三态（401/403 失效、429/5xx/网络未知、200 有效），仅「明确有效」放行恢复；保活只续令牌，签到按 UTC+8 00:05 触发 + 全池启动补签 + 30 分钟失败重试；签到后即时刷新额度并判档；手动签到 claimed 口径修正 + 429 标记。
+  - **偏离披露（必须显式说明）**：硬禁用线保持 **20**（不抬到 100，否则生产可用账号被全部移除造成 503），用户「低于 100 提前处理」落成**保活线 100（降权让位）**；恢复线维持 **>=100 滞回**（不按字面改成 `>0`，否则禁用/恢复振荡）。
+  - **门禁与风格**：go build/vet/test/race 全绿（RACE_COUNT=0），cgo-shim 全绿；6-review 发现两处 iota 改为显式赋值后复验 PASS；测试 double `fakeCaller.responder` 最小加锁消除基线既有 race。
+  - **发布链**：代码 `360bac2`（17 文件 +1840/-64）、registry `739189c`；tag `minimax-provider-v0.2.30`、CI run `49208163359`（Release job success，darwin/arm64 cancelled 属常态）、Release `481087507`（6 assets）→ 5 平台资产 ALL CHECKSUMS OK → validate-registry OK 19 plugins → 远端 raw version=0.2.30、逐条 size+sha 复算 ALL PASS。
+  - **生产热重载（未重启容器）**：install HTTP 200 / restart_required:false；日志 `plugin hot reloaded active_version=0.2.30 retired_version=0.2.29`；落盘 .so sha256 `776f2c09f49fafc4d889facc52c3e998ea961fa166413c27f2086b01c16d386e` 与 release zip 逐字节一致；容器 RestartCount=0、StartedAt=2026-12-14T00:30:42Z 未变；启用态 install 前后全 true。
+  - **行为取证**：热重载后 12:00:30~32 大量 auth WRITE（启动补签写回）；账号快照 total=50、enabled=41/disabled=9、credit 分布 <20=9 / 20-100=16 / >=100=25，disabled 数恰等于 <20 数（硬禁用线 20 生效）；出现 400/668/767/1026 等签到入账特征余额。面板顶层 credit=null 而 quota.credit 有值，再次印证「积分快照全为 None 是读数路径错」。
+  - **文档**：`doc/3-实施/2026-12-14_120000_..._实施总览.md`、`doc/5-tests/2026-12-14_120000_..._测试记录.md`、`doc/6-review/2026-12-14_114700_..._6-review.md` 均已落盘，机器校验 release_status=allowed。
+  - **未结案**：会话突然断开主线未定性 —— usage 499 指纹跨 provider 共有、非 minimax 特有，因果待排除自我流量后确认；21:13 样本仍无新证据；`571a9ae85c9a719d` 恢复后又 disabled 原因未查清。Goal 保持 active。
+
+### **本会话（2026-12-14 11:22）：doubao-provider 生产停用根因定位与恢复（用户报「生产 doubao 好像停用了」）**：
+  - **根因**：08:30 容器 stop/start 后，宿主按 config.yaml 里 doubao 的 `store.version=1.0.0` 去加载，但插件目录里只有 1.3.3~1.4.3 的 `.so`、没有 `1.0.0.so`，加载失败 → 管理 API 回读 `path=""` / `registered=false` / `effective_enabled=false`（`configured=true, enabled=true`）。同批 traework/workbuddy 也被抹回旧版、deveco 因 09:04 重装幸存，doubao 与 lobster 则因 config 版本指向不存在的旧 `.so` 而彻底未注册。registry 早已是 1.4.3、release 1.4.3 资产齐全、服务器 `doubao-provider-v1.4.3.so`（02:10 落盘）也在，纯粹是宿主 config 版本指针陈旧。
+  - **恢复**：走标准 `plugin-store install`（热重载，不重启容器）→ `POST /v0/management/plugin-store/doubao-provider/install?version=1.4.3` 返回 `version=1.4.3 / restart_required:false / path=plugins/linux/amd64/doubao-provider-v1.4.3.so`；回读四项全 true、`path` 指向 1.4.3、meta version=1.4.3；config 内 store version 由 1.0.0 刷成 1.4.3；日志 `11:22:57 pluginhost: plugin loaded + registered plugin_id=doubao-provider version=1.4.3`。容器 `RestartCount=0 StartedAt=2026-12-14T00:30:42Z` 未重启。
+  - **附带发现**：恢复后日志仍每 1-2 分钟 `[doubao] 工作模式菜单刷新失败：菜单刷新协调失败`（根因 `work_model_discovery.go:458` 单飞竞争，即思考推理根因文档的 TASK-122），与本次停用无关，待另行修。另 11:21:15 minimax-provider 0.2.29 也被（非本会话）重装恢复。
+
 ### **本会话（2026-12-14 01:55 - 02:40）：traework-provider / workbuddy-provider 令牌续期「实际间隔 ≤8h」硬红线修复 —— 首版 8h 阈值模型被生产实测证伪，重做为「每小时判定点 + 阈值扣采样粒度 + 8h 夹紧」（1.0.8 / 1.2.2 已提交推送，CI 发布中）**：
   - **用户裁定（本轮红线，不得回退）**：「**每 8 小时至少主动续一次。**」traework / workbuddy / deveco 三个插件统一改造，其中 **deveco 交由会话 `mvs_7124e1ed6f9444a6a5f501fa9efa9ad9` 改造，本会话只复核**。
   - **首版（1.0.7 / 1.2.1）被生产实测证伪，这是本轮改造的起因**：首版模型是「**4 小时离散槽位 + 单个 8h 阈值**」——调度只在 4 个固定小时槽位触发，而判定条件是「距上次成功续期满 8h」。两者叠加在数学上必然产生 **(8h, 12h]** 的实际间隔，**再好的实现也满足不了「≤8h」**。生产实测坐实了这一点：traework 实际续期间隔约 **11.4h**、workbuddy 约 **11.1h**，均已越过 8h 红线。**结论：只把阈值字段写成 8 小时等于没改**。
@@ -320,6 +395,18 @@
   - **凭据**：用户明确「apikey 不轮换」，生产管理密钥、第三方 api-key、账号 cookie/msToken/sec_user_id 前缀**全部保持原样**，未做任何写回。
   - **临时文件**：本轮自建的 17 个本地 `.tmp_*` 与 5 个远端 `/tmp/*.sh` 已删；其它会话的 183 个本地 `.tmp_*` 与远端 `dc_*`/`cfg_*` 脚本**未动**。
 
+### **本会话（2026-12-13 13:30 - 14:35）：deveco-provider 0.1.4 折叠共享配额池，消除面板重复条目（已发布上线、热重载生效、未重启容器）**：
+  - **需求**：用户原话「这个面板好像有重复, 并且我们好像无法使用: bad response status code 400, message: unknown provider for model test2 … (model_not_found)」。
+  - **面板重复根因（生产原始 JSON 全字段探针决定性确认）**：上游 `POST https://cn.devecostudio.huawei.com/sse/codeGenie/queryUsageQuota` 的 `data.userHourly.usage` 是 **25 键 map**；value 字段 union 仅 `["remaining","total","used"]`；25 键的取值签名只有 **1 个**（`{total:100000000, used:282, remaining:99999718}`）；`data.userMonthly.enabled=false`、`data.userWeekly.enabled=false`，只有 `data.userHourly.enabled=true`、`periodHours=24`。即 25 个模型名是**同一个账号级 24 小时配额池的命名变体**，字符归一化无法消除。
+  - **修复**：新增 `deveco/quota_fold.go`（112 行）：`quotaUsageSignature` 用 `strconv.FormatFloat(v,'f',6,64)` 三值拼签名（避免浮点格式化差异拆组）→ `foldQuotaUsage` 按签名分组 → `buildQuotaPool` 代表名取字典序最小项、其余进 `Aliases` → `quotaPoolLabel` 输出「{Name}（与 N 个模型名共用）」。折叠落在**共享快照层**（`fetchQuota` 内，`quotaSnapshot.Models` 类型由 `[]quotaModelUsage` 改 `[]quotaPool`），使插件面板（`panel.html`）与宿主配额契约（`quota.go`）同时受益，避免只在渲染层去重导致宿主 UI 仍重复。`panel.html` 新增 `.pb-alias` / `.pb-alias-list` 样式，别名以「、」连接折叠展示，单池时标注「账号级共享额度」徽章。
+  - **验证**：`python -X utf8 scripts/cgo-shim-build.py deveco` → build / vet / test 全绿（`all green (deveco)`）；新增 `test/deveco/quota_fold_test.go`（168 行，6 用例：共享池折叠 25→1、不同取值不误合并、输出排序、空输入、池标签、宿主配额契约按池输出）；另在仓库内临时副本用 `CGO_ENABLED=0 go test -run "Quota" -v ./...` 真实执行 6 个新用例全部 PASS（验证后副本已删除）。行数基线：`deveco/` 最大 `stream.go` 195 行，无文件超 200 行；`gofmt -l deveco/ test/deveco/` 无输出（顺带修正 0.1.3 遗留的 `test/deveco/auth_bridge_test.go:255` 字段对齐缺空格，1 行）。6-review `doc/6-review/2026-12-13_160500_deveco-provider配额池折叠_6-review.md` → **STYLE: PASS**。
+  - **发布链路**：代码 commit `0053563`（8 文件 +318/−44）已推送 → tag `deveco-provider-v0.1.4`（annotated，指向 `0053563`）已推送 → CI run `49075740813`（`Test (deveco)` success、5 平台构建 success、`darwin/arm64` cancelled 属 allow_partial 常态、**Release job success**）→ Release `480147833` 产出 6 资产（5 平台 zip + checksums）→ `download-release-assets.py 0.1.4 deveco-provider` 下载并 `ALL CHECKSUMS OK` → `publish-assets.py deveco-provider 0.1.4 --allow-missing` 写入 registry 5 平台 size/sha256 → registry commit `b903ed8` 已推送（`validate-registry.py` 19 插件 schema v2 通过）。
+  - **生产生效（未重启容器）**：install 前 `configured/registered/enabled/effective_enabled` 全 true、落盘 `deveco-provider-v0.1.3.so`；`POST /v0/management/plugin-store/deveco-provider/install` → HTTP 200 `restart_required:false`；日志 `plugin hot reloaded plugin_id=deveco-provider active_version=0.1.4 retired_version=0.1.3`；落盘 `/CLIProxyAPI/plugins/linux/amd64/deveco-provider-v0.1.4.so` sha256 `33ef272e87a9ebbd…f62d3f` 与本地 Release zip 内 `deveco-provider.so` **逐字节一致**；install 后启用态四字段不变；容器 `RestartCount=0`、`StartedAt` 仍是 `2026-12-11T19:35:17Z`，**未重启**。
+  - **生产验收（折叠生效已实测）**：`/accounts` 返回 `models` 长度 **1**、代表名 `DeepSeek-V4.1-Flash-1017`、`aliases` **24 个**、`total=100000000 / used=357 / remaining=99999643`；公网面板 `https://cpa.luode.vip/v0/resource/plugins/deveco-provider/panel` 返回 200 / 35,407 B；浏览器在公网面板页内用**生产真实 `/accounts` 负载**驱动面板原生 `renderSummary()` + `card()` 渲染（绕过管理密钥登录墙，不接触任何凭据），DOM 实测 `.pb` 配额行 **1 行**、`.pb-alias-list` **1 行**、徽章含「账号级共享额度」、1920×919 视口 `overflowX=false`；桌面尺寸截图确认面板无重复行、折叠别名区布局正常。宿主 `auth-url` 返回公网地址 `https://cpa.luode.vip/v0/resource/plugins/deveco-provider/login?state=…`，该公网桥接页实测 **HTTP 200 / 6,244 B**、`<title>DevEco 账号授权</title>`。
+  - **`test2` 400 的责任边界（宿主行为，非插件缺陷，插件侧未做任何缓解）**：宿主 OAuth 模型别名保存后**异步重注册模型路由表**，与别名表发布是两条独立链路，存在 **3~8 秒传播窗口**。决定性实验：新增 `test3` 后立刻调用 → `unknown provider for model test3`，3 秒后同一别名 → 成功；第二次实验（`test4`/`test5`）复现同现象。new-api 日志（13:34:34）记录该 400，cpa 容器日志 13:35 区间无 `model_not_found` 关键字。**当前生产 `test2` 已完全可用**：cpa 内网 `POST /v1/chat/completions` model=`test2` 连续 3 次 200（返回 `DeepSeek_4_1_Flash_1017_w8a8_clone-1.0.0`，内容 `Hello! How can I help you today?`）；cpa 公网 `https://cpa.luode.vip/v1/chat/completions` 连续 2 次 200；`GET /v1/models` 共 17 条、`test2` 存在、`test*` 仅剩 `test2` 与 doubao 自带 `test`（实验残留 `test3`/`test4`/`test5`/`test6` 已移除并通过 `touch` 凭据文件触发重载验证全部恢复 NOT_FOUND）。未实现 credential-file-touch 类胶水补丁。
+  - **文档**：`doc/6-review/2026-12-13_160500_deveco-provider配额池折叠_6-review.md`（STYLE: PASS）。
+  - **未验证/遗留**：仍无真实华为账号在浏览器侧完成「打开桥接页 → 安装书签 → 华为页面取票 → 换票落盘」的端到端成功证据（需用户实际点击）；固定书签不带 state，靠 `adoptPendingBridgeSession` 认领最近待完成会话，多用户/多弹窗并发仍有理论串号风险，本轮未扩大改动处理；折叠的已知局限是若两个**真正独立**的配额池恰好 `(total,used,remaining)` 完全相同会被误合并（取值不同的池不会被误合并，已由 `TestFoldQuotaUsageKeepsDistinctPools` 覆盖）；上游 `userMonthly`/`userWeekly` 当前 `enabled=false`，插件按 hour 窗口输出。
+
 ### - **本会话（2026-12-13 12:00 - 15:45）：doubao-provider 1.3.3 请求阶段模型重构，修掉「带续接字段即被拼成视频确认形态」导致的 503 auth_unavailable（已发布上线、热重载生效、未重启容器）**：
   - **需求**：用户原话「修复一下doubao的问题, 我们之前对于推理请求的处理肯定有问题, 参考doujie-oauth重新实现一下, 我们之前写的逻辑不规范。」报错原文 `503 auth_unavailable: no auth available (providers=doubao-provider, model=test; last upstream error: 上游拒绝了请求参数：请确认 Content-Type 为 application/json 且请求体结构完整)`。
   - **根因（真实上游逐形态探针 12 组决定性确认）**：`doubao/completion.go` 旧 `buildCompletionRequest` 用 `!resume.isZero()` 反推「视频确认轮」，客户端带任意续接字段即把工作 / 文本形态换成确认形态（`option` 换 `buildConfirmOption`、`ext` 换 `confirmExt()`、`client_meta` 丢 `local_conversation_id`），上游回 `710020202 common invalid param`，宿主呈现 503。实测硬性事实：工作形态任何续接点组合都不触发 710020202；确认形态硬性要求 `conversation_id` 非空（`section_id` / `last_message_index` 由上游自行补齐）。
@@ -332,18 +419,6 @@
   - **文档计数修正**：经 `git show --name-only --format= 99c65b1` 复核，真实改动为 **20 个 Go 文件**（新增 2、修改 18，生产代码 9 / 测试 11）+ 2 份文档 + VERSION/CHANGELOG；此前 Bug 文档写「19 个改动文件」、6-review 写「18 个 Go 文件（生产 7 个）」，均已按 git 真值改正。
   - **文档**：Bug 主文档 `doc/4-bugs/2026-12-13_140000_doubao推理请求带续接字段即被拼成视频确认形态503根因与修复.md`、6-review `doc/6-review/2026-12-13_152000_doubao请求阶段模型重构_6-review.md`、测试记录 `doc/5-tests/2026-12-13_154000_doubao-provider1.3.3请求阶段模型重构_测试记录.md`。
   - **遗留**：视频确认轮（`stageVideoConfirm`）生产端到端未实测（需真实视频链路触发）；doujie-oauth 的 `aid`/UA/CSRF/端点参数差异未验证未吸收；**生产目录历史 `.so` 清理已于 2026-12-13 15:32 完成（见下方「生产插件目录历史 .so 清理」条目）**；**生产管理密钥与第三方 api-key 经用户裁定不轮换，保持原样**。
-
-### **本会话（2026-12-13 13:30 - 14:35）：deveco-provider 0.1.4 折叠共享配额池，消除面板重复条目（已发布上线、热重载生效、未重启容器）**：
-  - **需求**：用户原话「这个面板好像有重复, 并且我们好像无法使用: bad response status code 400, message: unknown provider for model test2 … (model_not_found)」。
-  - **面板重复根因（生产原始 JSON 全字段探针决定性确认）**：上游 `POST https://cn.devecostudio.huawei.com/sse/codeGenie/queryUsageQuota` 的 `data.userHourly.usage` 是 **25 键 map**；value 字段 union 仅 `["remaining","total","used"]`；25 键的取值签名只有 **1 个**（`{total:100000000, used:282, remaining:99999718}`）；`data.userMonthly.enabled=false`、`data.userWeekly.enabled=false`，只有 `data.userHourly.enabled=true`、`periodHours=24`。即 25 个模型名是**同一个账号级 24 小时配额池的命名变体**，字符归一化无法消除。
-  - **修复**：新增 `deveco/quota_fold.go`（112 行）：`quotaUsageSignature` 用 `strconv.FormatFloat(v,'f',6,64)` 三值拼签名（避免浮点格式化差异拆组）→ `foldQuotaUsage` 按签名分组 → `buildQuotaPool` 代表名取字典序最小项、其余进 `Aliases` → `quotaPoolLabel` 输出「{Name}（与 N 个模型名共用）」。折叠落在**共享快照层**（`fetchQuota` 内，`quotaSnapshot.Models` 类型由 `[]quotaModelUsage` 改 `[]quotaPool`），使插件面板（`panel.html`）与宿主配额契约（`quota.go`）同时受益，避免只在渲染层去重导致宿主 UI 仍重复。`panel.html` 新增 `.pb-alias` / `.pb-alias-list` 样式，别名以「、」连接折叠展示，单池时标注「账号级共享额度」徽章。
-  - **验证**：`python -X utf8 scripts/cgo-shim-build.py deveco` → build / vet / test 全绿（`all green (deveco)`）；新增 `test/deveco/quota_fold_test.go`（168 行，6 用例：共享池折叠 25→1、不同取值不误合并、输出排序、空输入、池标签、宿主配额契约按池输出）；另在仓库内临时副本用 `CGO_ENABLED=0 go test -run "Quota" -v ./...` 真实执行 6 个新用例全部 PASS（验证后副本已删除）。行数基线：`deveco/` 最大 `stream.go` 195 行，无文件超 200 行；`gofmt -l deveco/ test/deveco/` 无输出（顺带修正 0.1.3 遗留的 `test/deveco/auth_bridge_test.go:255` 字段对齐缺空格，1 行）。6-review `doc/6-review/2026-12-13_160500_deveco-provider配额池折叠_6-review.md` → **STYLE: PASS**。
-  - **发布链路**：代码 commit `0053563`（8 文件 +318/−44）已推送 → tag `deveco-provider-v0.1.4`（annotated，指向 `0053563`）已推送 → CI run `49075740813`（`Test (deveco)` success、5 平台构建 success、`darwin/arm64` cancelled 属 allow_partial 常态、**Release job success**）→ Release `480147833` 产出 6 资产（5 平台 zip + checksums）→ `download-release-assets.py 0.1.4 deveco-provider` 下载并 `ALL CHECKSUMS OK` → `publish-assets.py deveco-provider 0.1.4 --allow-missing` 写入 registry 5 平台 size/sha256 → registry commit `b903ed8` 已推送（`validate-registry.py` 19 插件 schema v2 通过）。
-  - **生产生效（未重启容器）**：install 前 `configured/registered/enabled/effective_enabled` 全 true、落盘 `deveco-provider-v0.1.3.so`；`POST /v0/management/plugin-store/deveco-provider/install` → HTTP 200 `restart_required:false`；日志 `plugin hot reloaded plugin_id=deveco-provider active_version=0.1.4 retired_version=0.1.3`；落盘 `/CLIProxyAPI/plugins/linux/amd64/deveco-provider-v0.1.4.so` sha256 `33ef272e87a9ebbd…f62d3f` 与本地 Release zip 内 `deveco-provider.so` **逐字节一致**；install 后启用态四字段不变；容器 `RestartCount=0`、`StartedAt` 仍是 `2026-12-11T19:35:17Z`，**未重启**。
-  - **生产验收（折叠生效已实测）**：`/accounts` 返回 `models` 长度 **1**、代表名 `DeepSeek-V4.1-Flash-1017`、`aliases` **24 个**、`total=100000000 / used=357 / remaining=99999643`；公网面板 `https://cpa.luode.vip/v0/resource/plugins/deveco-provider/panel` 返回 200 / 35,407 B；浏览器在公网面板页内用**生产真实 `/accounts` 负载**驱动面板原生 `renderSummary()` + `card()` 渲染（绕过管理密钥登录墙，不接触任何凭据），DOM 实测 `.pb` 配额行 **1 行**、`.pb-alias-list` **1 行**、徽章含「账号级共享额度」、1920×919 视口 `overflowX=false`；桌面尺寸截图确认面板无重复行、折叠别名区布局正常。宿主 `auth-url` 返回公网地址 `https://cpa.luode.vip/v0/resource/plugins/deveco-provider/login?state=…`，该公网桥接页实测 **HTTP 200 / 6,244 B**、`<title>DevEco 账号授权</title>`。
-  - **`test2` 400 的责任边界（宿主行为，非插件缺陷，插件侧未做任何缓解）**：宿主 OAuth 模型别名保存后**异步重注册模型路由表**，与别名表发布是两条独立链路，存在 **3~8 秒传播窗口**。决定性实验：新增 `test3` 后立刻调用 → `unknown provider for model test3`，3 秒后同一别名 → 成功；第二次实验（`test4`/`test5`）复现同现象。new-api 日志（13:34:34）记录该 400，cpa 容器日志 13:35 区间无 `model_not_found` 关键字。**当前生产 `test2` 已完全可用**：cpa 内网 `POST /v1/chat/completions` model=`test2` 连续 3 次 200（返回 `DeepSeek_4_1_Flash_1017_w8a8_clone-1.0.0`，内容 `Hello! How can I help you today?`）；cpa 公网 `https://cpa.luode.vip/v1/chat/completions` 连续 2 次 200；`GET /v1/models` 共 17 条、`test2` 存在、`test*` 仅剩 `test2` 与 doubao 自带 `test`（实验残留 `test3`/`test4`/`test5`/`test6` 已移除并通过 `touch` 凭据文件触发重载验证全部恢复 NOT_FOUND）。未实现 credential-file-touch 类胶水补丁。
-  - **文档**：`doc/6-review/2026-12-13_160500_deveco-provider配额池折叠_6-review.md`（STYLE: PASS）。
-  - **未验证/遗留**：仍无真实华为账号在浏览器侧完成「打开桥接页 → 安装书签 → 华为页面取票 → 换票落盘」的端到端成功证据（需用户实际点击）；固定书签不带 state，靠 `adoptPendingBridgeSession` 认领最近待完成会话，多用户/多弹窗并发仍有理论串号风险，本轮未扩大改动处理；折叠的已知局限是若两个**真正独立**的配额池恰好 `(total,used,remaining)` 完全相同会被误合并（取值不同的池不会被误合并，已由 `TestFoldQuotaUsageKeepsDistinctPools` 覆盖）；上游 `userMonthly`/`userWeekly` 当前 `enabled=false`，插件按 hour 窗口输出。
 
 ### **本会话（2026-12-13 05:35 - 05:46）：deveco-provider 0.1.2 书签一键授权替代 F12 复制 tempToken（已上线、热重载生效、未重启容器）**：
   - **根因/实现**：宿主 SDK 在 `MethodAuthLoginStart`/`Poll` 返回错误时统一报 `failed to generate authorization url`，入口必须返回桥接页 URL + 轮询状态；新增 `auth_bridge*.go` 等书签闭环（TTL 15 分钟），token 走 URL fragment + 同源头 `X-DevEco-TempToken` 不入 query，`bridgeURL` 优先宿主 BaseURL，删 `manual_*.go` 链路，面板改三步引导。
@@ -370,15 +445,6 @@
   - **生产生效（未重启）**：install HTTP 200 `restart_required:false`（source `source-636fa01121af`）；日志 `plugin hot reloaded plugin_id=deveco-provider active_version=0.1.1 retired_version=0.1.0`；落盘 `.so` sha256 `dc7d04bc…c5c80c5c` 与 release zip 内逐字节一致；accounts/panel 均 200；启用态 `configured/registered/enabled/effective_enabled` 全 true 保持不变；logo 更新为 `https://developer.huawei.com/favicon.ico`；生产面板与本地 `deveco/panel.html` 字节级一致（sha256 `b0dc4515…41bcb8`）；容器 `RestartCount=0`、started 仍 `2026-12-11T19:35:17Z`。
   - **未验证/遗留**：手动 tempToken 流程尚无真实账号端到端换票成功证据（仅本地编译/单测 + 协议探针验证过换取链）；图标尚无宿主侧栏渲染截图（URL 200 + registry logo 已验证）。工作树含多会话改动，本轮提交只纳入 deveco 文件与 registry。
 
-### **本会话（2026-12-13 03:41 - 04:55）：doubao-provider 推理模型测试误用视频文案修复（v1.3.1，已完成发布、热重载与生产复验）**：
-  - **需求**：用户报「我们用的是推理模型，不是视频生成，不应该出现这个」，截图为生产面板对 `doubao/deepseek-v4-flash` 测试返回「视频两段式…能否真出片」。
-  - **根因**：面板测试内核原只为生视频设计，工作模式推理模型加入测试目录后未分流——提示词池只有 video、成功判据是视频专用 ACK、文案写死视频两段式、`testModeForModel` 走 `modeForAlias` 丢失 WorkMode 字段。
-  - **实现**：`active_ping.go` 加 text 提示词组 + `isVideo` 分流判据 + `activeTestSuccessMessage`；`models.go` 的 `testModeForModel` 复用 `modeForModel`；`panel.html` 注释改能力中性。
-  - **验证**：`cgo-shim-build.py doubao`（build/vet/test）全绿约 108s；新增 `active_ping_work_model_test.go` 覆盖文案无视频词、文本提示词、工作模式模型键、纯思考块判成功，变异证明通过；6-review STYLE: PASS。版本 1.3.0→1.3.1。
-  - **补强**：评审发现推理模型可能只回思考块，原 `runActiveTest` 仅凭非空文本判输出会误判失败——新增独立 `sawOutput` 命中位（输出与预览分开记），历史 `var(...)` 块改逐行声明，并补纯思考块回归用例。
-  - **提交**：`9a33a4f`（首轮 10 文件）+ `233673c`（纯 reasoning 补强）已推送；registry 发布 1.3.1 资产索引 `b88c177` 已推送（对象级替换仅暂存 doubao 条目，其它会话 deveco logo 改动保留在工作区未纳入）；Bug 文档生产验证结论本轮补记后一并提交。
-  - **发布与生产验证（已完成）**：CI dispatch run `49023164448`（`Test (doubao)` success、5 平台构建 success、`darwin/arm64` 按 `allow_partial` cancelled 属常态、Release job success），Release `doubao-provider-v1.3.1` 6 资产 `ALL CHECKSUMS OK`，registry `b88c177` 经 commit SHA 远端核对 version=1.3.1。生产 install 200 `restart_required:false`，日志 `hot reloaded active_version=1.3.1 retired_version=1.3.0`，落盘 `.so` sha256 `cf9c31f4…c77dbb` 与本地 Release zip 逐字节一致；启用态全 true、容器 `RestartCount=0` 未重启。面板资源 200/61772 B。**生产实测复验**：`POST /test-active` 用 `doubao/deepseek-v4-flash` 返回 `ok:true`，文案 `测试成功 (模型: doubao/deepseek-v4-flash, 能力: text, 耗时: 3.878s)：模型已正常返回结果：391**` —— 明确标注「能力: text」，不含「视频/两段式/出片/续接点」，用户报告现象已消除。
-
 ### **本会话（2026-12-13 04:00 - 04:55）：minimax-provider 积分耗尽自动禁用与签到恢复闭环（v0.2.26，已发布上线并热重载生效）**：
   - **需求**：用户原话「MiniMax 积分额度用完就应该禁用账号, 等签到后积分够了再自动开启, 就和workbuddy、trae这些插件一样。」用户问答卡两项均选推荐项（阈值沿用 workbuddy、只管 OAuth 账号），并明确「开始实施」。
   - **实现**：新增 `minimax/internal/plugin/credit_disable.go`（20/50 三档分级 + 归属标记直写物理 auth 文件 + `fetchSignin` 探活恢复 + 2h 陈旧快照校验 + 10min 周期扫描）；新增 `instance_guard.go` 与 `instance_pid_{unix,windows}.go`（tmpfs 标记 `cpa-minimax-provider-instance`，`main.go` init 登记）；`auth.go` 建模三归属键防续期擦除；`oauth_quota.go` 的 `strOrNumField` 兼容数字形态积分（避免积分 0 不禁用）；`plugin.go` 并列启动/注销积分扫描任务。
@@ -387,116 +453,3 @@
   - **发布链路（全链收口）**：VERSION/CHANGELOG bump 0.2.25→0.2.26（`main.go` 保持 `0.0.0-dev` 由 CI `-ldflags` 注入）；代码 commit `9a12ee8`（16 文件显式列出，避开 doubao/free/lobster 等并行改动）→ push → dispatch CI run `49023678933`（`Test (minimax)` success、5 平台构建 success、`darwin/arm64` cancelled 属 `allow_partial` 预期、**Release job success**）→ Release tag `minimax-provider-v0.2.26`（ID 479824819，5 平台 zip + checksums）→ 下载资产 `sha256sum -c` 5/5 OK → registry commit `46b2e43` push → 远端 raw 验证 version=0.2.26、5 平台 size/sha256 全 OK、无 0.2.25 残留 **FINAL ALL PASS**。
   - **生产部署与验收（已完成，未重启容器）**：install 前快照 `configured/registered/enabled/effective_enabled` 全 true（启用组）；宿主 registry 缓存延迟约 4 分钟（前 7 次 502 `version 0.2.26 not found`，第 8 次 HTTP 200），source `source-636fa01121af` 动态取得且未硬编码；日志 `plugin loaded` + `plugin registered` + `plugin hot reloaded plugin_id=minimax-provider active_version=0.2.26 retired_version=0.2.25`；落盘 `minimax-provider-v0.2.26.so` sha256 `b0c0f12d0fc2a6a0b0b374b716aca1029c43a8ac61a21a94e9b83f67259fc6b9` 与本地 release zip 内 `.so` **逐字节一致**；启用态快照逐字段 diff 为空（`STATE_UNCHANGED`）；accounts 200（4,957 B）/ panel 200（33,514 B）；容器 `Up 25 hours`（**未重启**）。
   - **交接点**：生产真实禁用/恢复行为待自然流量观测（按「等自然流量，先收手」约定，不主动造流量）；本轮临时脚本（本地 10 + 宿主 11）已清理。
-
-### **本会话（2026-12-13 03:20 - 03:40）：deveco-provider 0.1.0 首次发布 + 生产热重载生效**：
-  - **需求**：用户原话「请按仓库发布链路生成 deveco-provider 产物、补 registry 条目并通过宿主热重载生效」。
-  - **发布链**：dispatch CI `plugin=deveco-provider version=0.1.0 allow_partial=true`（run 49015737405，head 9704e724），Release 479768698 建 tag `deveco-provider-v0.1.0`，5 平台 zip + checksums（darwin/arm64 因 runner 取消按 allow_partial 丢弃）；`sha256sum -c` 5/5 OK；registry 条目由本地带真实 sha256 一次写入（`7a92bb3`），远端验证 FINAL ALL PASS。
-  - **生产生效**：`plugin-store install` HTTP 200 `restart_required=false`（source `source-636fa01121af` 动态取得）；新插件首次安装走 `plugin loaded` + `plugin registered`（非 hot reloaded 属正常），`configured/registered/enabled/effective_enabled` 全 True；落盘 `.so` sha256 `ba7e1d87…4a5ee` 与 release zip 内逐字节一致；accounts/panel 均 200；容器 RestartCount=0（未重启）。
-  - **插曲（已闭环）**：本轮曾误把空 artifacts 的 registry 占位条目推上远端（`7d827d7` 由并发会话修复移除）；生产源经探测（minimax/lobster 0.4.1 install 200）确认未整体失效，仅在 assets 就绪后才写入带真实 sha256 的完整条目，最终态正确。
-
-### **本会话（2026-12-13 03:30 - 03:55）：lobster-provider 模型别名路由修复（v0.4.2，已发布上线并热重载生效）**：
-  - **需求**：用户原话「Lobster-provider的模型别名设置好像有问题, 我们这样设置后, free、deepseek-v4.1-flash好像无法使用。」
-    附带检查：用户追问「opencode是不是也有这个别名不生效的问题, 也检查一下」。
-  - **根因**：宿主把同名客户端模型合并为跨 provider 候选池，再按凭据级 `auth.Attributes["priority"]` 最高档筛选；
-    lobster 凭据未设 priority（等价 0），在选路阶段即被剔除 —— 不是上游调用失败。
-    `plugins.configs.lobster-provider.priority: 100` 是插件实例注册配置，不写入凭据 priority，不参与凭据选路。
-  - **实现**：用宿主 ModelRouter 能力（capability key `model_router`，RPC `model.route`）把执行 provider 锁定为 lobster；
-    新增 `lobster/router.go`（355 行）+ `router_test.go`（11 用例），`plugin.go` 声明能力与分派，
-    `oauth.go` / `models.go` 在 `auth.parse`、`model.for_auth`、`model.static` 三处刷新别名快照（整体替换，空表不留旧快照）。
-    只认领 lobster 频道独占且上游可服务的别名；多频道同声明的 `free` 不争抢（用户裁决），宿主排除的 `MiniMax-M4` 不认领。
-    `TargetModel` 填客户端可见别名（thinking 后缀保留），宿主执行期自动反解回上游模型。宿主第三方模块保持只读。
-  - **发布链路**：代码 commit `455cb47` → CI run `49015171444`（`Test (lobster)` success、5 平台构建 success、
-    `darwin/arm64` cancelled 属 `allow_partial` 已知形态、**Release job success**）→ 资产 5 zip + checksums `ALL CHECKSUMS OK` →
-    registry commit `0ab7b19` → 远端验证 version=0.4.2、5 平台 size/sha256 **ALL PASS**、无旧版残留。
-  - **生产部署与验收（已完成，未重启容器）**：install 前启用态快照 `configured/registered/enabled/effective_enabled` 全 true；
-    `POST /v0/management/plugin-store/lobster-provider/install?version=0.4.2&source=source-636fa01121af` → 200 `restart_required:false`；
-    日志 `plugin hot reloaded plugin_id=lobster-provider active_version=0.4.2 retired_version=0.4.1`；
-    落盘 `lobster-provider-v0.4.2.so` sha256 `6f03312e…6685d`（8,462,720 B）与本地 Release zip 内 `.so` **逐字节一致**；
-    容器 `RestartCount=0`、`started` 仍是 `2026-12-11T19:35:17Z`，**未重启**。
-  - **生产行为验证**：请求 `deepseek-v4.1-flash` → tracker 记录 `provider=lobster-provider model=deepseek-flash alias=deepseek-v4.1-flash failed=false`，
-    **执行 provider 为 lobster、客户端别名已正确还原为上游模型 `deepseek-flash`**（单看 HTTP 200 不足以证明承接方，故以 tracker 归属为准）；
-    请求 `free` → 仍为 `provider=minimax-oauth model=minimax/MiniMax-M3.1-Flash alias=free`，符合「不抢 `free`」裁决。
-  - **附带修复：registry 坏数据阻断整店安装**：首次 install 报 502 `plugins[18]: direct install requires at least one artifact`。
-    根因：`deveco-provider`（并行会话占位条目，`install.artifacts` 为空数组）随本轮 registry 提交进入远端；
-    宿主对**每个**条目执行 `ValidateInstallPlan`（`internal/pluginstore/registry.go:220`，报错在 `:293`），
-    `type=direct` 且 artifacts 为空即判整份 registry 无效，阻断本商店**所有**插件安装。
-    处置：移除该未发布条目（无 release 资产、不可安装；并行会话 deveco 源码未动），commit `7d827d7`；
-    `scripts/validate-registry.py` → `OK registry.json: 18 plugin(s), schema_version=2`。
-    随后并行会话自行完成 deveco 正式发布（`7a92bb3`，release 5 平台资产齐全、条目 5 artifacts），整店校验条件已恢复。
-  - **opencode 附带检查（生产实测，结论与上轮一致）**：别名表有 `deepseek-v4.1-flash → deepseek-flash`（fork）与 `minimax-m4 → minimax`（非 fork）；
-    两个凭据 `luode0320@gmail.com` / `luode0321@gmail.com` 均 `disabled=true`，停用原因日志为
-    `OpenCode Go usage limit reached (weekly, resets in 2d 14h)` —— 官方周配额耗尽，**非别名机制问题**，恢复账号后即可生效，不需照搬 ModelRouter；
-    `minimax-m4 → minimax` 为**死配置**（opencode 模型目录 44 条中不含 `minimax-m4`，实测 `contains minimax-m4: False`），本轮只报告未改生产配置。
-  - **文档**：新增 `doc/2-需求/2026-12-13_040000_lobster模型别名路由失效修复需求.md`、
-    `doc/5-tests/2026-12-13_040000_lobster模型别名路由_测试记录.md`（含生产验收证据）、
-    `doc/6-review/2026-12-13_040000_lobster模型别名路由_6-review.md`（STYLE: PASS），后续以 commit `af1abcb` 补记发布与验收证据。
-  - **未验证/遗留**：thinking 后缀别名（`deepseek-v4.1-flash(high)`）的生产端行为未单独实测；
-    本轮与上一轮的 lobster / alias 一次性探针脚本已清理（本地 + `cpa-server:/tmp`），生产其余历史资产未动；
-    早期部分临时脚本曾打印 OAuth token / 客户端 API key 原值（`.tmp_lobster_prio2.py`、`.tmp_lobster_cfgsweep.py`、`.tmp_lobster_aliassweep.py`），**是否轮换凭据待用户决定**。
-
-### **本会话（2026-12-13 02:56 - 03:26）：minimax 调度器改为全池按积分降序加权轮询（v0.2.25，已发布上线并热重载）**：
-  - **需求**：用户原话「积分高的优先使用，并不是其他账号就不使用了，而是积分高的优先使用，这样改积分前3高的优先使用，不要堆积一个账号使用。」「那我们改成按照积分高到底轮询使用呢?」「不能插件内部控制吗?」「插件内连从积分高的开始轮询都做不到吗?」
-    经问答卡确认为**全池按积分加权轮询**（非仅限前 3 名）+ **按积分高低加权**；
-    用户后两轮追问针对的是「能否在插件内部完成选号」的**能力可得性**，不是「是否接受占用全局调度槽」的代价取舍。
-  - **生产根因（实测取证）**：宿主内建 `round-robin` 只在**最高可用 priority 档内**轮询（`highestPriorityAuths`）。
-    生产 9 个 minimax 账号 priority 被手工分成 50/30/20/0 四档，最高档欠费降级后流量压在 30 档两号上
-    （success 4671 / 2190），priority=0 的 4 个健康号 success 仅 27~29 次——含积分最高的 `ed9b`=1951.583。
-  - **实现**：`minimax/internal/plugin/scheduler.go`（新增，415 行）+ `scheduler_test.go`（新增，13 个用例）
-    + `plugin.go`（`MethodSchedulerPick` 分发、声明 `Scheduler` 与 `SchedulerAcrossPriorities`）。
-    五步调度口径：解析 → 过滤本 provider 且未停用 → 候选 ID↔积分映射 → 积分降序排名 → 全池平滑加权轮询。
-    权重 = 积分 + 池级基数（池内最大积分的一成，至少 1）；积分 ≤0 压到权重 1，积分未知按「基数/10」参与。
-  - **宿主契约（SDK v8.0.32 源码 + 生产二进制双向核实）**：调度槽**排他单槽**——`schedulerRecord()` 遍历到第一个
-    声明 `Capabilities.Scheduler` 的插件即返回，`Handled:false` 只回退内建 selector、不转问第二个插件；
-    槽位归属按 `sortRecords()`（priority 降序 → id 字典序）。生产声明 Scheduler 的插件为 workbuddy / traework /
-    doubao / minimax（lobster priority=100 但未声明 Scheduler，不参与竞争），`minimax-provider` 字典序最靠前。
-    生产宿主二进制实测含 `scheduler_across_priorities` 与 `availableAuthsForRouteModelAcrossPriorities`，跨档能力可用。
-  - **副作用（如实记录）**：占用全局调度槽后 workbuddy / traework 的「面板选中账号 + 会话粘性（1h TTL）+ 失效切号」
-    能力失效，退回宿主内建 round-robin。二者对非本 provider 候选本就返回 `Handled:false`，
-    故**不影响不同 provider 之间的流量分配**。
-  - **发布链路（全链路已收口）**：代码 commit `37dfa74`（8 文件 +1311/−1）→ tag `minimax-provider-v0.2.25` →
-    CI run `49014331924`（`Test (minimax)` success、5 平台构建 success、`darwin/arm64` cancelled 属既有常态、
-    **Release job success**）→ 资产下载 5 zip + checksums `ALL CHECKSUMS OK` → registry commit `9704e72` 推送 →
-    远端验证 version=0.2.25、5 平台 size/sha256 `ALL PASS`、无旧版残留。
-  - **生产部署与验收（已完成，未重启容器）**：install 前启用态快照 `configured/registered/enabled/effective_enabled` 全 true；
-    `POST /v0/management/plugin-store/minimax-provider/install?version=0.2.25&source=source-636fa01121af` → 200
-    `restart_required:false`；日志 `plugin hot reloaded plugin_id=minimax-provider active_version=0.2.25 retired_version=0.2.24`；
-    落盘 `minimax-provider-v0.2.25.so` sha256 `983a0e999825d377dc824ac4acf49c303ff6ffe3130e8508ef2cf9468b7bb057`
-    （7,821,984 B）与本地 Release zip 内 `.so` **逐字节一致**；启用态逐字段 diff 为空（`STATE_UNCHANGED`）；
-    面板资源 200 / 33,514 B；容器 `Up 24 hours`（**未重启**）。
-  - **生产行为验证（跨档调度已生效）**：部署前 priority=0 的 4 个健康号 success 仅 27~29；
-    部署后两次快照（间隔 90 秒）分别涨到 150~154 与 159~166（各 +9~14），
-    而 priority=50/30/20 的账号**全部 +0** —— 流量正从 priority 分层挡住的低档健康账号流向积分排序池。
-  - **文档**：新增 `doc/2-需求/2026-12-13_030000_minimax调度器积分加权轮询需求.md`、
-    `doc/5-tests/2026-12-13_030000_minimax调度器积分加权轮询_测试记录.md`（TEST-1 ~ TEST-20）、
-    `doc/6-review/2026-12-13_030000_minimax调度器积分加权轮询_6-review.md`（STYLE: PASS）。
-  - **遗留**：`creditByAuthID` 每次调度复制整份 auth 快照，生产 3343 次/2h 量级下建议加短 TTL 缓存；
-    workbuddy / traework 的账号切换行为回落宿主 round-robin 需一并观测；未主动造流量复测（按「等自然流量」约定）。
-
-### **本会话（2026-12-13 02:10 - 03:15）：新增正式插件 `deveco-provider`（华为 DevEco Code 登录代理）完成实现 + 本地单测全绿**：
-  - **需求**：用户原话「请把已验证的 DevEco 登录流程实现为正式插件，并补齐模型代理接口与本地测试。插件名称 deveco-provider，有账号面板（参考 workbuddy），支持授权登录账号」。
-  - **交付**：`deveco/` 38 个 .go（≤200 行基线，总 4231 行）+ panel.html（608 行）+ 根 `test/deveco/` 7 个测试文件（56 用例）+ `.github/workflows/build.yml` 7 处 CI 接入 + `scripts/deveco_login_probe.py` 协议探针；需求主文档 `doc/2-需求/2026-12-13_021000_deveco-provider_需求主文档.md`、实施计划 `doc/3-实施/2026-12-13_021000_deveco-provider_实施总览.md`、测试记录 `doc/5-tests/2026-12-13_021000_deveco-provider_测试记录.md`、6-review `doc/6-review/2026-12-13_021000_deveco-provider_6-review.md` 全部落盘。
-  - **能力**：loopback 回调授权登录（GET+POST `/callback`、code/state 校验）+ token 换取/30 天续期 + 模型动态发现（`modelConfig`，静态表仅兜底三模型）+ 流式/非流式代理 + 账号面板（授权登录入口 / 账号卡 / 配额 / 只读配置 / 模型测试 / 删除确认 / 明暗主题）+ 管理路由 `login/start` 与 `login/poll`。
-  - **验证**：`python scripts/cgo-shim-build.py deveco` 三步全绿（build / vet / test ok 0.024s，SHIM_EXIT=0）；哨兵测试证明镜像测试真实进入编译后已删除；6 个本轮自写缺陷（SSE 终止契约 / host_nocgo 错误文案 / Client.Timeout 截断流式 / 槽位释放死代码 / 探活改首包即停 / 大小写断言写反）全部修复并回归。
-  - **交接点**：代码与本地测试完成，已提交并推送 `6a3c136`（57 文件显式列出，避开其他会话改动，askpass 用完即删），本地与 `origin/main` 同步（0/0）；最终 shim 复验全绿。`registry.json` 条目延后到产物就绪；本轮未发布、未重启生产容器。生产真实流量项（Session-Id ≤32、并发 1 槽、多模态回退、固定回调端口白名单）待上线后观测。
-- 已下线插件：`gemini-provider`（2026-10-11）、`notion-provider`（2026-10-22）。**`doubao-provider` 2026-10-22 下线、2026-11-14 以工作模式 0.1.7 重新上线；0.1.8 面板重写与导入导出、0.1.9 书签一键授权、0.1.11 测试模型改别名目录 + conversation_mode 改整数、0.1.19 出站 session 组过滤（后被 0.1.21 撤销）、0.1.20 错误码文案改写、0.1.21 真实设备指纹 `s_v_web_id` 采集、0.1.22 新增网页链路别名 `doubao/web`、0.1.31~0.1.38 多账号会话粘性/拒答态/封面图/msToken 自动续期/空闲保活、0.1.39 吸收 ChinaCPA 视频生成逻辑 —— 均已上线并热重载，生产 `active_version=0.1.39`（2026-11-25）。**
-
-### **本会话（2026-12-13 00:01 - 00:05）：生产宿主 /tmp 历史探针脚本清理（用户裁定授权）**：
-  - **用户指令**：承接上一轮 wrap_up 选择「清理宿主 /tmp 历史探针脚本」。
-  - **清理前边界核查（关键，避免误删生产资产）**：
-    - 容器 `cli-proxy-api` 的 bind mount 源是 `/usr/local/src/cli-proxy-api/{auths,config,log,static,plugins,gitstore,objectstore,pgstore,mysqlstore}`，**不是** `/tmp`；`/usr/local/src/cli-proxy-api/CLIProxyAPI` **不存在** —— 生产二进制只存在于容器镜像层 + `/tmp/cpa-host-bin/CLIProxyAPI`。
-    - `/tmp/cpa-host-bin/`（723MB）与 `/tmp/cpabin/`（77MB）内二进制 sha256 均为 `d4a08bb8…c265`，与容器内 `/CLIProxyAPI/CLIProxyAPI` 完全一致，属冗余拷贝；`cpa-host-bin` 另含源目录没有的 4 份 config 备份 + credits 快照。
-    - 无 cron / systemd unit / 容器 entrypoint 引用 `/tmp` 下任何脚本。
-  - **执行动作**：① 打包 830 个一次性文件（脚本 + 产物，排除 `apikeys.json`）到 `/root/tmp-probe-archive-20261213.tar.gz`（2.5MB，`tar -tzf` 校验通过）；② 删除 `/tmp` 下全部 `.py`/`.sh`/`.log`/`.txt`/`.sse`/`.json`；③ 删除 CI 工作目录（`qw-ci`/`qw-credit`/`qw-credit2`/`sk-ci`/`tut-ci`/`tw-ci`/`g30`/`lob_probe`/`wbx`/`cfg_bak_*`/`plugin_cfg_backup_*`/`deploy66_*`/`__pycache__`）；④ 删除冗余二进制副本 `/tmp/cpabin`、`/tmp/cpa-bin2` 与 `cpa-host-bin` 下的 `data`/`logs`/`plugins`/`static` 等数据副本；⑤ `cpa-host-bin` 的独有资产（4 份 config 备份 + 3 个 credits 快照）先备份到 `/root/keep/cpa-host-bin/`（8 个文件）再删副本。
-  - **保留项（有意不动）**：`/tmp/cpa-host-bin/CLIProxyAPI`（主机唯一二进制副本）、`/tmp/cpa-host-bin/config*.yaml`、`/tmp` 残留的 config 快照（`cfg-*.yaml`/`*.yaml`）与含凭据小文件（`mkey`/`client_key`/`mk3`/`k`/`apikeys.json`/`o`/`mm_entry.b64`）。
-  - **结果**：宿主 `/tmp` 从 **1000MB → 79MB**，根分区可用 6.4G（79% 使用率）。清理后 feed 中 `input_tokens:5` 记录数 = 0，**小输入请求归零**，归因闭环。
-  - **生产验证（全部通过）**：容器 `restarts=0`、`started` 仍是 `2026-12-11T19:35:17Z`（未重启）；11 个容器全部 Up；`config.yaml` 1141 行可读；tracker 面板 `/v0/resource/plugins/workbuddy-token-usage/stats` 返回 200 且 schema 正常；清理时段 CPA 日志无 error/panic/fatal。
-
-### **本会话（2026-12-12 22:38 - 23:56）：生产「零零碎碎小输入」请求的只读归因（未改任何生产配置）**：
-  - **用户问题**：面板上看到生产有零散小输入请求，问是什么请求。
-  - **结论（高置信度）**：这些是**生产服务器本机上的临时调试/路由探测脚本**发出的测试请求，不是业务流量，也不是面板统计误差。请求体固定为 `{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"hi"}],"max_tokens":8,"stream":false}`（以及 content 为 `ping` / `route-probe-*` 的变体），直连 `http://127.0.0.1:8317/v1/chat/completions`，**绕过 nginx vhost**（22:35 该分钟 nginx 原始 JSON 日志中 `chat/completions` 计数 = 0）。
-  - **直接证据**：宿主 `/tmp` 下 `lobster_route.py`（mtime 23:31:56）循环 `['deepseek-v4.1-flash','free','MiniMax-M4']` 各 `post(m, 4)`，请求体 `content:"hi"` + `max_tokens:16`；`lobster_route2.py`（23:32:05）同款并多一个模型。另有 `probe_usage_flow.sh`（content `ping`）、`probe_quotaflow.sh` / `probe_keymatch.sh`（content `hi`）、`probe_collision.sh`（content `route-probe-20261209`）、`cache_probe.py` / `conn_reuse.py` / `h2_probe.py`（`max_tokens:8` + `deepseek-v4.1-flash`）。
-  - **数值对应关系（22:33~22:35 窗口 feed 实测）**：workbuddy-provider 侧 19/8 × 8（content `hi`）+ 9/8 × 6（content `ping`）+ 5/8 × 8（content 极短，如 `route-probe`）；minimax-oauth 侧 203/8 × 8、210/8 × 8、207/8 × 6（alias `free` → `minimax/MiniMax-M3.1-Flash`，输入被 minimax 插件注入的系统提示膨胀）。**输出恒为 8 是 `max_tokens:8` 截断的强指纹**。
-  - **「6~8 次重复」的来源**：脚本本身就是循环 N 次（`post(m, 4)` × 3 模型 = 12 次/轮；单模型 8 次来自 `for i in range(4)` 叠加多脚本），**不是 provider 故障重试**，也不是面板重复渲染。
-  - **重要附带发现 —— tracker 双路记账**：同一物理请求在 tracker 明细中同时落两条：`auth:<authIndex>:<provider>:<alias>:w<bucket>`（宿主 UsagePlugin 广播）与 `derived:ctx:v1:<sha256>`（feed ingest 派生）。两者 token 数完全相同。因此**面板请求数会被放大约 2 倍**，统计口径必须区分「物理请求数」与「tracker 落库行数」。workbuddy 走 feed 路径、minimax-oauth 走宿主广播路径，故 feed 中 `minimax-oauth` 命中为 0 属正常（feed 文件内 `minimax-oauth` 计数 = 0，但 tracker 里有）。
-  - **未坐实项**：22:35 批次未捕获到当次运行的脚本文件（宿主 `/tmp` 在 22:00-22:40 窗口无新建文件），判定依据是请求形状与脚本源码一致 + 23:32 批次有 mtime 直接命中；23:32 批次归因**确定**，22:35 批次为**高度可能**。`max_tokens:8` 脚本实际写 `max_tokens:16`，上游/中间层截断到 8 的具体环节未逐一验证。
-  - **取证纪律**：全程只读；未造流量、未改配置、未重启容器。已删除生产 `/tmp/tt_probe.db`、`/tmp/probe_db.py` 与本地 `.probe_*` 探测文件。宿主 `/tmp` 下大量历史探针脚本（`lobster_*.py`、`probe*.sh`、`f*.py` 等）为用户调试资产，**未擅自删除**，建议用户自行清理。
