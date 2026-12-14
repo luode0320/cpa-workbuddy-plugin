@@ -9,6 +9,13 @@
 
 ## 项目概况
 
+<!-- 2026-12-14 主线取证续：HTTP 499 通道锁定，Goal 保持 active
+- 会话突然断开主线（权威 Goal tg_mjnhx280izmxlph6ov）本轮取得新证据：tracker 24h minimax-oauth 14017 条中 499=125（客户端主动断连），全部原生流量、15+ 会话、54 条 output=0，集中 12-13 05/17/18 时；CPA 侧对 499 不记任何 error/warn，用户会话 ID mvs_b02f8849b7ff4d48b8a1096d588dbda5 在 CPA 日志查不到——直接解释「日志无报错但突然停止」。
+- 静态核对 0.2.28 双修复完整（wire_profile send/open 全覆盖、terminalSeen 截断判定全覆盖），「截断被当成功」「HTTP/2 漏隔离」两条协议假设在当前代码路径证伪；修复后形态由 connection reset 变为 host.http.do_stream timed out（12-14 仍有 64 条 upstream execution failed）。
+- 定性：499 为最可能通道，但触发源（客户端超时/用户中断 vs 上游劣化传导）无法从 CPA 单侧区分，因果未闭环；需客户端 pi-turn-runner/nginx 日志对齐。已追加到 doc/4-bugs/2026-12-13_231500_...md §8。
+- 0.2.30 发布/热重载状态不变（active_version=0.2.30、容器未重启、HEAD=origin=19900d3）。本轮无代码改动、无新发布。
+-->
+
 - 已下线插件：`gemini-provider`（2026-10-11）、`notion-provider`（2026-10-22）。**`doubao-provider` 2026-10-22 下线、2026-11-14 以工作模式 0.1.7 重新上线；0.1.8 面板重写与导入导出、0.1.9 书签一键授权、0.1.11 测试模型改别名目录 + conversation_mode 改整数、0.1.19 出站 session 组过滤（后被 0.1.21 撤销）、0.1.20 错误码文案改写、0.1.21 真实设备指纹 `s_v_web_id` 采集、0.1.22 新增网页链路别名 `doubao/web`、0.1.31~0.1.38 多账号会话粘性/拒答态/封面图/msToken 自动续期/空闲保活、0.1.39 吸收 ChinaCPA 视频生成逻辑 —— 均已上线并热重载，生产 `active_version=0.1.39`（2026-11-25）。**
 
 - **本会话（2026-12-14 11:47 - 12:05）：minimax-provider 签到恢复链路修复 —— 0.2.30 已发布生产（热重载生效、未重启容器）**：
