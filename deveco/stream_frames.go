@@ -30,7 +30,8 @@ import (
 // 持有流 id 的异步路径必须走 streamFrames。
 func scanStreamFrames(stream interface{ Read([]byte) (int, error) }) []string {
 	frames := make([]string, 0, 16)
-	streamFrames(stream, func(frame string) bool {
+	// 同步收集路径本就需要收齐全部分片，读取错误由调用方按空结果处理。
+	_ = streamFrames(stream, func(frame string) bool {
 		frames = append(frames, frame)
 		return true
 	})
@@ -40,21 +41,27 @@ func scanStreamFrames(stream interface{ Read([]byte) (int, error) }) []string {
 // streamFrames 读取一条 SSE 流，每读到一帧就立刻回调。
 //
 // [参数] stream 上游流；emit 分片回调，返回 false 时停止读取。
-// [返回] 无。
+// [返回] error：上游流读取错误；流被正常终止或回调主动停止时为空。
 // 最近修改时间：2026-12-14 17:40:00；改动原因：新增逐帧回调，消除首帧缓冲。
+// 2026-12-14 17:35:00；改动原因：返回读取错误，截断流不再被当作成功。
 //
 // 这是修复首字延时（TTFT）的关键：旧实现先把整条上游流读完、
 // 再逐帧转发，宿主只能在全部生成结束后才拿到第一帧，
-// 于是 TTFT 与总耗时几乎相等（生产实测 191 条成功请求里
-// 191 条的 ttft/latency 比值 >= 0.993，p50 为 0.999）。
+// 于是 TTFT 与总耗时几乎相等（生产实测 225 条成功请求的
+// ttft/latency 比值 100% >= 0.97，p50 为 0.9987）。
 // 改为读到即回调后，上游吐第一帧就转发给客户端，首字延时回到真实值。
 //
 // 终止契约与 scanStreamFrames 一致：
 // event: done 与 data: [DONE] 都必须立即停止读取，
 // 否则会死等在 Keep-Alive 空闲连接上直到上游超时。
-func streamFrames(stream interface{ Read([]byte) (int, error) }, emit func(frame string) bool) {
+//
+// 返回值契约：上游流读取出错（连接被切断、超时、io.ErrUnexpectedEOF）
+// 必须原样返回，不能吞掉。吞掉的后果是「上游只吐了一半就断了」
+// 被记成一次成功请求：客户端拿到半截答案、用量面板记成成功、
+// 模型级冷却也不触发，下一轮继续打同一个已经坏掉的上游。
+func streamFrames(stream interface{ Read([]byte) (int, error) }, emit func(frame string) bool) error {
 	if emit == nil {
-		return
+		return nil
 	}
 	scanner := bufio.NewScanner(stream)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
@@ -80,7 +87,7 @@ func streamFrames(stream interface{ Read([]byte) (int, error) }, emit func(frame
 		}
 		if err := decodeStreamError(payload); err != nil {
 			if !emit(errorFrame(err)) {
-				return
+				return nil
 			}
 			continue
 		}
@@ -89,9 +96,12 @@ func streamFrames(stream interface{ Read([]byte) (int, error) }, emit func(frame
 			continue
 		}
 		if !emit("data: "+cleaned+"\n\n") {
-			return
+			return nil
 		}
 	}
+	// 扫描器出错说明上游流没有正常结束（连接被切断、超时或半截 EOF）。
+	// 这里必须把错误交回去，调用方才能把这次请求记成失败。
+	return scanner.Err()
 }
 
 // stripDataPrefix 去掉 SSE 的 data: 前缀。

@@ -51,13 +51,25 @@ func pumpStream(params pumpStreamParams) {
 	defer releaseUpstreamSession(upstream, sa, modelFromStreamBody(body))
 	// 逐帧转发：上游吐第一帧就推给宿主，不等整条流读完。
 	// 旧实现先收齐全部分片再转发，会把首字延时拖到与总耗时相同。
-	streamFrames(stream, func(chunk string) bool {
+	readErr := streamFrames(stream, func(chunk string) bool {
 		if err := streamEmit(streamID, []byte(chunk)); err != nil {
 			// 下游客户端已断开：停止读上游。
 			return false
 		}
 		return true
 	})
+	if readErr != nil {
+		// 上游流没读完就断了：这次请求是失败的，不能记成成功。
+		// 记成成功会让用量面板显示「成功」、不触发模型级冷却，
+		// 下一轮继续打同一个已经坏掉的上游。
+		logWarn("upstream stream read failed", map[string]any{
+			"error": truncate(readErr.Error(), 200),
+		})
+		recordExecutorOutcome(req, readErr)
+		streamEmitError(streamID, readErr.Error())
+		streamClose(streamID)
+		return
+	}
 	recordExecutorOutcome(req, nil)
 	streamClose(streamID)
 }

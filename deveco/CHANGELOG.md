@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.4.2 (2026-12-14)
+
+### Fix - 上游流中途断开被记成成功请求
+
+- **根因**：`deveco/stream_frames.go` 的 `streamFrames` 只看 `scanner.Scan()` 的返回值，
+  没有取 `scanner.Err()`。上游连接被切断时（生产实测
+  `write tcp ... use of closed network connection`，24 小时内多次出现），
+  扫描循环直接退出、函数返回 nil，于是 `pumpStream` 走
+  `recordExecutorOutcome(req, nil)` 把这次请求记成**成功**：
+  客户端拿到半截答案、用量面板记成功、模型级冷却也不触发，
+  下一轮继续打同一个已经坏掉的上游。
+- **修复**：`streamFrames` 改为返回 `error`，把 `scanner.Err()` 原样交回；
+  `pumpStream` 收到非 nil 错误时记为失败（`recordExecutorOutcome(req, readErr)`）、
+  给下游补一帧错误、并把该次请求计入模型级冷却。
+  `scanStreamFrames` 同步收集路径行为不变（读取错误按空结果处理）。
+- **回归测试**：新增 `TestStreamFramesReportsTruncatedStream`
+  （`truncatingReader` 先吐一帧正常内容再返回 `io.ErrUnexpectedEOF`）
+  与 `TestStreamFramesNormalCompletionReturnsNoError`
+  （读到 `[DONE]` 属于正常终止，不返回错误）。
+  已做反向验证：把 `return scanner.Err()` 退回 `return nil` 后，
+  `TestStreamFramesReportsTruncatedStream` 稳定失败。
+- **注释口径校正**：`stream_frames.go` 与 `stream_test.go` 原注释写的
+  「191 条成功请求 / 比值 >= 0.993」与实际生产口径不符，
+  已按实测改为「225 条成功请求 / 比值 100% >= 0.97，p50 = 0.9987」。
+
+### 上线实测（0.4.1 热重载后）
+
+- 0.4.1 于 2026-12-14 17:06:10（CST）经 `plugin-store install` 热重载生效：
+  `plugin hot reloaded plugin_id=deveco-provider active_version=0.4.1 retired_version=0.4.0`，
+  容器 `RestartCount=0` 未重启，生产落盘 `.so` 的 sha256 与 release zip 内 `.so` 完全一致。
+- **首字延时已回落**：上线后首条成功请求的 `ttft/latency` 比值 **0.7757**，
+  对比修复前 225 条样本的 p50 **0.9987**（100% >= 0.97）。
+  即首帧不再等到整段生成结束才送达。
+
 ## 0.4.1 (2026-12-14)
 
 ### Fix - 首字延时（TTFT）根因：流式首帧被缓冲到整段响应结束

@@ -172,8 +172,9 @@ func TestReadLimitedTruncates(t *testing.T) {
 
 // 逐帧回调与首帧时机契约（2026-12-14）。
 //
-// 判据：生产实测 191 条成功请求里 191 条的 ttft/latency 比值 >= 0.993，
-// 说明首帧被缓冲到上游流结束才发出。修复后首帧必须在上游流仍打开时送达。
+// 判据：生产实测 225 条成功请求的 ttft/latency 比值 100% >= 0.97
+// （p50 = 0.9987），说明首帧被缓冲到上游流结束才发出。
+// 修复后首帧必须在上游流仍打开时送达。
 
 // lineReader 每次 Read 返回一整行 SSE 帧，之后阻塞直到 release。
 //
@@ -227,7 +228,7 @@ func TestStreamFramesEmitsFirstFrameBeforeStreamEnds(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		streamFrames(reader, func(frame string) bool {
+		_ = streamFrames(reader, func(frame string) bool {
 			select {
 			case got <- frame:
 			default:
@@ -260,10 +261,12 @@ func TestStreamFramesStopsOnEmitFalse(t *testing.T) {
 	payload := "data: " + `{"choices":[{"delta":{"content":"a"}}]}` + "\n\n" +
 		"data: " + `{"choices":[{"delta":{"content":"b"}}]}` + "\n\n"
 	count := 0
-	streamFrames(strings.NewReader(payload), func(frame string) bool {
+	if err := streamFrames(strings.NewReader(payload), func(frame string) bool {
 		count++
 		return false
-	})
+	}); err != nil {
+		t.Fatalf("streamFrames returned %v, want nil (emit false is a normal stop)", err)
+	}
 	if count != 1 {
 		t.Fatalf("emitted %d frames, want 1 (emit false must stop reading)", count)
 	}
@@ -278,5 +281,59 @@ func TestScanStreamFramesStillCollectsAllFrames(t *testing.T) {
 	frames := scanStreamFrames(strings.NewReader(payload))
 	if len(frames) != 2 {
 		t.Fatalf("frames = %d, want 2", len(frames))
+	}
+}
+
+// truncatingReader 先吐出若干正常帧，再返回 io.ErrUnexpectedEOF，
+// 模拟上游连接被切断、只吐了一半就断开的形态。
+type truncatingReader struct {
+	payload []byte
+	off     int
+}
+
+// Read 实现 io.Reader：吐完 payload 后报意外 EOF。
+func (r *truncatingReader) Read(p []byte) (int, error) {
+	if r.off >= len(r.payload) {
+		return 0, io.ErrUnexpectedEOF
+	}
+	n := copy(p, r.payload[r.off:])
+	r.off += n
+	return n, nil
+}
+
+// TestStreamFramesReportsTruncatedStream 验证上游流中途断开必须返回错误。
+//
+// 判据：生产实测华为网关会主动切断慢请求的连接
+// （write tcp ... use of closed network connection，24 小时内多次）。
+// 若这个错误被吞掉，这次请求会被记成成功：客户端拿到半截答案、
+// 用量面板记成功、模型级冷却也不触发。
+func TestStreamFramesReportsTruncatedStream(t *testing.T) {
+	payload := "data: " + `{"choices":[{"delta":{"content":"partial"}}]}` + "\n\n"
+	reader := &truncatingReader{payload: []byte(payload)}
+	emitted := 0
+	err := streamFrames(reader, func(frame string) bool {
+		emitted++
+		return true
+	})
+	if err == nil {
+		t.Fatal("streamFrames returned nil error for a truncated upstream stream")
+	}
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("error = %v, want io.ErrUnexpectedEOF", err)
+	}
+	if emitted != 1 {
+		t.Fatalf("emitted %d frames, want 1 (partial output must still be forwarded)", emitted)
+	}
+}
+
+// TestStreamFramesNormalCompletionReturnsNoError 验证正常结束不返回错误。
+// 读到 [DONE] 属于正常终止，必须与「流被切断」区分开。
+func TestStreamFramesNormalCompletionReturnsNoError(t *testing.T) {
+	payload := "data: " + `{"choices":[{"delta":{"content":"a"}}]}` + "\n\n" +
+		"data: [DONE]\n\n"
+	if err := streamFrames(strings.NewReader(payload), func(frame string) bool {
+		return true
+	}); err != nil {
+		t.Fatalf("streamFrames returned %v, want nil for a normally terminated stream", err)
 	}
 }
