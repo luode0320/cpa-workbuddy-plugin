@@ -221,12 +221,24 @@ func forwardUpstreamStream(authID string, prepared preparedUpstreamCall, httpStr
 		}
 	}
 
-	commitUsage(authID, prepared.baseModel, usageSample)
-
+	// Close the downstream stream first, then record usage.
+	//
+	// The order matters. The client treats the terminal frame as the end of
+	// the response and closes its side immediately, so any work between the
+	// last frame and the close opens a window in which the next emit hits an
+	// already-closed downstream stream. That surfaces as
+	// "downstream stream closed", which the host records as a failed request
+	// with HTTP 499, even though the client already received a complete
+	// answer. Persisting usage can take tens of milliseconds (the snapshot
+	// file holds every recent event), so doing it before the close turned
+	// that window into a systematic false failure. Closing first keeps the
+	// window at zero; the usage write happens after the client is done.
 	_, _ = callHost(pluginabi.MethodHostStreamClose, rpcStreamCloseRequest{
 		StreamID: pluginStreamID,
 		Error:    streamErr,
 	})
+
+	commitUsage(authID, prepared.baseModel, usageSample)
 }
 
 // terminateFrame guarantees an SSE frame ends with exactly one blank-line
