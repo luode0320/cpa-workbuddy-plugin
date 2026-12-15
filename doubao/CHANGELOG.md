@@ -1,3 +1,31 @@
+## 1.5.5 (2026-12-15)
+
+### 修复
+
+- **超长历史被固定头尾硬切导致「答非所问 / 胡言乱语」**：1.5.4 的 `clampPrompt` 只保留头部 65,536 字符 + 省略标记 + 尾部，真实 agent 会话每轮 296k–355k 字符几乎必然触发，中段整段历史被删掉，模型看不到中间轮次的工具返回与事实，于是回答「我无法回答这个问题。」或凭空编造。现在改为消息级预算裁剪：未超限时输出与之前逐字节一致；超限时按以下顺序处理，仍压不回 262,144 以内才由 `clampPrompt` 兜底：
+  - 系统指令段独立控长，最多保留 65,536 字符（自身超长时在该段内保留首尾并留标记）；
+  - 每条工具返回单独瘦身到 4,000 字符（保留首尾与省略标记），先保住每一轮「调用 + 返回」的骨架；
+  - 仍超限时按「助手调用 + 连续工具返回」整组从最旧开始丢弃，保留连续尾部轮次与最新消息；
+  - 丢弃较早消息后在对话记录开头写入省略条数与字符数，并追加「只能依据上面可见的内容作答、不要编造或假设未显示的历史」约束；
+  - 调用方随后追加的视频参数要求、工具规则与纠正重试指令计入预留预算，不会被兜底裁剪从末尾截掉。
+- **裁剪可观测**：消息级裁剪触发时输出日志 `[doubao] prompt trimmed to budget: X chars -> Y chars (dropped N turns, M chars)`，可与兜底裁剪日志 `prompt over upstream limit` 区分。
+
+### 涉及文件
+
+- 修改：`doubao/prompt_limit.go`（新增 `promptSystemMaxChars`、`toolReturnCharLimit`、`promptOmitConstraint`、`clipMiddle`）、`doubao/convert.go`（`buildPromptWithReserve`、`renderPrompt`、`renderPromptWithOmit`、`trimPromptMessages` 等消息级裁剪）、`doubao/executor.go`、`doubao/executor_stream.go`（尾部固定段预算预留）、`doubao/VERSION`、`doubao/main.go`
+- 新增：`doubao/prompt_budget_test.go`
+
+### 验证
+
+- 新增 6 个用例：中段截断边界（含 emoji 与极小 limit）、超限时先把工具返回瘦身并保留第 100 轮中段事实、瘦身后仍超限从最旧整组丢弃并保留连续尾部、单条超长工具返回只截断自身、system 自身超长只截断 system 段、尾部工具规则与纠正指令完整保留且总长不超上限。
+- `go vet ./...` 无输出；`go test -count=1 ./...` ok 124.798s；`go test -race -count=1 ./...` ok 159.309s。
+
+### 已知限制
+
+- 被省略的更早轮次对模型不可见，靠显式省略标记与约束句提示模型不要编造；系统指令上限 65,536 字符覆盖常见会话（实测 64,057），更长 system 会截断其中间。
+- 单条工具返回在超限请求里瘦身到 4,000 字符，超长输出中段细节不可见；未超限的请求不触发任何瘦身。
+
+
 ## 1.5.4 (2026-12-15)
 
 ### 修复

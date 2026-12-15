@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
+	"unicode/utf8"
 )
 
 // 本文件实现 OpenAI 请求与响应格式的互转。
@@ -102,14 +104,36 @@ func (m *chatMessage) toolCallsText() string {
 	return strings.Join(out, "\n")
 }
 
-// buildPrompt 把 OpenAI 消息列表折叠成一段上游提示词。
+// promptTurn 是折叠后对话记录里的一条发言。
+type promptTurn struct {
+	// role 是渲染前缀：assistant 写「助手：」，其余写「用户：」。
+	role string
+	// text 是发言正文（工具返回已带「工具返回：」前缀）。
+	text string
+	// tool 表示这条来自 role=tool 的工具返回，裁剪时优先瘦身。
+	tool bool
+}
+
+// buildPrompt 把 OpenAI 消息列表折叠成一段上游提示词（不预留追加段预算）。
 //
 // 单条用户消息是最常见形态，直接原样返回，不做任何包装；存在 system 或多轮
-// 历史时才加标注，让模型仍能分辨谁说了什么。
+// 历史时才加标注，让模型仍能分辨谁说了什么。长度超过上游上限时按消息边界裁剪。
 // [参数] raw: OpenAI messages 数组。
 // [返回] 提示词与错误。
-// 最近修改时间：2026-12-15 00:20:00；改动原因：助手工具调用记录不再丢弃，避免多轮重复调用工具。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：超长提示词改为按消息边界裁剪，避免固定头尾硬切删掉中段历史。
 func buildPrompt(raw json.RawMessage) (string, error) {
+	return buildPromptWithReserve(raw, 0)
+}
+
+// buildPromptWithReserve 折叠提示词，并为调用方后续追加的固定段预留字符预算。
+//
+// 上游 /chat/completion 对 text_block.text 的字符硬上限是 promptCharLimit；
+// 调用方会在本函数返回值末尾继续拼接工具规则、视频参数要求与纠正重试指令，
+// 因此预留给它们 reserve 个字符，保证拼接后的完整提示词仍不超过上限。
+// [参数] raw: OpenAI messages 数组；reserve: 后续追加段的字符数预留。
+// [返回] 不超过 promptCharLimit-reserve 个字符的提示词与错误。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：新增，把工具规则等尾部固定段纳入超长裁剪预算。
+func buildPromptWithReserve(raw json.RawMessage, reserve int) (string, error) {
 	if len(raw) == 0 {
 		return "", nil
 	}
@@ -119,9 +143,7 @@ func buildPrompt(raw json.RawMessage) (string, error) {
 	}
 
 	var system []string
-	type turn struct{ role, text string }
-	var turns []turn
-
+	var turns []promptTurn
 	for _, m := range msgs {
 		// 1. 正文与工具调用分别取：助手发起调用的那条消息本身没有正文。
 		text := strings.TrimSpace(m.text())
@@ -144,21 +166,50 @@ func buildPrompt(raw json.RawMessage) (string, error) {
 					merged = merged + "\n" + calls
 				}
 			}
-			turns = append(turns, turn{"assistant", merged})
+			turns = append(turns, promptTurn{role: "assistant", text: merged})
 		case "tool":
 			// 上游没有工具协议，工具输出只能作为上下文文本呈现。
 			if text != "" {
-				turns = append(turns, turn{"user", "工具返回：\n" + text})
+				turns = append(turns, promptTurn{role: "user", text: "工具返回：\n" + text, tool: true})
 			}
 		default:
 			if text != "" {
-				turns = append(turns, turn{"user", text})
+				turns = append(turns, promptTurn{role: "user", text: text})
 			}
 		}
 	}
 
-	if len(system) == 0 && len(turns) == 1 && turns[0].role == "user" {
-		return turns[0].text, nil
+	// 3. 先按既有格式渲染完整提示词；未超预算时原样返回，行为与历史版本一致。
+	full := renderPrompt(system, turns)
+	budget := promptCharLimit - reserve
+	if budget <= 0 {
+		// 预留段本身已超上限属极端配置，仍以总上限裁剪，最终由 clampPrompt 兜底。
+		budget = promptCharLimit
+	}
+	if utf8.RuneCountInString(full) <= budget {
+		return full, nil
+	}
+	return trimPromptMessages(system, turns, full, budget), nil
+}
+
+// renderPrompt 按既有格式渲染系统指令与对话记录（无省略标记）。
+// [参数] system: 系统指令段列表；turns: 对话发言列表。
+// [返回] 折叠后的提示词。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：从 buildPrompt 抽出，供裁剪前后的渲染共用。
+func renderPrompt(system []string, turns []promptTurn) string {
+	return renderPromptWithOmit(system, turns, 0, 0)
+}
+
+// renderPromptWithOmit 渲染系统指令与对话记录，可在对话记录开头插入历史省略标记。
+//
+// 单条用户消息且无系统指令时直接返回原文（不包装），与原 buildPrompt 语义一致。
+// [参数] system: 系统指令段列表；turns: 保留的对话发言；omittedTurns: 被省略的较早消息条数；
+// omittedChars: 被省略消息的字符数。
+// [返回] 折叠后的提示词。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：新增，裁剪后需要显式标出被省略的较早消息。
+func renderPromptWithOmit(system []string, turns []promptTurn, omittedTurns, omittedChars int) string {
+	if omittedTurns == 0 && len(system) == 0 && len(turns) == 1 && turns[0].role == "user" {
+		return turns[0].text
 	}
 
 	var b strings.Builder
@@ -167,8 +218,12 @@ func buildPrompt(raw json.RawMessage) (string, error) {
 		b.WriteString(strings.Join(system, "\n\n"))
 		b.WriteString("\n\n")
 	}
-	if len(turns) > 1 || len(system) > 0 {
+	if len(turns) > 1 || len(system) > 0 || omittedTurns > 0 {
 		b.WriteString("【对话记录】\n")
+		if omittedTurns > 0 {
+			b.WriteString(fmt.Sprintf("…[上下文过长，已省略最早 %d 条对话消息（约 %d 字符）]…\n", omittedTurns, omittedChars))
+			b.WriteString(promptOmitConstraint)
+		}
 	}
 	for _, t := range turns {
 		if t.role == "assistant" {
@@ -182,9 +237,221 @@ func buildPrompt(raw json.RawMessage) (string, error) {
 
 	out := strings.TrimSpace(b.String())
 	if out == "" && len(turns) > 0 {
-		return turns[len(turns)-1].text, nil
+		return turns[len(turns)-1].text
 	}
-	return out, nil
+	return out
+}
+
+// promptUnit 是裁剪时可整体丢弃的一组消息：助手工具调用与其后的工具返回成组。
+type promptUnit []promptTurn
+
+// promptTurnPrefixLen 是「用户：」或「助手：」前缀的字符数。
+const promptTurnPrefixLen = 3
+
+// promptTurnChars 返回一条发言渲染后的字符数（前缀 + 正文 + 换行）。
+// [参数] t: 对话发言。
+// [返回] 渲染字符数。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：新增，预算累计需要按渲染长度计算。
+func promptTurnChars(t promptTurn) int {
+	return promptTurnPrefixLen + utf8.RuneCountInString(t.text) + 1
+}
+
+// promptTotalChars 统计一组发言的正文总字符数。
+// [参数] turns: 对话发言列表。
+// [返回] 正文字符数之和。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：新增，用于统计省略标记中的约数。
+func promptTotalChars(turns []promptTurn) int {
+	total := 0
+	for _, t := range turns {
+		total += utf8.RuneCountInString(t.text)
+	}
+	return total
+}
+
+// groupPromptUnits 把发言划分成可整组丢弃的单位。
+//
+// 助手调用与其后的连续工具返回视为一组：只丢调用记录或只丢返回都会让模型误解上下文。
+// 其余发言（用户消息、无工具跟随的助手正文、孤立工具返回）各自成组。
+// [参数] turns: 对话发言列表。
+// [返回] 按时间顺序排列的分组。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：新增，按消息边界从最旧整组开始丢弃。
+func groupPromptUnits(turns []promptTurn) []promptUnit {
+	var units []promptUnit
+	for i := 0; i < len(turns); {
+		unit := promptUnit{turns[i]}
+		i++
+		if unit[0].role == "assistant" {
+			for i < len(turns) && turns[i].tool {
+				unit = append(unit, turns[i])
+				i++
+			}
+		}
+		units = append(units, unit)
+	}
+	return units
+}
+
+// promptUnitChars 返回一个分组渲染后的字符数。
+// [参数] unit: 消息分组。
+// [返回] 渲染字符数。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：新增，丢弃循环按渲染长度累计预算。
+func promptUnitChars(unit promptUnit) int {
+	total := 0
+	for _, t := range unit {
+		total += promptTurnChars(t)
+	}
+	return total
+}
+
+// flattenPromptUnits 把分组列表按顺序展开回发言列表。
+// [参数] units: 消息分组列表。
+// [返回] 发言列表。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：新增，渲染前合并保留分组。
+func flattenPromptUnits(units []promptUnit) []promptTurn {
+	var turns []promptTurn
+	for _, unit := range units {
+		turns = append(turns, unit...)
+	}
+	return turns
+}
+
+// promptOverheadLen 返回系统指令段与对话记录标题的固定字符开销。
+// [参数] hasSystem: 是否存在系统指令段；system: 系统指令段列表。
+// [返回] 固定开销字符数。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：新增，裁剪预算需要扣除对话记录之外的固定包装。
+func promptOverheadLen(hasSystem bool, system []string) int {
+	overhead := utf8.RuneCountInString("【对话记录】\n")
+	if hasSystem {
+		overhead += utf8.RuneCountInString("【系统指令】\n")
+		overhead += utf8.RuneCountInString(strings.Join(system, "\n\n"))
+		overhead += utf8.RuneCountInString("\n\n")
+	}
+	return overhead
+}
+
+// promptOmitReserveLen 返回省略标记与约束句的字符开销。
+// [参数] turnCount: 省略消息条数；charCount: 省略字符数。
+// [返回] 开销字符数。
+// 最近修改时间：2026-12-15 23:00:00；改动原因：新增，裁剪时需要为显式省略文案预留空间。
+func promptOmitReserveLen(turnCount, charCount int) int {
+	line := fmt.Sprintf("…[上下文过长，已省略最早 %d 条对话消息（约 %d 字符）]…\n", turnCount, charCount)
+	return utf8.RuneCountInString(line) + utf8.RuneCountInString(promptOmitConstraint)
+}
+
+// logPromptTrim 打印消息级裁剪日志，便于生产观测触发频率与省略量。
+// [参数] before: 裁剪前字符数；out: 裁剪结果；omittedTurns: 丢弃的消息条数；omittedChars: 丢弃的字符数。
+// [返回] 无。
+// 最近修改时间：2026-12-15 23:00:00；改动原因：新增，对照真实流量确认裁剪行为。
+func logPromptTrim(before int, out string, omittedTurns, omittedChars int) {
+	log.Printf("[doubao] prompt trimmed to budget: %d chars -> %d chars (dropped %d turns, %d chars)",
+		before, utf8.RuneCountInString(out), omittedTurns, omittedChars)
+}
+
+// trimPromptMessages 在总字符超预算时按消息边界裁剪提示词。
+//
+// 策略优先级：系统指令独立控长 → 工具返回逐条瘦身 → 从最旧整组消息丢弃 →
+// 最新一组仍超时再缩其内部较早发言或截断最后一条自身；全程不把一条普通消息拦腰切断。
+// [参数] system: 系统指令段列表；turns: 对话发言列表；full: 裁剪前的完整渲染结果；budget: 字符预算。
+// [返回] 不超过 budget 个字符的提示词。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：新增，替代固定头尾硬切的中段裁剪。
+func trimPromptMessages(system []string, turns []promptTurn, full string, budget int) string {
+	origLen := utf8.RuneCountInString(full)
+
+	// 1. 系统指令段独立控长：优先完整保留，自身超上限时才在段内截断并留标记。
+	sysText := strings.Join(system, "\n\n")
+	sysCap := promptSystemMaxChars
+	if half := budget / 2; sysCap > half {
+		sysCap = half
+	}
+	if sysCap > 0 && utf8.RuneCountInString(sysText) > sysCap {
+		sysText = clipMiddle(sysText, sysCap, "\n…[系统指令过长，已省略中间 %d 字符]…\n")
+	}
+	var sysParts []string
+	if sysText != "" {
+		sysParts = []string{sysText}
+	}
+
+	// 2. 单条用户消息（含单条工具返回）无系统指令包装，只能截断这一条自身。
+	if len(sysParts) == 0 && len(turns) == 1 && turns[0].role == "user" {
+		out := clipMiddle(turns[0].text, budget, "\n…[上下文过长，已省略中间 %d 字符]…\n")
+		logPromptTrim(origLen, out, 0, 0)
+		return out
+	}
+
+	// 3. 工具返回逐条瘦身，保留全部轮次的调用与返回骨架。
+	trimmed := make([]promptTurn, len(turns))
+	copy(trimmed, turns)
+	for i := range trimmed {
+		if !trimmed[i].tool {
+			continue
+		}
+		if utf8.RuneCountInString(trimmed[i].text) > toolReturnCharLimit {
+			trimmed[i].text = clipMiddle(trimmed[i].text, toolReturnCharLimit, "\n…[工具返回过长，已省略中间 %d 字符]…\n")
+		}
+	}
+	if fitted := renderPromptWithOmit(sysParts, trimmed, 0, 0); utf8.RuneCountInString(fitted) <= budget {
+		logPromptTrim(origLen, fitted, 0, 0)
+		return fitted
+	}
+
+	// 4. 仍超限：按组从最旧开始丢弃，始终保留最后一组。
+	units := groupPromptUnits(trimmed)
+	if len(units) == 0 {
+		out := renderPromptWithOmit(sysParts, nil, 0, 0)
+		if utf8.RuneCountInString(out) > budget {
+			out = clipMiddle(out, budget, "\n…[上下文过长，已省略中间 %d 字符]…\n")
+		}
+		logPromptTrim(origLen, out, 0, 0)
+		return out
+	}
+	overhead := promptOverheadLen(len(sysParts) > 0, sysParts)
+	avail := budget - overhead - promptOmitReserveLen(len(trimmed), promptTotalChars(trimmed))
+	kept := len(units)
+	used := 0
+	for i := len(units) - 1; i >= 0; i-- {
+		size := promptUnitChars(units[i])
+		if i < len(units)-1 && used+size > avail {
+			break
+		}
+		used += size
+		kept = i
+	}
+	omittedTurns, omittedChars := 0, 0
+	for i := 0; i < kept; i++ {
+		omittedTurns += len(units[i])
+		omittedChars += promptTotalChars(units[i])
+	}
+	keptTurns := flattenPromptUnits(units[kept:])
+	out := renderPromptWithOmit(sysParts, keptTurns, omittedTurns, omittedChars)
+
+	// 5. 最新一组自身仍超预算：从该组最旧的发言开始继续丢弃。
+	for utf8.RuneCountInString(out) > budget && len(keptTurns) > 1 {
+		omittedTurns++
+		omittedChars += utf8.RuneCountInString(keptTurns[0].text)
+		keptTurns = keptTurns[1:]
+		out = renderPromptWithOmit(sysParts, keptTurns, omittedTurns, omittedChars)
+	}
+	// 6. 只剩最后一条仍超预算时只截断该条正文。
+	if utf8.RuneCountInString(out) > budget && len(keptTurns) == 1 {
+		overheadNow := promptOverheadLen(len(sysParts) > 0, sysParts)
+		if omittedTurns > 0 {
+			overheadNow += promptOmitReserveLen(omittedTurns, omittedChars)
+		}
+		limit := budget - overheadNow - promptTurnPrefixLen - 1
+		if limit < 0 {
+			limit = 0
+		}
+		last := keptTurns[0]
+		last.text = clipMiddle(last.text, limit, "\n…[内容过长，已省略中间 %d 字符]…\n")
+		keptTurns = []promptTurn{last}
+		out = renderPromptWithOmit(sysParts, keptTurns, omittedTurns, omittedChars)
+	}
+	// 7. 极端兜底：数字位数等导致仍越界时直接截到预算以内。
+	if utf8.RuneCountInString(out) > budget {
+		out = clipMiddle(out, budget, "\n…[上下文过长，已省略中间 %d 字符]…\n")
+	}
+	logPromptTrim(origLen, out, omittedTurns, omittedChars)
+	return out
 }
 
 // buildChatCompletion 构造非流式的 OpenAI 响应对象。

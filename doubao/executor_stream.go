@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
@@ -21,14 +22,6 @@ func executorExecuteStream(raw []byte) ([]byte, error) {
 		return nil, errDecode
 	}
 	streamID := streamIDOf(raw, req)
-	prompt, errPrompt := buildPrompt(chat.Messages)
-	if errPrompt != nil {
-		return nil, errPrompt
-	}
-	if strings.TrimSpace(prompt) == "" {
-		return nil, fmt.Errorf("请求中没有可发送的文本内容")
-	}
-
 	mode, errMode := resolveGenerationMode(chat.Model)
 	if errMode != nil {
 		return nil, errMode
@@ -38,11 +31,26 @@ func executorExecuteStream(raw []byte) ([]byte, error) {
 	mode = applyHostEffort(mode, chat.openaiBody)
 
 	params := normalizeVideoParams(chat.VideoDuration, chat.VideoResolution, chat.VideoRatio)
-	prompt = appendVideoParamHint(prompt, mode, params)
 
 	// 工具协议与视频参数并列注入：只有文本形态会真正带上工具。
 	toolSpecs := toolSpecsForRequest(chat, mode)
-	prompt += toolPromptSection(toolSpecs)
+	toolSection := toolPromptSection(toolSpecs)
+
+	// 先算出折叠后要追加的固定段长度（视频参数要求、工具规则、重试纠正指令），
+	// 让消息级裁剪把它们计入预算，保证追加后的完整提示词不超过上游字符上限。
+	reserve := utf8.RuneCountInString(appendVideoParamHint("", mode, params)) +
+		utf8.RuneCountInString(toolSection) +
+		utf8.RuneCountInString(toolRetryHint)
+
+	prompt, errPrompt := buildPromptWithReserve(chat.Messages, reserve)
+	if errPrompt != nil {
+		return nil, errPrompt
+	}
+	if strings.TrimSpace(prompt) == "" {
+		return nil, fmt.Errorf("请求中没有可发送的文本内容")
+	}
+	prompt = appendVideoParamHint(prompt, mode, params)
+	prompt += toolSection
 
 	// 同步收集模式：宿主未提供 stream_id 时一次性返回全部帧。
 	run := streamRunParams{

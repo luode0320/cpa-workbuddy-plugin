@@ -27,6 +27,79 @@ func promptOmitMarker(omitted int) string {
 	return fmt.Sprintf("\n…[上下文过长，已省略中间 %d 字符]…\n", omitted)
 }
 
+// promptSystemMaxChars 是消息级裁剪时系统指令段保留的字符上限。
+//
+// 取 65,536（64K）覆盖常见会话的系统提示词（实测本机会话系统提示 64,057 字符）；
+// 系统指令自身超过上限时只截断该段并留标记，不再让整段固定保留挤占对话历史预算。
+const promptSystemMaxChars = 65536
+
+// toolReturnCharLimit 是消息级裁剪时单条工具返回保留的字符上限。
+//
+// 多轮工具历史超限时先逐条保留首尾（各约一半）并带省略标记，使每一轮的调用与返回
+// 骨架都还在，避免整条工具结果被丢掉导致模型看不到关键事实。
+const toolReturnCharLimit = 4000
+
+// promptOmitConstraint 是丢弃较早对话后追加的约束句，防止模型对不可见历史编造。
+const promptOmitConstraint = "（注意：更早的对话已被省略，只能依据上面可见的内容作答；不要编造或假设未显示的历史。）\n"
+
+// clipMiddle 按字符数上限保留文本首尾，中间替换为省略标记。
+//
+// 裁剪以 Unicode 字符（rune）为单位，保证结果合法 UTF-8 且不超过 limit；
+// markerFormat 需含一个 %d 占位符，填入被省略的字符数；预算连标记都放不下时
+// 退化为只保留首部，任何情况下返回值都不超过 limit 个字符。
+// [参数] text: 原文；limit: 返回文本的最大字符数；markerFormat: 省略标记格式。
+// [返回] 裁剪后的文本。
+// 最近修改时间：2026-12-15 22:20:00；改动原因：新增，消息级裁剪与单条瘦身共用的中段截断辅助。
+func clipMiddle(text string, limit int, markerFormat string) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	if limit <= 0 {
+		return ""
+	}
+	// 1. 迭代求不动点：avail = limit - len(marker)，省略数依赖 avail 的位数。
+	avail := limit
+	for i := 0; i < 4; i++ {
+		omitted := len(runes) - avail
+		if omitted < 0 {
+			omitted = 0
+		}
+		next := limit - len([]rune(fmt.Sprintf(markerFormat, omitted)))
+		if next < 0 {
+			return string(runes[:limit])
+		}
+		if next == avail {
+			break
+		}
+		avail = next
+	}
+	omitted := len(runes) - avail
+	marker := fmt.Sprintf(markerFormat, omitted)
+	// 2. 位数变化导致最后一次仍偏长时按差量回收，确保总长不超过上限。
+	if over := len([]rune(marker)) + avail - limit; over > 0 {
+		avail -= over
+		if avail < 0 {
+			return string(runes[:limit])
+		}
+		omitted = len(runes) - avail
+		marker = fmt.Sprintf(markerFormat, omitted)
+		if rest := limit - len([]rune(marker)); rest < avail {
+			avail = rest
+			if avail < 0 {
+				return string(runes[:limit])
+			}
+		}
+	}
+	head := avail / 2
+	tail := avail - head
+	out := string(runes[:head]) + marker + string(runes[len(runes)-tail:])
+	if rs := []rune(out); len(rs) > limit {
+		return string(rs[:limit])
+	}
+	return out
+}
+
 // clampPrompt 把超过上游上限的提示词裁到 promptCharLimit 以内。
 //
 // 超限时保留头部（系统指令）与尾部（最近对话），中段替换为一行省略标记；
