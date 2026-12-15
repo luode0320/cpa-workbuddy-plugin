@@ -318,10 +318,15 @@ func toolBlockBodyEnd(text string, bodyStart int) (int, int, bool) {
 	jsonEnd := bodyStart + valueLen
 	cursor := jsonEnd
 	cursor += leadingSpaceLen(text[cursor:])
-	if !strings.HasPrefix(text[cursor:], toolFenceMarker) {
-		return 0, 0, false
+	if strings.HasPrefix(text[cursor:], toolFenceMarker) {
+		return jsonEnd, cursor + len(toolFenceMarker), true
 	}
-	return jsonEnd, cursor + len(toolFenceMarker), true
+	// 模型偶发漏写结尾围栏（生产实测：整块只有开围栏与完整 JSON，JSON 之后直接到末尾）。
+	// 只要 JSON 之后只剩空白就按未闭合调用块接受，否则整段漏成正文、客户端收不到工具调用。
+	if cursor >= len(text) {
+		return jsonEnd, len(text), true
+	}
+	return 0, 0, false
 }
 
 // jsonValueLen 返回开头那个 JSON 值占用的字节数。
@@ -332,9 +337,127 @@ func jsonValueLen(raw string) int {
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	var value json.RawMessage
 	if errDecode := decoder.Decode(&value); errDecode != nil {
-		return 0
+		// 模型偶发在 JSON 字符串里写非法转义（生产实测：grep 正则里的 \.），
+		// 严格解码失败时改用括号平衡做宽松边界扫描，参数转义修复交给 decodeToolCall。
+		return looseJSONValueLen(raw)
 	}
 	return int(decoder.InputOffset())
+}
+
+// looseJSONValueLen 按结构边界宽松量出开头一个 JSON 值占用的字节数。
+//
+// 只接受对象与数组：工具调用参数是对象，避免把普通散文里的引号或括号当成 JSON。
+// 字符串内的反斜杠一律连同后一字节跳过，因此非法转义（如 \.）不影响括号匹配。
+// [参数] raw: 待量文本。
+// [返回] 字节数；不是对象/数组或括号不闭合时返回 0。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：新增，模型非法转义时兜底量 JSON 边界。
+func looseJSONValueLen(raw string) int {
+	start := leadingSpaceLen(raw)
+	if start >= len(raw) || (raw[start] != '{' && raw[start] != '[') {
+		return 0
+	}
+	depth := 0
+	inString := false
+	escaped := false
+	for i := start; i < len(raw); i++ {
+		c := raw[i]
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return 0
+}
+
+// repairJSONStringEscapes 修复 JSON 字符串里的非法反斜杠转义。
+//
+// 把不在 JSON 合法转义集合内的「反斜杠+字符」补成双反斜杠，其余内容原样保留；
+// 只在严格 json.Unmarshal 失败时走这条兜底，不影响合法 JSON。
+// [参数] body: 待修复的 JSON 原文。
+// [返回] 修复后的文本；无法改动时原样返回。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：新增，模型把正则反斜杠写成单反斜杠时仍能解析调用。
+func repairJSONStringEscapes(body string) string {
+	var b strings.Builder
+	b.Grow(len(body) + 16)
+	inString := false
+	for i := 0; i < len(body); i++ {
+		c := body[i]
+		if !inString {
+			if c == '"' {
+				inString = true
+			}
+			b.WriteByte(c)
+			continue
+		}
+		if c == '"' {
+			inString = false
+			b.WriteByte(c)
+			continue
+		}
+		if c != '\\' {
+			b.WriteByte(c)
+			continue
+		}
+		if i+1 >= len(body) {
+			b.WriteByte(c)
+			continue
+		}
+		next := body[i+1]
+		if strings.IndexByte(`"\/bfnrt`, next) >= 0 {
+			b.WriteByte(c)
+			b.WriteByte(next)
+			i++
+			continue
+		}
+		if next == 'u' && i+5 < len(body) && isHex4(body[i+2:i+6]) {
+			b.WriteString(body[i : i+6])
+			i += 5
+			continue
+		}
+		b.WriteString(`\\`)
+		b.WriteByte(next)
+		i++
+	}
+	return b.String()
+}
+
+// isHex4 判断 4 个字符是否都是十六进制数字。
+// [参数] s: 待判定文本。
+// [返回] 是否合法的 \u 转义载荷。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：新增，修复转义时校验 \u 载荷。
+func isHex4(s string) bool {
+	if len(s) != 4 {
+		return false
+	}
+	for i := 0; i < 4; i++ {
+		c := s[i]
+		if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // leadingSpaceLen 返回开头连续空白与换行的字节数。
@@ -353,7 +476,11 @@ func leadingSpaceLen(raw string) int {
 func decodeToolCall(body string) (toolCall, bool) {
 	var envelope toolCallEnvelope
 	if errUnmarshal := json.Unmarshal([]byte(body), &envelope); errUnmarshal != nil {
-		return toolCall{}, false
+		// 严格解码失败时尝试修复字符串内非法转义（如 \.），修不动仍判无效。
+		repaired := repairJSONStringEscapes(body)
+		if repaired == body || json.Unmarshal([]byte(repaired), &envelope) != nil {
+			return toolCall{}, false
+		}
 	}
 	name := strings.TrimSpace(envelope.Name)
 	if name == "" {

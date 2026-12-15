@@ -384,3 +384,79 @@ func TestToolPromptSectionBansNativeTools(t *testing.T) {
 		}
 	}
 }
+
+// TestParseToolCallsMissingClosingFence 覆盖生产实测形态：模型漏写结尾围栏。
+// 整块只有开围栏与完整 JSON，JSON 之后直接到文本末尾，也必须翻成工具调用。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：新增，未闭合调用块容错回归。
+func TestParseToolCallsMissingClosingFence(t *testing.T) {
+	text := "```tool_call\n" + `{"name": "run_code", "arguments": {"code": "return 1;", "timeout_ms": 360000}}`
+	calls, rest := parseToolCalls(text)
+	if len(calls) != 1 || calls[0].Name != "run_code" {
+		t.Fatalf("未闭合调用块应解析出 1 个调用，实际 %+v", calls)
+	}
+	if !strings.Contains(string(calls[0].Arguments), "timeout_ms") {
+		t.Fatalf("参数丢失：%s", string(calls[0].Arguments))
+	}
+	if rest != "" {
+		t.Fatalf("纯调用块不应留下正文，实际 %q", rest)
+	}
+}
+
+// TestToolStreamFilterMissingClosingFence 确认流式分片遇到未闭合调用块同样收编成调用。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：新增，流式路径未闭合块回归。
+func TestToolStreamFilterMissingClosingFence(t *testing.T) {
+	filter := newToolStreamFilter(true)
+	if out := filter.push("```tool_call\n{\"name\":\"run_code\""); out != "" {
+		t.Fatalf("调用块内容不应下发，实际 %q", out)
+	}
+	if out := filter.push(`,"arguments":{"code":"x"}}`); out != "" {
+		t.Fatalf("调用块内容不应下发，实际 %q", out)
+	}
+	rest, calls := filter.finish()
+	if len(calls) != 1 || calls[0].Name != "run_code" {
+		t.Fatalf("未闭合调用块未解析出调用：%+v", calls)
+	}
+	if rest != "" {
+		t.Fatalf("不应留下正文，实际 %q", rest)
+	}
+}
+
+// TestParseToolCallsRepairsInvalidEscape 覆盖生产实测：JSON 字符串里的正则反斜杠被写成单反斜杠。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：新增，非法转义容错回归。
+func TestParseToolCallsRepairsInvalidEscape(t *testing.T) {
+	text := "```tool_call\n" + `{"name": "run_code", "arguments": {"code": "grep -E \"active_version=1\.5\.5\""}}` + "\n```"
+	calls, rest := parseToolCalls(text)
+	if len(calls) != 1 || calls[0].Name != "run_code" {
+		t.Fatalf("非法转义应被修复后解析出调用，实际 %+v", calls)
+	}
+	var args map[string]any
+	if errUnmarshal := json.Unmarshal(calls[0].Arguments, &args); errUnmarshal != nil {
+		t.Fatalf("修复后参数仍不是合法 JSON：%v", errUnmarshal)
+	}
+	if code, _ := args["code"].(string); !strings.Contains(code, `1\.5\.5`) {
+		t.Fatalf("修复后参数内容丢失：%q", code)
+	}
+	if rest != "" {
+		t.Fatalf("不应留下正文，实际 %q", rest)
+	}
+}
+
+// TestParseToolCallsUnclosedNonCallFenceIgnored 确认未闭合的普通代码块不会被误判成调用。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：新增，防止容错把普通代码块吞成调用。
+func TestParseToolCallsUnclosedNonCallFenceIgnored(t *testing.T) {
+	text := "```go\nx := 1\n"
+	calls, rest := parseToolCalls(text)
+	if len(calls) != 0 || rest != text {
+		t.Fatalf("普通未闭合代码块应原样保留，实际 calls=%+v rest=%q", calls, rest)
+	}
+}
+
+// TestParseToolCallsUnclosedBlockWithTrailingTextKept 确认 JSON 后还有正文时不猜调用。
+// 最近修改时间：2026-12-15 23:05:00；改动原因：新增，保守边界回归。
+func TestParseToolCallsUnclosedBlockWithTrailingTextKept(t *testing.T) {
+	text := "```tool_call\n" + `{"name": "run_code", "arguments": {"code": "x"}}` + "\n后面还有一段正文"
+	calls, rest := parseToolCalls(text)
+	if len(calls) != 0 || rest != text {
+		t.Fatalf("JSON 后紧跟正文的未闭合块应原样保留，实际 calls=%+v rest=%q", calls, rest)
+	}
+}

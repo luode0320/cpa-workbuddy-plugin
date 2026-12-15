@@ -1,3 +1,27 @@
+## 1.5.6 (2026-12-15)
+
+### 修复
+
+- **模型漏写结尾围栏或 JSON 非法转义时工具调用整块漏成正文，会话反复出错**：豆包网页端协议没有原生 Function Calling，调用意图靠提示词里的 tool_call 围栏块表达，由插件翻成标准 `tool_calls` / `function_call`。生产实测（用户会话 `mvs_550d618814e9409cace1adb3f279c447`，2026-12-15 22:40:35 起连续 8 轮）模型输出「有开围栏、JSON 完整、但缺结尾围栏」的调用块，原解析要求 JSON 之后必须紧跟闭合围栏，于是整块被当普通正文下发：客户端收不到 tool_calls，把每轮判定为答完；未闭合块又被回灌进后续请求，模型模仿自己继续输出同样形态，形成循环。本次修复：
+  - `toolBlockBodyEnd`：JSON 值之后只有空白到文本末尾时按未闭合调用块接受；JSON 之后仍有正文时不认，保持保守边界；
+  - `jsonValueLen`：严格 JSON 解码失败时改用括号平衡的宽松边界扫描（仅接受对象 / 数组），字符串内的反斜杠一律连同后一字节跳过；
+  - `decodeToolCall`：严格解码失败时修复 JSON 字符串内的非法反斜杠转义（生产样本为 `\.`）后再试一次；修不动仍判无效，不猜断块 JSON 的参数。
+- 生产会话捕获的 8 条异常文本中 7 条（缺结尾围栏或非法转义）现在都解析为 `run_code` 调用并改写为 `finish_reason=tool_calls`；另 1 条是 JSON 字符串内引号漏转义、JSON 本身损坏，按既有保守原则仍原样保留。
+
+### 涉及文件
+
+- 修改：`doubao/tool_bridge.go`（`toolBlockBodyEnd`、`jsonValueLen`、新增 `looseJSONValueLen` / `repairJSONStringEscapes` / `isHex4`、`decodeToolCall`）、`doubao/tool_bridge_test.go`、`doubao/VERSION`、`doubao/main.go`
+
+### 验证
+
+- 新增 5 个用例：未闭合调用块解析、流式分片未闭合块收编、非法转义修复、未闭合普通代码块不误判、JSON 后仍有正文时保持原样。
+- 生产捕获 8 条异常文本回归：7/8 解析为 `run_code` 调用并改写为 `finish_reason=tool_calls`（临时验证文件已删除）。
+- `go vet ./...` 无输出；`go test -count=1 ./...` ok 126.172s；`go test -race -count=1 ./...` ok 156.824s。
+
+### 已知限制
+
+- 模型输出 JSON 本身损坏（字符串内引号未转义等）时仍原样返回，不猜测修正参数，避免执行错动作。
+
 ## 1.5.5 (2026-12-15)
 
 ### 修复
