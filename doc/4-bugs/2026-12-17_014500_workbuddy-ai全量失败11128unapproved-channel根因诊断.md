@@ -108,12 +108,13 @@ Codex 客户端的请求体首个消息即为 `role=developer`（身份行 + Mem
 | 启用态 | install 前后均为 `registered=true enabled=true effective_enabled=true`，路径切到 `...-v1.0.2.so`，**未被 install 意外激活或停用** |
 | 容器 | `RestartCount=0`，`StartedAt=2026-12-14T17:39:46Z` 未变——**全程未重启**，走热重载路径 |
 
-### 平台覆盖说明（darwin/amd64 暂缺）
+### 平台覆盖说明
 
-- 本次 CI 的 `darwin/amd64` 作业被 GitHub 取消，标注为 `The job was not acquired by Runner of type hosted even after multiple attempts`；`darwin/arm64` 为 `The configuration 'macos-14-arm64-us-default' is not supported`。**这是 GitHub macOS runner 池的供给问题，不是本次代码问题**——历史上 doubao 1.5.6 等多次发布同样缺该平台。
-- 因此 1.0.2 registry 暂含 4 平台（linux_amd64 / linux_arm64 / windows_amd64 / windows_arm64），比 1.0.1 少 `darwin_amd64` 槽位。
-- **对本次故障修复无影响**：生产宿主运行在 linux/amd64，修复所需的 `linux_amd64` 资产已就位且已验证生效；受影响的是 macOS 客户端的安装渠道，属发布覆盖面问题而非功能缺陷。
-- macOS runner 池恢复后需补发 `darwin_amd64` 资产并增量回填 registry 槽位。
+- 本次 CI 首轮 `darwin/amd64` 作业被 GitHub 取消，标注为 `The job was not acquired by Runner of type hosted even after multiple attempts`；`darwin/arm64` 为 `The configuration 'macos-14-arm64-us-default' is not supported`。**这是 GitHub macOS runner 池的供给问题，不是本次代码问题**——历史上 doubao 1.5.6 等多次发布同样缺该平台。
+- 首轮 dispatch 又因**漏传 `allow_partial=true`** 导致 `Release` job 被 skip、零资产（`darwin/arm64` 被取消 → `build != success`）。补传该参数重跑后 Release job 成功产出资产。
+- `darwin/amd64` 单独 `gh run rerun --job` 后于 2026-12-17 02:46 构建成功，release 补齐该平台资产；registry 已增量回填，最终 **5 平台**（linux_amd64 / linux_arm64 / windows_amd64 / windows_arm64 / darwin_amd64）。
+- `darwin/arm64` 仍缺：该 runner 标签在当前 GitHub 池中不受支持，属长期既有状态（1.0.1 亦无此平台），不影响本次故障修复。
+- **对本次故障修复无影响**：生产宿主运行在 linux/amd64，修复所需的 `linux_amd64` 资产已就位且已验证生效。
 
 ### 未覆盖说明
 
