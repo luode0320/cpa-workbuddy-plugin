@@ -7,6 +7,7 @@
 - **出现环境**：生产 45.207.222.65（`cpa-server`），容器 `cli-proxy-api`，插件 `workbuddy-ai-provider` 1.0.1（2026-12-16 20:56 加载）。
 - **触发条件**：请求体首个（或任意一条）消息的 `role` 为 `developer`。
 - **期望结果**：Codex 请求正常推理。**实际结果**：上游 400 / 11128，请求全败。
+- **修复状态**：**已关闭**（2026-12-17 02:41 发布 1.0.2 并生产热重载验证通过，详见「发布后验证」）。
 
 ## 复现
 
@@ -90,14 +91,29 @@ Codex 客户端的请求体首个消息即为 `role=developer`（身份行 + Mem
 | `developer` 身份行 + `developer` Memory 段 + `user`（修复前形态） | **400 / 11128 unapproved channel** |
 | 同上，developer → system（修复后形态） | **200** |
 
-### 发布后验证
+### 发布后验证（已完成，2026-12-17 02:41）
 
-发布 1.0.2 → CI → assets → registry → 生产 `plugin-store install` 热重载后验证：
+发布 1.0.2 → CI → assets → registry → 生产 `plugin-store install` 热重载，实际证据：
 
-- `docker logs cli-proxy-api | grep "hot reloaded"` 出现 `active_version=1.0.2`；
-- 落盘 `.so` 的 sha256 与本地 release zip 一致；
-- 真实 Codex 流量在用量看板 `failed=false`（不再出现 11128）；
-- 容器未重启（热重载路径）。
+| 验证项 | 证据 |
+|---|---|
+| CI | run `49868805725`，19 个 Test 全 success，Release job success，release `workbuddy-ai-provider-v1.0.2` 已产出资产 |
+| 资产校验 | 本地 `download-release-assets.py` 下载后 `ALL CHECKSUMS OK`（4 平台，checksums.txt 逐条 OK） |
+| registry 远端 | raw URL 复查为 `version=1.0.2`，4 平台资产 size 与 sha256 全部一致，无 1.0.1 残留 URL |
+| 热重载 | `plugin hot reloaded plugin_id=workbuddy-ai-provider active_version=1.0.2 retired_version=1.0.1` |
+| 落盘二进制 | 生产 `workbuddy-ai-provider-v1.0.2.so` sha256 `332e9fe1e298758d49226d6fc112d1f6d202fc25fca1a78c4cf567b2c722e560`（8316384 字节），与本地 release zip 内 `.so` **完全一致**（1.0.1 为 `dcae6e87...`，确认非旧二进制改名） |
+| 真实流量 | 以 `role=developer` 打生产入口 `/v1/chat/completions` → **HTTP 200**，流式正常返回 `PONG` |
+| 用量看板 | `token-usage-tracker` 记录 `provider=workbuddy-ai-provider ... failed=false`（修复前同形态为 `failed=true`） |
+| 错误计数 | install 时点之后 `docker logs` 中 `11128` 命中 **0** 次（修复前 24 小时内 52 次） |
+| 启用态 | install 前后均为 `registered=true enabled=true effective_enabled=true`，路径切到 `...-v1.0.2.so`，**未被 install 意外激活或停用** |
+| 容器 | `RestartCount=0`，`StartedAt=2026-12-14T17:39:46Z` 未变——**全程未重启**，走热重载路径 |
+
+### 平台覆盖说明（darwin/amd64 暂缺）
+
+- 本次 CI 的 `darwin/amd64` 作业被 GitHub 取消，标注为 `The job was not acquired by Runner of type hosted even after multiple attempts`；`darwin/arm64` 为 `The configuration 'macos-14-arm64-us-default' is not supported`。**这是 GitHub macOS runner 池的供给问题，不是本次代码问题**——历史上 doubao 1.5.6 等多次发布同样缺该平台。
+- 因此 1.0.2 registry 暂含 4 平台（linux_amd64 / linux_arm64 / windows_amd64 / windows_arm64），比 1.0.1 少 `darwin_amd64` 槽位。
+- **对本次故障修复无影响**：生产宿主运行在 linux/amd64，修复所需的 `linux_amd64` 资产已就位且已验证生效；受影响的是 macOS 客户端的安装渠道，属发布覆盖面问题而非功能缺陷。
+- macOS runner 池恢复后需补发 `darwin_amd64` 资产并增量回填 registry 槽位。
 
 ### 未覆盖说明
 
