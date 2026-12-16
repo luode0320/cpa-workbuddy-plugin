@@ -1,5 +1,19 @@
 # WorkBuddy AI Plugin Changelog
 
+## 1.0.2 (2026-12-17)
+
+### Fix - Codex 流量 100% 失败（上游 11128 unapproved channel）：出站前把 developer 角色归一化为 system
+
+- 现象: 经 CPA 转发 `deepseek-v4.1-flash` 的 workbuddy-ai 请求**全部失败**，生产日志只有一行 `[workbuddy-ai] channel-level block (11128 unapproved channel)`，用量看板全部标红；**插件面板内测试却成功**（面板走内部直连路径，请求体只有 system+user）。
+- 根因: 上游 www.workbuddy.ai 在**角色层**拒绝 `role=developer`，直接回 400 / 11128。生产一手二分证据（同一 token、同一 endpoint、同一模型，唯一变量是消息角色）：`developer` → 400/11128；`system` / `user` / 带 tool_calls 配对的 `tool` / 多模态 content 数组 / 超长上下文 → **全部 200**。Codex 客户端的请求体首个消息就是 developer，因此该插件承载的 Codex 流量 100% 命中。
+- 与国内版的差异: CN 版 workbuddy 早已有 `role_normalize.go` 做同样归一化，国际版 workbuddy-ai **缺失该能力**，导致同一客户端在两个插件间行为不一致。
+- 改动:
+  - 新增 `workbuddy-ai/role_normalize.go`：出站前把 `messages[].role` 的 `developer` 改写为 `system`（大小写不敏感），**只动 role 一个字段**，content / tool_calls / name 原样保留；
+  - 接入 `workbuddy-ai/payload.go` 的 `prepareUpstreamBody` 单一入口（第 3 步），覆盖 executor / stream / 换号重试 / 面板探活全部出站路径。
+- 语义: OpenAI 规范中 developer 本就是 system 的别名（2024-12 规范），改写语义等价；上游日后放宽角色限制时该改写仍是等价变换，不改变请求语义。
+- 影响范围: 仅出站请求体的 role 字段；账号管理、模型发现、计费、面板其余功能零改动。
+- 验证: `cgo-shim-build.py` build / vet / test 全绿；新增 `role_normalize_test.go` 覆盖基础改写、多条 developer、大小写漂移、tool_calls 保留、无 developer 不改写、出站入口端到端六类断言；**反证**（临时禁用归一化）测试必失败；生产一手对照：同一凭据同一模型，修复前 `developer` 请求 400/11128，修复后（developer→system）**200**。
+
 ## 1.0.1 (2026-12-03)
 
 ### Fix - 模型发现失败不再导致宿主注销该账号全部模型（生产 400 unknown provider）

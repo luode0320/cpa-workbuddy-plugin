@@ -36,16 +36,21 @@ func prepareUpstreamBody(payload, original []byte, sa *storedAuth, upstreamModel
 	// 2. normalizeTools: tool_choice object form → string; "none" suppresses tools.
 	normalizeToolsInPlace(obj)
 
-	// 3. rewriteSystem: strip blocked Claude Code template phrases + force thinking.
+	// 3. normalizeRole: developer → system。上游在角色层直接回 11128，内容风控
+	// 来不及介入；developer 本就是 OpenAI 规范里 system 的别名，改写语义等价。
+	// 见 role_normalize.go 的二分证据。
+	normalizeDeveloperRoleInPlace(obj)
+
+	// 4. rewriteSystem: strip blocked Claude Code template phrases + force thinking.
 	rewriteSystemInPlace(obj)
 
-	// 4. ensureSystemMessage: inject minimal system msg for Global only.
+	// 5. ensureSystemMessage: inject minimal system msg for Global only.
 	ensureSystemMessageInPlace(obj, sa)
 
-	// 5. rewriteModel: swap client model name to upstream model id.
+	// 6. rewriteModel: swap client model name to upstream model id.
 	rewriteModelInPlace(obj, upstreamModel)
 
-	// 6. normalizeMaxTokens: 别名翻译 + GPT 系下限，其余原样透传。
+	// 7. normalizeMaxTokens: 别名翻译 + GPT 系下限，其余原样透传。
 	// 不再放宽或抬升客户端显式值（2026-11-07 按社区共识改造，详见 model_specs.go）。
 	normalizeMaxTokensInPlace(obj)
 
