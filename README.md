@@ -360,3 +360,4 @@ python scripts/validate-registry.py registry.json
 2026-12-17 01:28:00 docs: [项目记忆] 对齐交接档案标题格式
 2026-12-17 01:29:30 docs: [实施计划] 更正实施总览基线提交表述并刷新更新时间
 2026-12-17 01:52:00 fix(workbuddy-ai): [角色归一化] 1.0.2 出站前 developer 归一化为 system，修复 11128 全量失败
+2026-12-17 02:39:07 chore(registry): publish workbuddy-ai-provider 1.0.2 (developer 角色归一化修复 11128)
