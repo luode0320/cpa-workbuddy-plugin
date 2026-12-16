@@ -152,7 +152,7 @@
 
 > 由归档动作自动迁入，新条目置顶、只保留最近 20 条。当前交接点仍以 PROJECT_CURRENT.md 为准。
 
-### 本会话（2026-12-15 22:40 - 2026-12-16 00:10）：doubao-provider 1.5.6 —— 模型漏写结尾围栏的工具调用块漏成正文，用户会话连续 8 轮出错（根因修复，热重载生效、容器未重启）**：
+### 本会话（2026-12-15 22:40 - 2026-12-16 00:10）：doubao-provider 1.5.6 —— 模型漏写结尾围栏的工具调用块漏成正文，用户会话连续 8 轮出错（根因修复，热重载生效、容器未重启）
   - **用户诉求**：2026-12-15 22:44:44「`mvs_550d618814e9409cace1adb3f279c447` 会话再疯狂出错」。
   - **根因**：豆包网页端协议无原生 Function Calling，工具调用靠 ````tool_call 围栏块表达、插件翻成 `tool_calls` / `function_call`。该会话（title「编写 doubao 插件监控 goal 提示词」、`custom_provider:luode/test` → `doubao/deepseek-v4-flash`、thinking/max）自 22:40:35 起连续 8 条 assistant 消息 `finish_reason=stop`、无 tool_calls，`msg_content` 有开围栏 + JSON 完整到 `}}` 但**缺结尾围栏**；旧 `toolBlockBodyEnd` 要求 JSON 后必须紧跟闭合围栏 → 整块当普通正文下发 → 客户端判定答完 → 未闭合块回灌下一轮历史 → 模型继续模仿 → 循环报错。8 条中 1 条另有 JSON 字符串内引号未转义（JSON 本身损坏）。
   - **推翻上一轮结论**：生产 tracker 7 条 failed(429) 全是 CPA 宿主内部子尝试记录（`time` 为请求开始时间），宿主 conductor 同 trace 自行换号重试并成功；网关 40 分钟内 `POST /v1/responses` 1523 条 200、仅 4 条 400（全为 `deepseek-flash` 通道）；new-api 22 时 `model_name=test` 全部 completed。不实施 shouldRotate 换号改动。
@@ -164,7 +164,7 @@
   - **未闭环**：install 后至 00:00 无豆包自然流量（23:30 CST 起 tracker 0 条），端到端效果待真实请求复核；日志「工作模式菜单刷新失败：菜单刷新协调失败」（`work_model_discovery.go:554`）20 分钟 21 条、install 前即存在，属既有后台行为。
   - **文档**：`doc/4-bugs/2026-12-16_000100_doubao未闭合工具调用块漏成正文根因与修复.md`、`doc/5-tests/2026-12-16_000200_doubao-1.5.6未闭合工具调用块容错_测试记录.md`、`doc/6-review/2026-12-16_000300_doubao-1.5.6未闭合工具调用块容错_6-review.md`（STYLE: PASS）。
 
-### 本会话（2026-12-15 02:20 - 02:58）：doubao-provider 1.5.4 —— 提示词超 262,144 字符被上游拒绝（710020202）根因修复（热重载生效、容器未重启）**：
+### 本会话（2026-12-15 02:20 - 02:58）：doubao-provider 1.5.4 —— 提示词超 262,144 字符被上游拒绝（710020202）根因修复（热重载生效、容器未重启）
   - **用户诉求**：「全部出错」——`doubao/deepseek-v4-flash`（别名 `test`、`reasoning_effort=max`）长上下文请求全部失败（每次 8–9 秒失败、输入输出均为 0，宿主报 `upstream execution failed ... 710020202`）。用户选定「超限时自动裁剪并继续请求」。
   - **根因**：上游 `text_block.text` 硬上限 262,144 个 Unicode 字符（2^18），超过 1 个即 HTTP 200 + `STREAM_ERROR {"error_code":710020202,"error_msg":"common invalid param"}`。本地直连上游同账号单变量二分实证：262,144 汉字成功 / 262,145 失败；262,144 个 emoji（raw 1,051,945 字节）成功；2 个 content_block 合计 262,145 失败；271,993 ASCII 失败；274,599 字节（271,800 字符）失败 → 证伪字节上限、UTF-16 上限、纯 token 上限与拆块绕过。
   - **修复**：新增 `doubao/prompt_limit.go`（`promptCharLimit = 262144`、`promptHeadChars = 65536`、`promptOmitMarker`、`clampPrompt`：保留头 65,536 字符 + 省略标记 + 尾至总长 ≤ 262,144，UTF-8 rune 切片，超限时打日志 `[doubao] prompt over upstream limit: %d chars -> clamped to %d chars (omitted %d)`）；`completion.go` 的 `buildCompletionRequest` 与 `samantha.go` 的 `buildSamanthaRequest` 接入裁剪；`protocol.go` 的 `statusCodeHint` 删除 `710020202` 硬编码改为透传上游原文；新增 `prompt_limit_test.go`（6 个测试函数）。已知限制：不按消息边界裁剪，头 65,536 + 尾拼接（覆盖本会话 64,057 字符系统提示）。
