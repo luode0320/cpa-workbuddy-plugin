@@ -657,6 +657,13 @@
             "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.2/workbuddy-ai-provider_1.0.2_windows_arm64.zip",
             "sha256": "7f28b7e772012dbf199ad78d430e1ca55efa255d0af66650044d79e8e33d7830",
             "size": 3017461
+          },
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.2/workbuddy-ai-provider_1.0.2_darwin_amd64.zip",
+            "sha256": "e21d18da4d5309bcefb9a18fff01bfa32d3ba2042aedbd3e0ec87e17e58bef46",
+            "size": 3184557
           }
         ]
       },
@@ -693,6 +700,13 @@
                 "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.2/workbuddy-ai-provider_1.0.2_windows_arm64.zip",
                 "sha256": "7f28b7e772012dbf199ad78d430e1ca55efa255d0af66650044d79e8e33d7830",
                 "size": 3017461
+              },
+              {
+                "goos": "darwin",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.2/workbuddy-ai-provider_1.0.2_darwin_amd64.zip",
+                "sha256": "e21d18da4d5309bcefb9a18fff01bfa32d3ba2042aedbd3e0ec87e17e58bef46",
+                "size": 3184557
               }
             ]
           }

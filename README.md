@@ -362,3 +362,4 @@ python scripts/validate-registry.py registry.json
 2026-12-17 01:52:00 fix(workbuddy-ai): [角色归一化] 1.0.2 出站前 developer 归一化为 system，修复 11128 全量失败
 2026-12-17 02:39:07 chore(registry): publish workbuddy-ai-provider 1.0.2 (developer 角色归一化修复 11128)
 2026-12-17 02:44:55 docs: [诊断文档] 回写 workbuddy-ai 1.0.2 生产验证证据与 darwin 平台缺口说明
+2026-12-17 02:48:00 chore(registry): 补回 workbuddy-ai-provider 1.0.2 darwin_amd64 平台资产
