@@ -365,3 +365,4 @@ python scripts/validate-registry.py registry.json
 2026-12-17 02:48:00 chore(registry): 补回 workbuddy-ai-provider 1.0.2 darwin_amd64 平台资产
 2026-12-17 02:50:00 docs: [诊断文档] 更新 workbuddy-ai 1.0.2 平台覆盖说明为 5 平台最终态
 2026-12-17 14:40:00 feat: [会话锚点与降职观测] 新增会话锚点、上游会话增量续接与降职观测，目录改按账号分桶
+2026-12-17 14:52:00 docs: [实施计划] 对齐实施总览测试资产落点与全量测试耗时口径
