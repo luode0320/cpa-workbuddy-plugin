@@ -26,7 +26,7 @@
   - **CYCLE-03 降职观测（TASK-07 至 TASK-08）**：新增 `doubao/degrade_probe.go`，`completionResult` 增 `HasReasoning` 与 `Degraded` 字段，高推理档连续 2 次无推理块判降级并进入 30 分钟冷却，简单短请求与技能管线不判降级，冷却窗口内重复样本不重复计数。改 `doubao/completion.go`、`doubao/convert.go`、`doubao/executor.go`。13 个用例与 3 条变异通过。**归因红线未破**：本轮只把「推理能力是否被静默剥夺」变成可判定事实，「会话不固定导致降职」的因果仍未证实。
   - **CYCLE-04 目录账号对齐与未投放账号排除（TASK-09 至 TASK-10）**：工作模式目录缓存改按账号分桶，桶键用 `anchorAuthKey(authID)` 与账号锚点统一归一化；后拉账号不覆盖前账号目录，同账号并发刷新单飞、不同账号各有独立通道；失败刷新不清空该账号已有成功目录。「被记为未投放」是观测事实、「此刻被排除出候选集」是执行动作，两者分离；排除须同时满足开关打开、占比不超过 0.5、排除后仍有可用账号，任一不满足即回滚为只告警不排除；开关默认关闭（`CPA_PLUGIN_DOUBAO_WORK_MODEL_EXCLUDE_UNASSIGNED=1` 门控）。改 `doubao/work_model_discovery.go`。排除行为测试经真实 `handleSchedulerPick` 路径断言。
   - **CYCLE-05 跨周期回归与发布收口（TASK-11 至 TASK-12）**：新增 `test/doubao/cross_cycle_regression_test.go` 六个用例；视频链路用归一化投影断言（请求体含六处非确定字段：随机标识三处、`option.unique_key`、时间戳两处），归一化后其余字段逐字节相等，并自检首轮与确认轮投影互不相同、同形态两次构造投影相等。**TEST-24 口径修正**：原「逐字节比对」被实测证伪，改为归一化投影。视频两段式链路确认未被本轮改动触碰。
-  - **验证证据**：镜像目录 `.cpa-verify/doubao` 执行 `CGO_ENABLED=1 go vet ./...` 通过、`CGO_ENABLED=1 go test -count=1 ./...` 通过（末行 `ok github.com/luode0320/cpa-workbuddy-plugin/doubao 131.343s`）；`gofmt -l` 本轮文件零输出；`static_owner_router.py` 命中 STYLE-01/02/04/06，结论 `STYLE: PASS`；计划文档三个门禁全过（`validate_engineering_docs.py` 退出码 0、`check_punctuation.py` 输出 `punctuation: ok`、`check_plan_readiness.py --tier full` 输出 `PLAN READINESS: READY (tier=full)`）；五份 6-review 结论均为 `STYLE: PASS`。
+  - **验证证据**：镜像目录 `.cpa-verify/doubao` 执行 `CGO_ENABLED=1 go vet ./...` 通过、`CGO_ENABLED=1 go test -count=1 ./...` 通过（末行 `ok github.com/luode0320/cpa-workbuddy-plugin/doubao 131.331s`）；`gofmt -l` 本轮文件零输出；`static_owner_router.py` 命中 STYLE-01/02/04/06，结论 `STYLE: PASS`；计划文档三个门禁全过（`validate_engineering_docs.py` 退出码 0、`check_punctuation.py` 输出 `punctuation: ok`、`check_plan_readiness.py --tier full` 输出 `PLAN READINESS: READY (tier=full)`）；五份 6-review 结论均为 `STYLE: PASS`。
   - **变异验证**：CYCLE-01 四条、CYCLE-02 四条、CYCLE-03 三条、CYCLE-04 五条、CYCLE-05 三条，全部在镜像目录注入、确认目标用例失败、还原后逐文件比对一致。**编译失败不算有效捕获**，注入点必须保留被删代码引用的变量。
   - **本轮明确未做**：不 bump `doubao/VERSION` 与 `doubao/main.go:70` 的 version（当前均 1.5.6）、不 dispatch CI、不发布版本、不重启生产容器；不修改 `doubao/executor_failover.go`、`doubao/executor_stream.go`、`doubao/protocol.go`、`doubao/session_sticky.go`、`doubao/main.go`、`doubao/cooldown_model.go`、`doubao/failover.go`、`doubao/models.go`；不引入第三方依赖；不新增生产代码中仅测试可达的函数、字段、数据或第二入口；不读取、不回显任何真实凭据；不处置外来约 205 个未跟踪条目。
 - **本会话（2026-12-17 00:15 - 00:50）：doubao 会话锚点与降职观测重构 —— 零提问可开工实施总览已落盘并过三门禁（本轮只写计划，插件代码未动、版本未 bump、未发布）**：
@@ -63,7 +63,7 @@
 ## 当前状态
 
 - 目标：按 `doc/3-实施/2026-12-17_001516_doubao会话锚点与降职观测重构_实施总览.md` 完成五个周期十二个最小任务，并交付 AC-01 至 AC-12 的三态核对表。
-- 范围：doubao 插件九个生产文件（新增 3 个、改 6 个）、`test/doubao/` 下五个测试文件、计划文档与 `doc/6-review/` 五份评审文档。
+- 范围：doubao 插件允许改动九个生产文件，实际改动八个（新增 3 个、改 5 个，`doubao/request_stage.go` 经核实无需改动）、`test/doubao/` 下五个测试文件、计划文档、`doc/6-review/` 五份评审文档与 `doc/5-tests/` 一份测试记录。
 - 状态：实现、测试、变异验证、6-review 与计划回写全部闭环；提交推送与远端对账在本轮收口步骤完成。
 - 非范围：CLIProxyAPI 宿主本体；跨项目写入；发布链路与生产容器操作。
 
@@ -91,15 +91,17 @@
 ## 验证
 
 - 构建与静态检查：镜像目录 `CGO_ENABLED=1 go build ./...`、`CGO_ENABLED=1 go vet ./...` 均通过。
-- 全量测试：镜像目录 `CGO_ENABLED=1 go test -count=1 ./...` 通过，末行 `ok github.com/luode0320/cpa-workbuddy-plugin/doubao 131.343s`，无测试污染。
-- 格式：`gofmt -l doubao/ test/doubao/` 无输出。
+- 全量测试：镜像目录 `CGO_ENABLED=1 go test -count=1 ./...` 通过，末行 `ok github.com/luode0320/cpa-workbuddy-plugin/doubao 131.331s`，无测试污染。
+- 格式：`gofmt -l` 对本轮 13 个 Go 文件（八个生产文件 + 五个测试文件）无输出。全目录 `gofmt -l doubao/` 会列出 42 个文件，其中 40 个是工作区 CRLF 转换造成的假阳性（仓库 `core.autocrlf=true` 且 `.gitattributes` 对 `*.go` 固定 LF，提交 blob 实测为 LF），另 2 个 `doubao/import_test.go` 与 `doubao/request_stage.go` 是既有注释格式差异，与本轮改动无关。
 - 风格回归：`static_owner_router.py` 命中 STYLE-01/02/04/06，结论 `STYLE: PASS`。
 - 变异验证：19 条变异全部被目标用例捕获，还原后生产文件逐字节一致。
 - 文档门禁：`validate_engineering_docs.py`、`check_punctuation.py`、`check_plan_readiness.py --tier full` 三项全过。
 
 ## 交接点
-
-- 本轮代码停在提交推送前：工作树保留八个生产文件、五个测试文件、一个计划文档、五份 6-review 的改动，未暂存、未提交。
-- 提交标题与 README 改动日志末行需完全一致，格式为 `<type>: [中文简要说明] 标题说明`。
-- 提交后须跑 `git rev-list --left-right --count origin/main...HEAD` 确认 `0 0`。
+- 本轮代码已提交并推送：主提交 `947f578`（feat，本轮实现，23 个文件，+5900/−70）与文档修正提交 `c4aaa9a`（docs，实施总览口径修正，2 个文件，+14/−14），两笔均已推送 `origin/main`。
+- 两笔提交标题与根 `README.md`「改动日志」末行逐笔一致：`feat: [会话锚点与降职观测] 新增会话锚点、上游会话增量续接与降职观测，目录改按账号分桶` 与 `docs: [实施计划] 对齐实施总览测试资产落点与全量测试耗时口径`。
+- 两笔提交均已执行远端对账，`git rev-list --left-right --count origin/main...HEAD` 输出 `0 0`；post-commit gate 两笔均输出 `PASS: post-commit gate`。
+- pre-commit gate 退出码 20：第 1 至 8 步通过，第 9 步代码规则子门禁因外来未跟踪文件失败；本轮 13 个 Go 文件零新增违例。
+- `scan_test_pollution.py --root . --diff-only` 退出码 2，成因是仓库根零字节 `nul` 文件使 `rg` 报 `.\nul: 函数不正确`；该文件创建于 2026-12-13，非本轮产生。
+- 本轮补齐的交付物：`doc/5-tests/2026-12-17_150500_doubao会话锚点与降职观测重构_测试记录.md`；镜像全量复跑实测 `ok ... 131.331s`，620 个用例 PASS 579 / FAIL 0 / SKIP 11（本轮新增 59 个用例零跳过）。
 - 发布与生产核验按当轮边界未执行，相关结论一律登记为未验证，不得写成已验证。
