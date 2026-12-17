@@ -17,6 +17,11 @@ import (
 // host.stream.emit 逐帧回推，最后 host.stream.close 收尾。因此流式路径在
 // 后台 goroutine 里读上游，RPC 立即返回响应头。
 
+// errReadAccountsFailed 是账号池读取失败的统一文案。
+//
+// 账号回钉与凭据解析两条路径都会读本地账号池，同一失败原因不该散落两处字面量。
+const errReadAccountsFailed = "读取账号失败：%w"
+
 // streamResponse 是 executor.execute_stream 的响应信封。
 type streamResponse struct {
 	// Headers 是宿主需要先回给客户端的响应头。
@@ -67,6 +72,11 @@ type chatRequest struct {
 	VideoRatio string `json:"video_ratio,omitempty"`
 	// openaiBody 是翻译后的 OpenAI 形态请求体原文。
 	openaiBody []byte
+	// upstreamSession 是本轮的上游会话续接状态。
+	//
+	// 它由 decodeExecutorRequest 统一判定：两条执行路径共享这一处决策，
+	// 不用各自再接一遍，也就不用改 executor_stream.go。
+	upstreamSession upstreamSessionState
 }
 
 // resumePointOf 把客户端带的三个续接字段收敛成续接点。
@@ -78,9 +88,10 @@ func (r *chatRequest) resumePointOf() resumePoint {
 		return resumePoint{}
 	}
 	return resumePoint{
-		ConversationID: strings.TrimSpace(r.ConversationID),
-		SectionID:      strings.TrimSpace(r.SectionID),
-		MessageIndex:   r.LastMessageIndex,
+		ConversationID:  strings.TrimSpace(r.ConversationID),
+		SectionID:       strings.TrimSpace(r.SectionID),
+		MessageIndex:    r.LastMessageIndex,
+		UpstreamSession: r.upstreamSession,
 	}
 }
 
@@ -92,9 +103,12 @@ func (r *chatRequest) resumePointOf() resumePoint {
 // 解析出请求体之后还要过一次会话粘性：宿主选号同样是轮转的，视频确认轮如果被
 // 分到首轮以外的账号，上游认不出上下文，只会白等一次超时。粘性表的修正必须是
 // 最后一步 —— 早于请求体解析拿不到 conversation_id。
+//
+// 粘性之后还有一次会话锚点回钉：按客户端会话键把请求拉回绑定账号，让同一会话
+// 在执行侧也落到同一个号。
 // [参数] raw: 宿主请求 JSON。
 // [返回] 宿主请求、账号、OpenAI 请求与错误。
-// 最近修改时间：2026-12-13 01:30:00；改动原因：接入三协议格式翻译，请求先归一到 OpenAI 形态。
+// 最近修改时间：2026-12-17 02:35:00；改动原因：接入三协议格式翻译，请求先归一到 OpenAI 形态。
 func decodeExecutorRequest(raw []byte) (*pluginapi.ExecutorRequest, *StoredAuth, *chatRequest, error) {
 	var req pluginapi.ExecutorRequest
 	if len(raw) > 0 {
@@ -149,7 +163,196 @@ func decodeExecutorRequest(raw []byte) (*pluginapi.ExecutorRequest, *StoredAuth,
 	if errSticky != nil {
 		return nil, nil, nil, errSticky
 	}
+
+	// 4. 会话锚点：按客户端会话键把请求回钉到绑定账号。
+	//
+	// 续接请求不回钉：那一轮的账号由上游会话粘性决定（硬约束，跨账号续接必然
+	// 拿不到上下文），锚点必须让粘性胜出，否则视频确认轮会被改号，两段式就断了。
+	// 4. 会话锚点：按客户端会话键把请求回钉到绑定账号。
+	//
+	// 续接请求不回钉：那一轮的账号由上游会话粘性决定（硬约束，跨账号续接必然
+	// 拿不到上下文），锚点必须让粘性胜出，否则视频确认轮会被改号，两段式就断了。
+	sa, errAnchor := applySessionAnchor(sa, &req, chat.resumePointOf())
+	if errAnchor != nil {
+		return nil, nil, nil, errAnchor
+	}
+
+	// 5. 上游会话续接：本轮是否复用同一条上游会话、是否只发新增内容。
+	//
+	// 放在这里是因为它是流式与非流式共享的唯一入口：两条路径都从这里拿到
+	// 已经裁好的消息与续接状态，不需要各自再接一遍。
+	if state, ok := applyUpstreamSession(sa, &req, chat); ok {
+		chat.Messages = state.Messages
+		chat.ConversationID = state.State.ConversationID
+		chat.SectionID = state.State.SectionID
+		chat.LastMessageIndex = state.State.MessageIndex
+		// 续接状态随续接点传下去：请求构造阶段靠它固定上游会话标识。
+		chat.upstreamSession = state.State
+	}
 	return &req, sa, chat, nil
+}
+
+// upstreamSessionRequest 是上游会话续接对本轮请求的改写结果。
+type upstreamSessionRequest struct {
+	// Messages 是裁剪后的消息数组；未裁剪时是原始内容。
+	Messages json.RawMessage
+	// State 是本轮的续接状态。
+	State upstreamSessionState
+}
+
+// applyUpstreamSession 判定本轮能否复用上游会话，并给出改写后的请求。
+//
+// 三条边界：
+//  1. 开关默认关闭。真实链路探针未执行（缺本地凭据），上游对续接的接受度
+//     尚未验证，默认开启等于拿生产流量试错。
+//  2. 视频与客户端自带续接点的请求一律不动。视频是两段式，请求形态不能改；
+//     客户端自带续接点是客户端自己的语义，优先按原路径走。
+//  3. 命中锚点时只发新增轮次；不命中时发全量历史并新建上游会话。
+//
+// [参数] sa: 本次执行账号；req: 宿主执行请求；chat: 客户端请求。
+// [返回] 改写结果与是否改写。
+// 最近修改时间：2026-12-17 05:30:00；改动原因：新增，上游会话续接接入请求路径。
+func applyUpstreamSession(sa *StoredAuth, req *pluginapi.ExecutorRequest, chat *chatRequest) (upstreamSessionRequest, bool) {
+	if chat == nil {
+		return upstreamSessionRequest{}, false
+	}
+	sessionKey, _ := extractSessionKeyFromSources(map[string][]string(req.Headers), req.Metadata)
+
+	// 1. 模式解析失败时不做续接判断：模型名不认识的请求本来就发不出去。
+	mode, errMode := resolveGenerationMode(chat.Model)
+	if errMode != nil {
+		return upstreamSessionRequest{}, false
+	}
+
+	// 2. 折叠前统计用户轮次：折叠之后已经分不出哪些是新增轮次。
+	userTurns := countUserTurns(chat.Messages)
+
+	// 3. 判定本轮能否复用上游会话。
+	decision := decideUpstreamSession(sessionKey, accountAuthID(sa), userTurns, mode, chat.resumePointOf(), useSamanthaDialog(mode, chat.resumePointOf()))
+
+	// 4. 本轮不参与上游会话管理：视频、samantha、客户端自带续接点、开关关闭。
+	//    这些场景原路径不动，返回 false 让调用方保持原请求。
+	if !decision.Eligible {
+		return upstreamSessionRequest{}, false
+	}
+
+	// 5. 未命中锚点：发全量历史，让上游新建会话。
+	//
+	// 仍要返回状态：本轮成功后由提交阶段写入锚点，下一轮才有可续接的上游会话。
+	// 不返回状态会让锚点永远建不起来，整个续接能力等于没做。
+	if !decision.Hit {
+		state := upstreamSessionState{
+			Enabled:       true,
+			SessionKey:    decision.SessionKey,
+			SentUserTurns: userTurns,
+			Decision:      decision,
+		}
+		chat.upstreamSession = state
+		logUpstreamSessionEvent("miss", decision.SessionKey, decision.AuthID, decision.SkipReason)
+		return upstreamSessionRequest{
+			Messages: chat.Messages,
+			State:    state,
+		}, true
+	}
+
+	// 5. 命中锚点：裁掉已发送的轮次，只发新增内容。
+	//
+	// 切片失败时保持全量历史：重复发历史只是多花额度，漏发上下文会让模型
+	// 以为自己从没调用过工具，两害相权取其轻。
+	sliced := sliceMessagesAfter(chat.Messages, decision.Entry.sentUserTurns)
+	if len(sliced) == 0 {
+		sliced = chat.Messages
+	}
+
+	// 6. 组装续接状态：它随续接点一路传到请求构造阶段。
+	state := upstreamSessionState{
+		Enabled:             true,
+		SessionKey:          decision.SessionKey,
+		ConversationID:      decision.Entry.conversationID,
+		LocalConversationID: decision.Entry.localConversationID,
+		SectionID:           decision.Entry.lastSectionID,
+		MessageIndex:        decision.Entry.lastMessageIndex,
+		SentUserTurns:       userTurns,
+		Decision:            decision,
+	}
+	chat.upstreamSession = state
+	logUpstreamSessionEvent("hit", decision.SessionKey, decision.AuthID, "sliced")
+
+	return upstreamSessionRequest{
+		Messages: sliced,
+		State:    state,
+	}, true
+}
+
+// accountAuthID 取账号标识，空账号返回空串。
+// [参数] sa: 账号，允许为 nil。
+// [返回] 账号标识。
+// 最近修改时间：2026-12-17 05:30:00；改动原因：新增，账号标识取值。
+func accountAuthID(sa *StoredAuth) string {
+	if sa == nil {
+		return ""
+	}
+	return sa.AuthID
+}
+
+// applySessionAnchor 按会话键把本次请求回钉到锚点表绑定的账号。
+//
+// 调度与执行可能被宿主拆开：调度侧选好的账号未必就是执行侧拿到的账号。回钉让
+// 同一客户端会话在执行侧也落到同一个号，避免上下文被拆散。
+//
+// 三个边界：
+//  1. 续接请求不回钉。续接轮的账号由上游会话粘性决定，那是硬约束；锚点在此
+//     让位，否则视频确认轮会被改号，两段式直接断掉。
+//  2. 回钉是软约束。拿不到绑定账号（已停用、账号被删、冷却中）时沿用原账号，
+//     不报错 —— 锚点只是优化，硬失败会让本可成功的请求直接失败。
+//  3. 绑定账号此刻在冷却或风控中时不回钉：钉过去必然失败，还会把这个号也冷却掉。
+//
+// [参数] sa: 宿主或调度器给出的账号，允许为 nil；req: 宿主执行请求；
+// resume: 本次请求的续接点。
+// [返回] 最终账号与错误。
+// 最近修改时间：2026-12-17 02:35:00；改动原因：新增，执行侧按会话键回钉。
+func applySessionAnchor(sa *StoredAuth, req *pluginapi.ExecutorRequest, resume resumePoint) (*StoredAuth, error) {
+	sessionKey, keyLevel := extractSessionKeyFromSources(map[string][]string(req.Headers), req.Metadata)
+	logSessionKeyProbe("executor", req.Metadata, keyLevel)
+	if sessionKey == "" {
+		return sa, nil
+	}
+
+	// 1. 续接轮交给上游会话粘性，锚点不介入。
+	if !resume.isZero() {
+		return sa, nil
+	}
+
+	// 2. 没有绑定：沿用调度结果，不建绑定（绑定由调度侧建立）。
+	bound := lookupSessionAnchor(sessionKey)
+	if bound == "" {
+		return sa, nil
+	}
+
+	// 3. 绑定账号此刻不可用（冷却或风控）：沿用当前账号，等调度侧下次重绑。
+	if !sessionAnchorCandidateUsable(bound, req.Model) {
+		return sa, nil
+	}
+
+	// 4. 已经是绑定的那个账号，直接复用宿主给的凭据快照（它比本地文件新）。
+	if sa != nil && anchorAuthKey(sa.AuthID) == bound {
+		return sa, nil
+	}
+
+	// 5. 换到绑定的账号：从本地池取插件自己维护的那份凭据。
+	accounts, errList := listAllAuthFiles()
+	if errList != nil {
+		return nil, fmt.Errorf(errReadAccountsFailed, errList)
+	}
+	for _, account := range accounts {
+		if account.Disabled || anchorAuthKey(account.AuthID) != bound {
+			continue
+		}
+		return account, nil
+	}
+
+	// 6. 绑定账号已不在池内：沿用当前账号，等调度侧下次重绑。
+	return sa, nil
 }
 
 // resolveExecutionAuth 解析本次请求应使用的账号。
@@ -174,7 +377,7 @@ func resolveExecutionAuth(req *pluginapi.ExecutorRequest) (*StoredAuth, error) {
 	if authID != "" {
 		accounts, errList := listAllAuthFiles()
 		if errList != nil {
-			return nil, fmt.Errorf("读取账号失败：%w", errList)
+			return nil, fmt.Errorf(errReadAccountsFailed, errList)
 		}
 		for _, account := range accounts {
 			if account.Disabled {
@@ -305,6 +508,8 @@ func executorExecute(raw []byte) ([]byte, error) {
 		answer = describeAssets(res.Assets)
 	}
 	resp := buildChatCompletion(chat.Model, answer, think, res.ConversationID, prompt)
+	// 降职观测结论挂到响应扩展上：只在观测开关打开时挂，关闭时响应逐字节不变。
+	attachDegradeObservation(resp, res)
 	// 带工具的请求要把围栏块翻成标准 tool_calls：agent 客户端靠它继续下一轮。
 	applyToolCallsToResponse(resp, toolSpecs, answer, think)
 	attachAssets(resp, res.Assets)

@@ -125,6 +125,105 @@ func buildPrompt(raw json.RawMessage) (string, error) {
 	return buildPromptWithReserve(raw, 0)
 }
 
+// countUserTurns 统计 OpenAI 消息序列里的用户轮次。
+//
+// 「用户轮次」的定义：role=user 的消息，加上 role=tool 的工具返回。
+// 工具返回计入的理由：工具返回是本轮请求的一部分，上游按用户发言接收它；
+// 不计入会让锚点的已发送轮次少于上游实际收到的内容，下一轮的增量切片就会
+// 漏掉工具返回，上游看到的上下文与客户端预期不一致。
+//
+// assistant 发言不计入：它是上一轮的模型输出，不是本轮要发的输入。
+//
+// [参数] raw: OpenAI messages 数组原文。
+// [返回] 用户轮次数量。
+// 最近修改时间：2026-12-17 04:30:00；改动原因：新增，折叠前用户轮次计数。
+func countUserTurns(raw json.RawMessage) int {
+	if len(raw) == 0 {
+		return 0
+	}
+	var msgs []chatMessage
+	if errUnmarshal := json.Unmarshal(raw, &msgs); errUnmarshal != nil {
+		return 0
+	}
+	turns := 0
+	for _, m := range msgs {
+		switch strings.ToLower(strings.TrimSpace(m.Role)) {
+		case "user", "tool":
+			turns++
+		}
+	}
+	return turns
+}
+
+// sliceMessagesAfter 返回 raw 中编号大于 after 的用户轮次部分。
+//
+// 切片按「用户轮次序号」推进，不按消息条数：assistant 发言属于上一轮输出，
+// 它的位置由所属轮次决定。实现上从尾部倒着数用户轮次，保留 after 之后的全部消息
+// （含夹在其中的 assistant 发言与工具调用记录），这样客户端发来的完整历史在
+// 尾部仍然保留，模型能看到「上一轮我说了什么」。
+//
+// after 大于等于当前用户轮次时返回原始内容：没有新增轮次就不该切片。
+//
+// [参数] raw: OpenAI messages 数组原文；after: 已经发过的用户轮次数量。
+// [返回] 切片后的 messages 数组原文；未发生切片时原样返回 raw。
+// 最近修改时间：2026-12-17 04:30:00；改动原因：新增，增量切片。
+func sliceMessagesAfter(raw json.RawMessage, after int) json.RawMessage {
+	if len(raw) == 0 || after <= 0 {
+		return raw
+	}
+	var msgs []chatMessage
+	if errUnmarshal := json.Unmarshal(raw, &msgs); errUnmarshal != nil {
+		return raw
+	}
+
+	// 1. 从头部数用户轮次，定位第 after+1 轮的位置。
+	//
+	// 定位的是「下一个未发送的轮次」而不是「最后一个已发送的轮次」：已发送轮次
+	// 之后还夹着上一轮的助手发言与工具返回记录，那些内容上游已经看到过，
+	// 再发一次只是浪费额度；但新轮次本身必须完整带上。
+	seen := 0
+	cut := -1
+	for i := range msgs {
+		switch strings.ToLower(strings.TrimSpace(msgs[i].Role)) {
+		case "user", "tool":
+			seen++
+			if seen == after+1 {
+				cut = i
+				break
+			}
+		}
+		if cut >= 0 {
+			break
+		}
+	}
+
+	// 2. 没有新增轮次：不切片，宁可重复历史也不能丢上下文。
+	if cut < 0 {
+		return raw
+	}
+
+	// 3. 切点正好落在工具返回上时，往前带上那条助手工具调用记录。
+	//
+	// 工具返回单独出现是残缺的：模型看到「工具返回：文件内容」却不知道这是哪个
+	// 工具的返回。带上调用记录才能对上号，多发一条记录只是多几个字符，
+	// 丢掉它则会让模型以为自己从没调用过工具。
+	if cut > 0 && strings.EqualFold(strings.TrimSpace(msgs[cut].Role), "tool") &&
+		strings.EqualFold(strings.TrimSpace(msgs[cut-1].Role), "assistant") {
+		cut--
+	}
+
+	// 4. 从 cut 开始截取：这之前的用户轮次已经发给上游，不重复发。
+	//
+	// 保留其后的全部消息而不只是用户轮次：夹在中间的助手发言与工具调用记录是
+	// 上一轮的真实轨迹，丢掉它们会让模型以为自己从没调用过工具。
+	sliced := msgs[cut:]
+	out, errMarshal := json.Marshal(sliced)
+	if errMarshal != nil {
+		return raw
+	}
+	return out
+}
+
 // buildPromptWithReserve 折叠提示词，并为调用方后续追加的固定段预留字符预算。
 //
 // 上游 /chat/completion 对 text_block.text 的字符硬上限是 promptCharLimit；
@@ -481,6 +580,34 @@ func buildChatCompletion(model, text, reasoning, conversationID, prompt string) 
 		// 会话 id 作为扩展字段暴露，客户端可用它续接同一会话；不认识的客户端会忽略。
 		"conversation_id": conversationID,
 		"usage":           estimateUsage(prompt, text),
+	}
+}
+
+// attachDegradeObservation 把降职观测结论挂到响应上。
+//
+// 只在观测开关打开时挂：关闭时响应体逐字节不变，视频链路与普通回复的
+// 响应形态不受影响（计划 §11.3 的红线要求本轮只观测不改行为）。
+//
+// 挂的是三个观测事实，不引入任何等价于上游实际模型的字段：
+//
+//   - reasoning_present：本次响应是否带回推理块。
+//   - degraded：本次是否判为降级嫌疑。
+//   - degrade_reason：判定原因，便于事后核对口径。
+//
+// [参数] resp: 响应对象；result: 本轮聚合结果。
+// [返回] 无。
+// 最近修改时间：2026-12-17 14:30:00；改动原因：新增，观测结论落响应扩展。
+func attachDegradeObservation(resp map[string]any, result *completionResult) {
+	if resp == nil || result == nil {
+		return
+	}
+	if !degradeProbeEnabled() {
+		return
+	}
+	resp["reasoning_present"] = result.HasReasoning
+	resp["degraded"] = result.Degraded
+	if reason := degradeResponseReason(result); reason != "" {
+		resp["degrade_reason"] = reason
 	}
 }
 

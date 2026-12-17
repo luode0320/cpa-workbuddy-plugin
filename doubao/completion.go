@@ -309,18 +309,45 @@ func buildCompletionRequest(input requestInput) *completionRequest {
 		botID = defaultBotID
 	}
 
+	// 上游会话续接状态：本轮启用时用它固定上游会话标识与建会话标记。
+	upstream := input.Resume.UpstreamSession
+
 	// 1. 先落地消息块：消息 id 由本地生成，上游只做透传回显。
 	localMessageID := randomUUID()
+	// 确认轮的浏览器请求里没有 local_conversation_id，留空并由 omitempty 省略。
+	localConversationID := ""
+	if !confirm {
+		localConversationID = "local_" + randomUUID()
+	}
+	// 2. 上游会话续接：命中锚点时复用同一条上游会话，并把它认成续接而非新建。
+	//
+	// 三处必须一起改，缺一处上游就认不出历史：
+	//   - client_meta.conversation_id  指回原会话；
+	//   - client_meta.last_section_id 与 last_message_index  指回上一条提问；
+	//   - option.need_create_conversation  置否，否则上游另起新会话。
+	//
+	// local_conversation_id 也必须复用：上游按它把请求认到同一条会话上，
+	// 每轮换新值会让续接退化成孤立的新消息。
+	//
+	// 只在真正命中锚点时覆盖：未命中时 upstream 里没有上游会话标识，
+	// 覆盖会把此刻随机生成的 local_conversation_id 抹成空串，
+	// 而它是上游必填项，缺了会被以 710020202 拒绝。
+	if upstream.Enabled && !confirm && upstream.Decision.Hit {
+		resume.ConversationID = upstream.ConversationID
+		resume.SectionID = upstream.SectionID
+		resume.MessageIndex = upstream.MessageIndex
+		localConversationID = upstream.LocalConversationID
+		needCreate = false
+	}
+
+	// 3. 序号指针在续接覆盖之后才算：续接点可能把 MessageIndex 换成锚点里的值，
+	// 提前算会让续接请求漏掉 last_message_index，上游接不上历史。
+	//
 	// 新会话（未给续接点）显式发 null，与浏览器一致。
 	var lastIndex *int64
 	if resume.MessageIndex > 0 {
 		messageIndex := resume.MessageIndex
 		lastIndex = &messageIndex
-	}
-	// 确认轮的浏览器请求里没有 local_conversation_id，留空并由 omitempty 省略。
-	localConversationID := ""
-	if !confirm {
-		localConversationID = "local_" + randomUUID()
 	}
 	body := &completionRequest{
 		ClientMeta: clientMeta{
@@ -1347,6 +1374,42 @@ type resumePoint struct {
 	SectionID string
 	// MessageIndex 是上一条提问在会话中的序号，0 表示不带。
 	MessageIndex int64
+	// UpstreamSession 是本轮的上游会话续接状态。
+	//
+	// 它不属于客户端语义：客户端看不到、也不需要知道上游会话被固定了。
+	// 它存在的唯一原因是 executor_failover.go 与 executor_stream.go 不可改，
+	// 续接状态只能搭着既有的续接点结构一路传下去。
+	//
+	// 零值表示「本轮不启用上游会话续接」，与 isZero 的判定口径一致：
+	// 客户端自带续接点的请求不受影响。
+	UpstreamSession upstreamSessionState
+}
+
+// upstreamSessionState 是一次请求的上游会话续接状态。
+//
+// 它同时承担三件事：把锚点命中的续接信息带给请求构造阶段、把本轮实际发出去的
+// 本地会话标识与已发送轮次带回提交阶段、以及让请求构造阶段知道本轮该用哪条
+// 上游会话。
+type upstreamSessionState struct {
+	// Enabled 表示本轮启用上游会话续接。
+	Enabled bool
+	// SessionKey 是客户端会话键。
+	SessionKey string
+	// ConversationID 是本轮要复用的上游会话 id。
+	ConversationID string
+	// LocalConversationID 是本轮要复用的本地会话标识。
+	LocalConversationID string
+	// SectionID 是上一轮回复所在分节 id。
+	SectionID string
+	// MessageIndex 是上一条提问在会话中的序号。
+	MessageIndex int64
+	// SentUserTurns 是本轮实际发送的用户轮次总数。
+	//
+	// 它不是客户端带来的轮次数：切片后发出去的只有新增部分，
+	// 但锚点要记的是「上游已经收到多少轮」，所以必须是累计值。
+	SentUserTurns int
+	// Decision 是本轮的锚点决定，供提交阶段使用。
+	Decision upstreamSessionDecision
 }
 
 // isZero 判断是否为「新会话」。
@@ -1371,6 +1434,16 @@ type completionResult struct {
 	MessageIndex int64
 	// Assets 是本次回复中的生成结果（图片/视频），纯文本回复为空。
 	Assets []creationAsset
+	// HasReasoning 表示本次响应是否带回推理块。
+	//
+	// 它是降职判定的唯一观测指标：上游在高推理档下本应产出推理块，
+	// 它缺席就是「推理能力被静默剥夺」的可观测痕迹。
+	HasReasoning bool
+	// Degraded 表示本次是否处于降级态。
+	//
+	// 它的口径由 degrade_probe.go 给出：只对工作模式、高推理档、
+	// 非平凡请求生效，技能管线恒不参与判定。
+	Degraded bool
 }
 
 // resumePointOf 把聚合结果收敛成下一轮可用的续接点。
@@ -1749,11 +1822,21 @@ func collectSamanthaWithResume(ctx context.Context, sa *StoredAuth, text string,
 	if strings.TrimSpace(final) == "" && strings.TrimSpace(reasoning.String()) == "" {
 		return nil, errors.New("上游没有返回内容")
 	}
-	return &completionResult{
+	result := &completionResult{
 		Text:           final,
 		Reasoning:      reasoning.String(),
 		ConversationID: convID,
-	}, nil
+		// 推理块存在性：降职判定的唯一观测指标。
+		//
+		// samantha 通道同样要填：否则这条通道上的降职永远不会被观测到，
+		// 两条通道的观测口径就不一致了。
+		HasReasoning: strings.TrimSpace(reasoning.String()) != "",
+	}
+	// 降职观测：只判定不改行为，被排除的请求不进入统计口径。
+	//
+	// samantha 为真：该通道的思考开关与推理档位无关，不进判定样本集。
+	judgeDegradeOnResult(sa, mode, text, result, true)
+	return result, nil
 }
 
 // completionRequestParams 是一次聚合请求的入参。
@@ -1797,6 +1880,16 @@ func collectCompletionWithResume(ctx context.Context, params completionRequestPa
 	mode := params.Mode
 	resume := params.Resume
 
+	// 0. 上游会话锚点提交统一收口。
+	//
+	// 用具名返回值加 defer 而不是逐个返回点补提交：这条路径的错误返回点有四处，
+	// 逐个补漏一条就会让失败请求留下半更新状态。defer 保证成功与失败都会走提交，
+	// 失败时结果为 nil，提交层据此清掉旧锚点。
+	var upstreamResult *completionResult
+	defer func() {
+		commitUpstreamSessionOnResult(resume, sa, upstreamResult)
+	}()
+
 	// 1. 请求意图：阶段由模型能力与续接点决定，形态由阶段决定。
 	intent := newRequestIntent(mode, resume)
 	if errIntent := validateRequestIntent(intent, resume); errIntent != nil {
@@ -1810,6 +1903,9 @@ func collectCompletionWithResume(ctx context.Context, params completionRequestPa
 	}
 
 	// 3. 组装请求体：阶段决定形态，mode 决定激活视频 skill。
+	//
+	// 本轮实际发出去的本地会话标识要回填到续接状态里：新建会话时这个值是
+	// 此刻才随机生成的，锚点必须记下它，下一轮才能复用同一条上游会话。
 	body := buildCompletionRequest(requestInput{
 		Account: sa,
 		Text:    text,
@@ -1818,6 +1914,9 @@ func collectCompletionWithResume(ctx context.Context, params completionRequestPa
 		Intent:  intent,
 		Video:   params.Video,
 	})
+	if body != nil {
+		resume.UpstreamSession.LocalConversationID = body.ClientMeta.LocalConversationID
+	}
 
 	var (
 		textBuf   strings.Builder
@@ -1952,9 +2051,11 @@ func collectCompletionWithResume(ctx context.Context, params completionRequestPa
 
 	// 4. 发起流式请求并收尾：结束帧之后不再关心剩余字节。
 	if errStream := streamCompletion(ctx, sa, body, handleEvent); errStream != nil {
+		noteWorkModelUnassignedFromError(sa, mode, errStream, time.Now())
 		return nil, errStream
 	}
 	if streamErr != nil {
+		noteWorkModelUnassignedFromError(sa, mode, streamErr, time.Now())
 		return nil, streamErr
 	}
 
@@ -1967,12 +2068,22 @@ func collectCompletionWithResume(ctx context.Context, params completionRequestPa
 	if strings.TrimSpace(final) == "" && strings.TrimSpace(reasoning.String()) == "" && len(assets) == 0 {
 		return nil, errors.New("上游没有返回内容")
 	}
-	return &completionResult{
+	result := &completionResult{
 		Text:           final,
 		Reasoning:      reasoning.String(),
 		ConversationID: convID,
 		SectionID:      sectionID,
 		MessageIndex:   msgIndex,
 		Assets:         assets,
-	}, nil
+		// 推理块存在性：降职判定的唯一观测指标。
+		HasReasoning: strings.TrimSpace(reasoning.String()) != "",
+	}
+	// 降职观测：只判定不改行为，被排除的请求不进入统计口径。
+	judgeDegradeOnResult(sa, mode, text, result, false)
+	// 6. 上游会话锚点提交：请求成功，此刻才写入锚点。
+	//
+	// 提交放在这里是因为它是流式与非流式的共同汇聚点：executor_stream.go 与
+	// executor_failover.go 都不可改，锚点提交必须落在两条路径都会经过的地方。
+	upstreamResult = result
+	return result, nil
 }

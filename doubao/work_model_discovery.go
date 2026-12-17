@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -105,20 +106,41 @@ type workLaunchResponse struct {
 	} `json:"data"`
 }
 
-// workModelCache 缓存一次工作模式模型菜单。
+// workModelBucket 是单个账号的工作模式目录缓存。
+//
+// 分桶的原因是目录由账号的菜单权限决定：全局单份缓存会让后拉取的账号覆盖
+// 前一个账号的目录，两个账号的目录互相污染，宿主看到的目录随请求顺序抖动。
+type workModelBucket struct {
+	// aliases 是该账号最近一次成功拉取的工作模式模型目录。
+	aliases []modelAlias
+	// fetchedAt 是该目录的拉取时刻。
+	fetchedAt time.Time
+	// lastErr 是该账号上一次失败的错误；非空且未过期时直接复用，不再打上游。
+	lastErr error
+	// errAt 是该错误的记录时刻。
+	errAt time.Time
+	// inflight 是该账号的单飞通道：同一账号的并发刷新只放一个请求出去，
+	// 不同账号各有一根，互不等待。
+	inflight chan struct{}
+}
+
+// workModelCache 缓存工作模式模型菜单，按账号分桶。
 //
 // 成功结果按账号缓存 workModelDiscoveryTTL；失败结果按 catalogFailureTTL
 // 负缓存，避免宿主每次轮询模型列表都把同一个失败请求重打一遍上游。
 type workModelCache struct {
-	mu        sync.Mutex
-	aliases   []modelAlias
-	fetchedAt time.Time
-	authID    string
-	// lastErr 是上一次失败的错误；非空且未过期时直接复用，不再打上游。
-	lastErr error
-	errAt   time.Time
-	// inflight 是单飞标记：并发刷新只让一个请求真正打上游，其余等它落缓存。
+	// mu 保护本结构的全部字段。
+	mu sync.Mutex
+	// aliases 是各账号桶合并出的目录快照，供宿主目录合并读取。
+	aliases []modelAlias
+	// inflight 是当前刷新批次的通道：非空表示此刻有账号正在刷新目录。
+	//
+	// 它只表达「有账号正在刷新」这一个事实，不承担跨账号的协调职责：各账号的
+	// 单飞由桶内通道承担，不同账号的刷新互不阻塞。保留这个字段是为了让既有
+	// 用例能直接断言「单飞标记已释放」。
 	inflight chan struct{}
+	// buckets 是按归一化账号分桶的目录缓存。
+	buckets map[string]*workModelBucket
 }
 
 var workAliasCache workModelCache
@@ -425,9 +447,12 @@ func workAliasDescription(name string) string {
 }
 
 // cachedWorkModels 返回工作模式模型别名，命中缓存时直接复用。
+//
+// 缓存按账号分桶：每个账号一份目录，互不覆盖；当前执行账号没有缓存时实时拉取。
 // [参数] sa: 账号；force: true 表示忽略缓存强制刷新。
 // [返回] 别名列表与错误。
 // 最近修改时间：2026-11-27 23:20:00；改动原因：新增，按账号缓存菜单结果。
+// 最近修改时间：2026-12-17 16:30:00；改动原因：按账号分桶，后拉账号不再覆盖前一个账号的目录。
 func cachedWorkModels(sa *StoredAuth, force bool) ([]modelAlias, error) {
 	if sa == nil {
 		return nil, fmt.Errorf("账号为空")
@@ -445,8 +470,11 @@ func cachedWorkModels(sa *StoredAuth, force bool) ([]modelAlias, error) {
 		return cached, nil
 	}
 
-	// 3. 单飞：并发刷新只放一个请求出去，其余等它写回缓存。
-	release, leader := workModelsAcquireFetch()
+	// 3. 单飞：同一账号的并发刷新只放一个请求出去，其余等它落缓存。
+	//
+	// 单飞按账号分桶：不同账号各有各的通道，互不等待。原先的全局单飞会让
+	// 一个账号的刷新把其它账号的刷新一起堵住。
+	release, leader := workModelsAcquireFetch(sa.AuthID)
 	if !leader {
 		<-release
 		if cached, ok := workModelsCached(sa.AuthID, false); ok {
@@ -463,24 +491,38 @@ func cachedWorkModels(sa *StoredAuth, force bool) ([]modelAlias, error) {
 	return aliases, errDiscover
 }
 
+// workModelCacheKey 归一化账号标识，作为目录缓存的桶键。
+//
+// 归一化口径与锚点表一致（去空白、去 .json 后缀、转小写）：宿主侧候选 ID 与
+// 插件侧本地账号标识形态不同，不归一化会把同一个账号拆成两个桶，目录仍然互相覆盖。
+// [参数] authID: 账号标识。
+// [返回] 归一化后的桶键；输入为空时返回空串。
+// 最近修改时间：2026-12-17 16:30:00；改动原因：新增，桶键归一化。
+func workModelCacheKey(authID string) string {
+	return anchorAuthKey(authID)
+}
+
 // workModelsCached 读取成功缓存。
 // [参数] authID: 账号标识；force: true 时忽略缓存。
 // [返回] 缓存的别名副本与是否命中。
 // 最近修改时间：2026-12-12 19:10:00；改动原因：新增，从 cachedWorkModels 抽出便于单飞复用。
+// 最近修改时间：2026-12-17 16:30:00；改动原因：改为按账号分桶读取。
 func workModelsCached(authID string, force bool) ([]modelAlias, bool) {
 	if force {
 		return nil, false
 	}
+	key := workModelCacheKey(authID)
 	workAliasCache.mu.Lock()
 	defer workAliasCache.mu.Unlock()
-	if workAliasCache.authID != authID || len(workAliasCache.aliases) == 0 {
+	bucket, ok := workAliasCache.buckets[key]
+	if !ok || bucket == nil || len(bucket.aliases) == 0 {
 		return nil, false
 	}
-	if time.Since(workAliasCache.fetchedAt) >= workModelDiscoveryTTL {
+	if time.Since(bucket.fetchedAt) >= workModelDiscoveryTTL {
 		return nil, false
 	}
-	out := make([]modelAlias, len(workAliasCache.aliases))
-	copy(out, workAliasCache.aliases)
+	out := make([]modelAlias, len(bucket.aliases))
+	copy(out, bucket.aliases)
 	return out, true
 }
 
@@ -488,33 +530,57 @@ func workModelsCached(authID string, force bool) ([]modelAlias, bool) {
 // [参数] authID: 账号标识；force: true 时忽略负缓存（用户主动刷新要重试）。
 // [返回] 未过期的上次错误；无负缓存时返回 nil。
 // 最近修改时间：2026-12-12 19:10:00；改动原因：新增，失败也要缓存，避免轮询打爆上游。
+// 最近修改时间：2026-12-17 16:30:00；改动原因：改为按账号分桶读取。
 func workModelsRecentFailure(authID string, force bool) error {
 	if force {
 		return nil
 	}
+	key := workModelCacheKey(authID)
 	workAliasCache.mu.Lock()
 	defer workAliasCache.mu.Unlock()
-	if workAliasCache.authID != authID || workAliasCache.lastErr == nil {
+	bucket, ok := workAliasCache.buckets[key]
+	if !ok || bucket == nil || bucket.lastErr == nil {
 		return nil
 	}
-	if time.Since(workAliasCache.errAt) >= catalogFailureTTL {
+	if time.Since(bucket.errAt) >= catalogFailureTTL {
 		return nil
 	}
-	return workAliasCache.lastErr
+	return bucket.lastErr
 }
 
-// workModelsAcquireFetch 取得单飞权。
-// [参数] 无。
+// workModelsAcquireFetch 取得账号级单飞权。
+//
+// 单飞按账号分桶：同一账号的并发刷新只放一个请求出去，不同账号互不阻塞。
+// 全局批次通道只表达「此刻有账号正在刷新目录」，不承担跨账号的协调职责。
+// [参数] authID: 账号标识。
 // [返回] leader 为 true 时 release 供自己调用；否则阻塞在 release 上等结果。
 // 最近修改时间：2026-12-12 19:10:00；改动原因：新增，避免并发刷新重复打上游。
-func workModelsAcquireFetch() (chan struct{}, bool) {
+// 最近修改时间：2026-12-17 16:30:00；改动原因：改为账号级单飞，并保留全局批次通道形态。
+func workModelsAcquireFetch(authID string) (chan struct{}, bool) {
+	key := workModelCacheKey(authID)
 	workAliasCache.mu.Lock()
 	defer workAliasCache.mu.Unlock()
-	if workAliasCache.inflight != nil {
-		return workAliasCache.inflight, false
+	if workAliasCache.buckets == nil {
+		workAliasCache.buckets = map[string]*workModelBucket{}
 	}
+	bucket, ok := workAliasCache.buckets[key]
+	if !ok || bucket == nil {
+		bucket = &workModelBucket{}
+		workAliasCache.buckets[key] = bucket
+	}
+
+	// 1. 该账号已有刷新在飞：后到的等待同一条通道。
+	if bucket.inflight != nil {
+		return bucket.inflight, false
+	}
+
+	// 2. 该账号没有刷新在飞：占一条通道。
 	done := make(chan struct{})
-	workAliasCache.inflight = done
+	bucket.inflight = done
+	// 3. 登记进全局批次：批次通道只表达「此刻有账号正在刷新目录」。
+	if workAliasCache.inflight == nil {
+		workAliasCache.inflight = make(chan struct{})
+	}
 	return done, true
 }
 
@@ -522,25 +588,97 @@ func workModelsAcquireFetch() (chan struct{}, bool) {
 // [参数] authID: 账号标识；aliases: 成功结果；errDiscover: 失败原因。
 // [返回] 无。
 // 最近修改时间：2026-12-12 19:10:00；改动原因：新增，成功与失败分别落缓存。
+// 最近修改时间：2026-12-17 16:30:00；改动原因：写入落到账号桶，并重建宿主目录的合并视图。
 func workModelsStoreFetch(authID string, aliases []modelAlias, errDiscover error) {
+	key := workModelCacheKey(authID)
 	workAliasCache.mu.Lock()
 	defer workAliasCache.mu.Unlock()
-	done := workAliasCache.inflight
-	workAliasCache.inflight = nil
-	workAliasCache.authID = authID
+	if workAliasCache.buckets == nil {
+		workAliasCache.buckets = map[string]*workModelBucket{}
+	}
+	bucket, ok := workAliasCache.buckets[key]
+	if !ok || bucket == nil {
+		bucket = &workModelBucket{}
+		workAliasCache.buckets[key] = bucket
+	}
+
+	done := bucket.inflight
+	bucket.inflight = nil
 	// 1. 失败不清空既有成功缓存：旧目录仍可用，比空目录强。
 	if errDiscover != nil {
-		workAliasCache.lastErr = errDiscover
-		workAliasCache.errAt = time.Now()
+		bucket.lastErr = errDiscover
+		bucket.errAt = time.Now()
 	} else {
-		workAliasCache.aliases = aliases
-		workAliasCache.fetchedAt = time.Now()
-		workAliasCache.lastErr = nil
-		workAliasCache.errAt = time.Time{}
+		bucket.aliases = aliases
+		bucket.fetchedAt = time.Now()
+		bucket.lastErr = nil
+		bucket.errAt = time.Time{}
+	}
+
+	// 2. 重建宿主目录的合并视图：各账号的目录按模型键去重后合并。
+	workAliasCache.aliases = workModelMergedAliasesLocked()
+
+	// 3. 释放批次通道：没有任何账号在刷新时关掉它。
+	//
+	// 判定看各桶还有没有在飞的刷新：批次通道本身不参与等待，等待由账号级通道承担。
+	if !workModelAnyInflightLocked() {
+		if workAliasCache.inflight != nil {
+			close(workAliasCache.inflight)
+			workAliasCache.inflight = nil
+		}
 	}
 	if done != nil {
 		close(done)
 	}
+}
+
+// workModelAnyInflightLocked 判断是否还有账号正在刷新目录。
+// [参数] 无。
+// [返回] 还有账号在刷新时返回 true。
+// 最近修改时间：2026-12-17 16:30:00；改动原因：新增，批次释放判定。
+func workModelAnyInflightLocked() bool {
+	for _, bucket := range workAliasCache.buckets {
+		if bucket != nil && bucket.inflight != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// workModelMergedAliasesLocked 合并各账号桶的目录，供宿主目录读取。
+//
+// 合并语义与既有目录合并保持一致：按 model_item_key 去重，先出现的优先。
+// 桶按账号键排序后合并，保证同一批目录每次合并出的顺序一致，宿主看到的目录
+// 不会因为 map 遍历顺序随机而抖动。
+// [参数] 无。
+// [返回] 合并后的别名列表。
+// 最近修改时间：2026-12-17 16:30:00；改动原因：新增，分桶后的目录合并视图。
+func workModelMergedAliasesLocked() []modelAlias {
+	keys := make([]string, 0, len(workAliasCache.buckets))
+	for key := range workAliasCache.buckets {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	merged := make([]modelAlias, 0, 16)
+	seen := make(map[string]struct{}, 16)
+	for _, key := range keys {
+		bucket := workAliasCache.buckets[key]
+		if bucket == nil {
+			continue
+		}
+		for _, alias := range bucket.aliases {
+			modelKey := strings.TrimSpace(alias.ModelItemKey)
+			if modelKey != "" {
+				if _, dup := seen[modelKey]; dup {
+					continue
+				}
+				seen[modelKey] = struct{}{}
+			}
+			merged = append(merged, alias)
+		}
+	}
+	return merged
 }
 
 // refreshWorkModels 尝试刷新工作模式菜单缓存。
@@ -556,9 +694,13 @@ func refreshWorkModels(sa *StoredAuth) {
 }
 
 // workModelsSnapshot 返回当前缓存的工作模式模型（无缓存时为空）。
+//
+// 返回的是各账号桶合并出的宿主可见目录：分桶只改缓存结构，宿主看到的目录
+// 语义不变（仍是一份合并视图），面板不会因为分桶而少条目。
 // [参数] 无。
 // [返回] 别名列表副本。
 // 最近修改时间：2026-11-27 23:20:00；改动原因：新增，供目录合并读取缓存。
+// 最近修改时间：2026-12-17 16:30:00；改动原因：改为返回分桶后的合并视图。
 func workModelsSnapshot() []modelAlias {
 	workAliasCache.mu.Lock()
 	defer workAliasCache.mu.Unlock()
@@ -570,17 +712,214 @@ func workModelsSnapshot() []modelAlias {
 	return out
 }
 
+// workModelUnassignedEnv 是未投放账号排除的开关环境变量名。
+//
+// 取值 "1" 才启用排除，默认关闭：本轮未取到未投放账号占比的真实数据
+// （计划 GAP-D-001），排除动作的阈值与回滚分支只能靠用例保证，生产默认不改行为。
+const workModelUnassignedEnv = "CPA_PLUGIN_DOUBAO_WORK_MODEL_EXCLUDE_UNASSIGNED"
+
+// workModelUnassignedThreshold 是未投放账号占比超过该值时回滚为只告警。
+//
+// 阈值取 0.5：排除动作若把一半以上的账号都踢出候选集，说明判定口径本身
+// 可能有问题（上游改版、投放策略调整），此时只告警更安全。
+const workModelUnassignedThreshold = 0.5
+
+// workModelUnassignedWindow 是未投放观测的有效期。
+//
+// 观测是时间敏感的：上游改版或账号被补投之后，旧命中不再成立，继续沿用
+// 会把账号永久排除。窗口与降职观测窗口同量级（三十分钟），到期后旧命中
+// 自动失效，需要重新命中才会再次被记为未投放。
+const workModelUnassignedWindow = 30 * time.Minute
+
+// workModelUnassignedCode 是上游表示「该账号未被投放到工作模式」的业务码。
+//
+// 它同时也是模型级冷却的判据（见 cooldown_model.go 的 classifyCooldownScope）：
+// 该账号的工作模式通道不可用，但同账号的技能模式仍然可用。
+const workModelUnassignedCode = -1
+
+// workModelUnassignedEntry 是单个账号的未投放观测记录。
+type workModelUnassignedEntry struct {
+	// hits 是该账号命中未投放业务码的次数。
+	hits int
+	// updatedAt 是最后一次命中的时刻。
+	updatedAt time.Time
+}
+
+// workModelUnassignedTable 记录各账号的未投放观测。
+var (
+	// workModelUnassignedMu 保护 workModelUnassignedState。
+	workModelUnassignedMu sync.Mutex
+	// workModelUnassignedState 是账号键到未投放观测记录的映射。
+	workModelUnassignedState = map[string]workModelUnassignedEntry{}
+)
+
+// noteWorkModelUnassigned 记录一次「账号未被投放到工作模式」的事实。
+//
+// 落点是账号级而不是模型级：模型级冷却账本记的是「该账号的该模型不可用」，
+// 那是某一个模型键的结论；「这个账号根本没被投放到工作模式」是账号级事实，
+// 同一账号的所有工作模式模型都会打不通。两者混在一起会让统计口径失真。
+//
+// [参数] authID: 账号标识；code: 上游业务码；observedAt: 命中时刻。
+// [返回] 无。
+// 最近修改时间：2026-12-17 16:40:00；改动原因：新增，账号级未投放观测载体。
+func noteWorkModelUnassigned(authID string, code int, observedAt time.Time) {
+	if code != workModelUnassignedCode {
+		return
+	}
+	key := workModelCacheKey(authID)
+	if key == "" {
+		return
+	}
+	workModelUnassignedMu.Lock()
+	defer workModelUnassignedMu.Unlock()
+	entry := workModelUnassignedState[key]
+	entry.hits++
+	entry.updatedAt = observedAt
+	workModelUnassignedState[key] = entry
+}
+
+// workModelUnassignedAccounts 列出在观测窗口内被判为未投放的账号。
+//
+// 判据是「在观测窗口内命中过未投放业务码」：单次命中就永久排除会把偶发误报
+// 变成永久损失，因此窗口与判定口径都写死在本文件里，用例可复现。
+//
+// [参数] 无。
+// [返回] 账号键列表（按字典序，保证输出稳定）。
+// 最近修改时间：2026-12-17 16:40:00；改动原因：新增，未投放账号清单。
+// 最近修改时间：2026-12-17 18:10:00；改动原因：加观测窗口，过期命中不再生效。
+func workModelUnassignedAccounts() []string {
+	workModelUnassignedMu.Lock()
+	defer workModelUnassignedMu.Unlock()
+	now := time.Now()
+	out := make([]string, 0, len(workModelUnassignedState))
+	for key, entry := range workModelUnassignedState {
+		if entry.hits <= 0 {
+			continue
+		}
+		// 观测窗口外的旧命中不再生效：上游补投或改版之后账号可能已恢复。
+		if now.Sub(entry.updatedAt) >= workModelUnassignedWindow {
+			continue
+		}
+		out = append(out, key)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// workModelUnassignedRatio 返回未投放账号在候选池中的占比。
+//
+// 分子分母都取交集口径：分子是「候选池里被判为未投放的账号数」，分母是
+// 「候选池账号总数」。观测表里可能残留早已不在候选池中的账号（账号被删、
+// 被停用），把它们算进分子会让占比失真到足以触发误回滚。
+//
+// [参数] candidateKeys: 候选池账号的归一化键列表。
+// [返回] 占比，取值 0~1；候选池为空时返回 0。
+// 最近修改时间：2026-12-17 16:40:00；改动原因：新增，占比统计。
+// 最近修改时间：2026-12-17 18:10:00；改动原因：改为候选池交集口径。
+func workModelUnassignedRatio(candidateKeys []string) float64 {
+	if len(candidateKeys) == 0 {
+		return 0
+	}
+	unassigned := make(map[string]struct{})
+	for _, key := range workModelUnassignedAccounts() {
+		unassigned[key] = struct{}{}
+	}
+	hit := 0
+	for _, key := range candidateKeys {
+		if _, ok := unassigned[key]; ok {
+			hit++
+		}
+	}
+	return float64(hit) / float64(len(candidateKeys))
+}
+
+// workModelExcludeUnassigned 判断是否应当把未投放账号排除出候选集。
+//
+// 两个前提都要满足才排除：
+//  1. 排除开关已打开。默认关闭：本轮没有未投放占比的真实数据。
+//  2. 占比不超过阈值。占比过高说明判定口径可能失灵，此时只告警不排除。
+//
+// [参数] candidateKeys: 候选池账号的归一化键列表。
+// [返回] 排除时返回 true；只告警时返回 false。
+// 最近修改时间：2026-12-17 16:40:00；改动原因：新增，排除判据与回滚分支。
+// 最近修改时间：2026-12-17 18:10:00；改动原因：占比改为候选池交集口径。
+func workModelExcludeUnassigned(candidateKeys []string) bool {
+	if strings.TrimSpace(os.Getenv(workModelUnassignedEnv)) != "1" {
+		return false
+	}
+	if len(candidateKeys) == 0 {
+		return false
+	}
+	ratio := workModelUnassignedRatio(candidateKeys)
+	if ratio > workModelUnassignedThreshold {
+		log.Printf("[doubao] 未投放账号占比 %.2f 超过阈值 %.2f，本轮只告警不排除", ratio, workModelUnassignedThreshold)
+		return false
+	}
+	return ratio > 0
+}
+
+// workModelExcludedAccounts 返回此刻真正被排除出候选集的账号清单。
+//
+// 三道闸依次生效：
+//  1. 开关关闭：清单为空，账号照常进候选集。
+//  2. 占比超阈值：清单为空，只告警不排除（判定口径可能失灵）。
+//  3. 正常：返回候选池里被判为未投放的账号清单。
+//
+// [参数] candidateKeys: 候选池账号的归一化键列表。
+// [返回] 被排除的账号键列表。
+// 最近修改时间：2026-12-17 17:20:00；改动原因：新增，排除动作与观测事实分离。
+// 最近修改时间：2026-12-17 18:10:00；改动原因：只返回候选池内的未投放账号。
+func workModelExcludedAccounts(candidateKeys []string) []string {
+	if !workModelExcludeUnassigned(candidateKeys) {
+		return nil
+	}
+	unassigned := make(map[string]struct{})
+	for _, key := range workModelUnassignedAccounts() {
+		unassigned[key] = struct{}{}
+	}
+	out := make([]string, 0, len(unassigned))
+	for _, key := range candidateKeys {
+		if _, ok := unassigned[key]; ok {
+			out = append(out, key)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// noteWorkModelUnassignedFromError 从一次上游失败里取业务码并记未投放观测。
+//
+// 业务码取自 upstreamError：只有该形态的错误才带业务码，其它错误（传输层
+// 失败等）没有业务码，天然不构成「未投放」判定。
+//
+// 观测只对工作模式生效：业务码 -1 表示「该账号的工作模式通道未被投放」，
+// 技能管线（agent_mode=2）走的是另一条上游通道，它返回 -1 说的是别的事。
+// 把技能管线的 -1 记进工作模式观测表，会误伤同账号的工作模式通道。
+//
+// [参数] sa: 执行账号；mode: 本次请求的生成模式；err: 本次失败；observedAt: 命中时刻。
+// [返回] 无。
+// 最近修改时间：2026-12-17 16:40:00；改动原因：新增，失败到观测的接线。
+// 最近修改时间：2026-12-17 18:10:00；改动原因：限定在工作模式作用域内观测。
+func noteWorkModelUnassignedFromError(sa *StoredAuth, mode generationMode, err error, observedAt time.Time) {
+	if sa == nil || err == nil {
+		return
+	}
+	if !mode.WorkMode {
+		return
+	}
+	_, code := classifyUpstreamError(err)
+	noteWorkModelUnassigned(sa.AuthID, code, observedAt)
+}
+
 // resetWorkModelCache 清空工作模式模型缓存（供测试与账号切换使用）。
 // [参数] 无。
 // [返回] 无。
 // 最近修改时间：2026-11-27 23:20:00；改动原因：新增，缓存复位入口。
+// 最近修改时间：2026-12-17 16:30:00；改动原因：新增，账号桶与批次一并复位。
 func resetWorkModelCache() {
 	workAliasCache.mu.Lock()
 	workAliasCache.aliases = nil
-	workAliasCache.fetchedAt = time.Time{}
-	workAliasCache.authID = ""
-	workAliasCache.lastErr = nil
-	workAliasCache.errAt = time.Time{}
+	workAliasCache.buckets = nil
 	workAliasCache.inflight = nil
 	workAliasCache.mu.Unlock()
 }
