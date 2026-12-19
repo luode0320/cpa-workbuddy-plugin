@@ -474,6 +474,16 @@ func isAccountCoolingDown(authID string) bool {
 	if authID == "" {
 		return false
 	}
+	// 永久封禁（11140）是独立的一层：凭据已被上游封死，永不自动恢复，
+	// 与「到期自动恢复」的冷却语义正好相反。它必须在这里单独判一次——
+	// active_auth.go 的 accountRoutable 走的是本函数而不是
+	// isAuthModelCoolingDown，漏掉这层会让被封账号继续承流。
+	//
+	// 判据放在取 failoverMu 之前：isPermanentBanned 会取 sidecar 锁，
+	// 而 failoverMu → failoverStateMu 的嵌套顺序尚未约定，不要凭空引入。
+	if isPermanentBanned(authID) {
+		return true
+	}
 	// 双写判据第一层：本进程已把该号写盘禁用。禁用探活把它恢复前，
 	// 无论阶梯是否已到期，都不应再承载流量——冷却到期不代表故障消除。
 	if isFailoverDisabledLocal(authID) {
@@ -545,10 +555,13 @@ func isAuthModelCoolingDown(authID, model string) bool {
 
 // resetAccountFailover clears the failure counter and cooldown after a
 // successful request. Call it on every upstream success.
-func resetAccountFailover(authID string) {
-	if !failoverActive() {
-		return
-	}
+// resetCooldownState 清空一个账号的内存冷却阶梯，不触碰盘上状态。
+//
+// 供积分分级恢复（credit_disable.go）等「确认账号已恢复」的路径调用，
+// 与 resetAccountFailover 的差别是它不检查 failoverActive() 开关。
+// [参数] authID：账号标识。
+// [返回] 无。
+func resetCooldownState(authID string) {
 	failoverMu.Lock()
 	defer failoverMu.Unlock()
 	for _, k := range failoverKeysLocked(authID) {
@@ -561,6 +574,13 @@ func resetAccountFailover(authID string) {
 			st.modelStates = nil
 		}
 	}
+}
+
+func resetAccountFailover(authID string) {
+	if !failoverActive() {
+		return
+	}
+	resetCooldownState(authID)
 }
 
 // resetAuthModelFailover 只清除指定账号×模型的冷却，保留账号级状态。

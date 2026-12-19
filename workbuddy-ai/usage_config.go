@@ -67,6 +67,8 @@ func configure(raw []byte) {
 	// out of the box.
 	nextSchedulerMode := schedulerModeSession
 	nextKeepaliveAuto := true
+	// keepalive_interval_hours：主动续期的承诺间隔（小时）。0 表示使用缺省值。
+	nextKeepaliveIntervalHours := 0
 	nextMgmtKey := ""
 	// failover default: enabled. Explicit account_failover: false disables the
 	// whole cooldown mechanism (pre-failover behavior).
@@ -92,6 +94,24 @@ func configure(raw []byte) {
 
 	nextRetryOn4xx := retryOn4xxDefault
 	retryOn4xxSeen := false
+
+	// context_char_budget: 上下文字符预算。0 表示关闭裁剪（全量透传）。
+	// 这是裁剪链路的唯一应急开关：一旦裁剪在上游引发协议性 400，
+	// 运维填 0 即可在不回滚版本的前提下立刻恢复旧的全量透传行为。
+	// 缺键时保持当前值，避免无关的重载把已有覆盖悄悄抹掉。
+	nextContextCharBudget := loadedContextCharBudget()
+	contextBudgetSeen := false
+
+	// context_keep_head_messages / context_keep_tail_messages: 裁剪时始终保留的
+	// 头尾消息条数。缺键时保持当前值，避免无关的重载把已有覆盖悄悄抹掉。
+	nextContextKeepHead := loadedContextKeepHeadMessages()
+	contextKeepHeadSeen := false
+	nextContextKeepTail := loadedContextKeepTailMessages()
+	contextKeepTailSeen := false
+
+	// dsh_fingerprint_neutralize: DSH 客户端指纹中和。默认开启；关闭后只保留
+	// 品牌词改写，用于上游撤销该风控规则后的快速回退（见 keyword_neutralize.go）。
+	nextDSHFingerprintNeutralize := dshFingerprintNeutralizeOn()
 
 	// rotation_*: 连续使用轮换。四个键里任何一个缺失都回落到默认值，
 	// 因为存量配置里没有这些键，不能因此把轮换意外打开。
@@ -171,6 +191,42 @@ func configure(raw []byte) {
 					v = strings.Trim(v, "\"'")
 					nextKeepaliveAuto = v == "true" || v == "1" || v == "yes" || v == "on"
 				}
+				if strings.HasPrefix(line, "keepalive_interval_hours:") {
+					// 主动续期间隔（小时）。非正数视为缺省；解析失败保持当前值。
+					v := strings.TrimSpace(strings.TrimPrefix(line, "keepalive_interval_hours:"))
+					v = strings.Trim(v, "\"'")
+					if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+						nextKeepaliveIntervalHours = n
+					}
+				}
+				if strings.HasPrefix(line, "context_char_budget:") {
+					v := strings.TrimSpace(strings.TrimPrefix(line, "context_char_budget:"))
+					v = strings.Trim(v, "\"'")
+					if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+						nextContextCharBudget = n
+						contextBudgetSeen = true
+					}
+				}
+				if strings.HasPrefix(line, "context_keep_head_messages:") {
+					// 裁剪时始终保留的最前消息条数。首轮通常是 system 提示与核心需求。
+					// <=0 忽略（保持当前值），避免误配成 0 把头部保留关掉。
+					v := strings.TrimSpace(strings.TrimPrefix(line, "context_keep_head_messages:"))
+					v = strings.Trim(v, "\"'")
+					if n, err := strconv.Atoi(v); err == nil {
+						nextContextKeepHead = n
+						contextKeepHeadSeen = true
+					}
+				}
+				if strings.HasPrefix(line, "context_keep_tail_messages:") {
+					// 裁剪时始终保留的最近消息条数。最近几轮承载当前任务语境。
+					// <=0 忽略（保持当前值），避免误配成 0 把尾部保留关掉。
+					v := strings.TrimSpace(strings.TrimPrefix(line, "context_keep_tail_messages:"))
+					v = strings.Trim(v, "\"'")
+					if n, err := strconv.Atoi(v); err == nil {
+						nextContextKeepTail = n
+						contextKeepTailSeen = true
+					}
+				}
 				if strings.HasPrefix(line, "retry_on_4xx:") {
 					retryOn4xxSeen = true
 					if n, ok := parseRetryOn4xxLine(line); ok {
@@ -209,6 +265,11 @@ func configure(raw []byte) {
 				}
 				// slow_*: 慢速账号冷却。六个键共同决定判定结果，任一出现即整套写入；
 				// 全缺时保持当前值，避免一次无关 reconfigure 把显式关闭冲回默认开启。
+				if strings.HasPrefix(line, "dsh_fingerprint_neutralize:") {
+					v := strings.TrimSpace(strings.TrimPrefix(line, "dsh_fingerprint_neutralize:"))
+					v = strings.Trim(v, "\"'")
+					nextDSHFingerprintNeutralize = v == "true" || v == "1" || v == "yes" || v == "on"
+				}
 				if strings.HasPrefix(line, "slow_account_enabled:") {
 					slowSeen = true
 					v := strings.TrimSpace(strings.TrimPrefix(line, "slow_account_enabled:"))
@@ -314,6 +375,42 @@ func configure(raw []byte) {
 	keepaliveAutoMu.Lock()
 	keepaliveAuto = nextKeepaliveAuto
 	keepaliveAutoMu.Unlock()
+
+	setKeepaliveIntervalHours(nextKeepaliveIntervalHours)
+
+	// 上下文预算写回。只在配置里真的出现该键时才覆盖：缺键时保持当前值，
+	// 让「运维手工填 0 关闭裁剪」不会被一次无关的重载悄悄打开。
+	if contextBudgetSeen {
+		prevBudget := loadedContextCharBudget()
+		setContextCharBudget(nextContextCharBudget)
+		if prevBudget != nextContextCharBudget {
+			log.Printf("[workbuddy-ai] context budget applied: chars=%d (0 = 关闭裁剪)", nextContextCharBudget)
+		}
+	}
+
+	// 头尾保留条数写回。同样只在配置里出现该键时才覆盖，<=0 的值由 setter 忽略。
+	if contextKeepHeadSeen {
+		prevHead := loadedContextKeepHeadMessages()
+		setContextKeepHeadMessages(nextContextKeepHead)
+		if prevHead != loadedContextKeepHeadMessages() {
+			log.Printf("[workbuddy-ai] context keep head applied: messages=%d", loadedContextKeepHeadMessages())
+		}
+	}
+	if contextKeepTailSeen {
+		prevTail := loadedContextKeepTailMessages()
+		setContextKeepTailMessages(nextContextKeepTail)
+		if prevTail != loadedContextKeepTailMessages() {
+			log.Printf("[workbuddy-ai] context keep tail applied: messages=%d", loadedContextKeepTailMessages())
+		}
+	}
+
+	// DSH 指纹中和开关写回。只在真正变化时留痕：这条日志是排查
+	// 「规则是否被配置误关」的第一现场，但重载频繁，不能每次都打。
+	prevDSHNeutralize := dshFingerprintNeutralizeOn()
+	setDSHFingerprintNeutralize(nextDSHFingerprintNeutralize)
+	if prevDSHNeutralize != nextDSHFingerprintNeutralize {
+		log.Printf("[workbuddy-ai] dsh fingerprint neutralize: enabled=%v", nextDSHFingerprintNeutralize)
+	}
 
 	// management key: config_yaml > env > keep existing. Empty stays empty
 	// (plugin-layer auth disabled, host middleware still guards).

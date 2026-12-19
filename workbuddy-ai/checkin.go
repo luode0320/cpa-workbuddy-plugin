@@ -169,6 +169,11 @@ func processAutoCheckinAccount(f pluginapi.HostAuthFileEntry, doCheckin bool) {
 					// 签到新增的积分包必须当场落盘，否则重启后这段收益消失。
 					tagCreditsPersist(sa.Account.UID, cr2)
 					flushCreditsSnapshots()
+					// 签到会改变余额，因此必须立即重跑三档分级：新积分可能
+					// 让一个被本机制禁用的号达到解禁条件，也可能让档位从
+					// 保活升回正常。等待下一轮小时扫描会让这段窗口白等一小时。
+					recordCreditSnapshot(f.ID, cr2, sa.Account.Nickname, accountRegion(sa))
+					gradeCreditsForAuth(f.AuthIndex, f.ID, sa, cr2)
 				}
 			}
 		}

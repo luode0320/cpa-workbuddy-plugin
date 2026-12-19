@@ -178,6 +178,9 @@ func watchdogLoop() {
 	// 首个循环体在 10 分钟后才落盘。为避免「重启后一小时才攒到盘上」，让首轮
 	// 刷新完成后的那次 flush 由 refresh runner 收尾时触发（见 doFetchOne）。
 	for {
+		if retireIfSuperseded("watchdog loop") {
+			return
+		}
 		timer := time.NewTimer(watchdogIntervalDefault)
 		select {
 		case <-watchdogTickCh:

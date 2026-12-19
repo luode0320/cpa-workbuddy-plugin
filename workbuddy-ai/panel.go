@@ -23,6 +23,7 @@ type wbAccount struct {
 	Plan         string          `json:"plan"`
 	Status       string          `json:"status"`
 	CreatedAt    string          `json:"created_at,omitempty"`
+	ExpiresAt    string          `json:"expires_at,omitempty"` // token 过期时间 (RFC3339)，来自 auth.expiresAt
 	Disabled     bool            `json:"disabled"`
 	Selected     bool            `json:"selected"`
 	TestFailed   bool            `json:"test_failed"`
@@ -43,6 +44,15 @@ type wbAccount struct {
 	// FailoverUnconfirmed 表示盘上写着禁用但宿主列表仍为 enabled——写盘尚未被
 	// 宿主吸收，这个号此刻仍会被路由。它是「显示与实际不符」的唯一在线判据。
 	FailoverUnconfirmed bool `json:"failover_unconfirmed,omitempty"`
+	// Permanent 表示该账号被上游 11140 账号级永久封禁（凭据已被封死）。
+	// 它与冷却不同：冷却到期自动恢复，永久封禁永不自动恢复，只能人工清除。
+	Permanent bool `json:"permanent,omitempty"`
+	// PermanentModel 是触发永久封禁的上游模型名，供面板与人工诊断。
+	PermanentModel string `json:"permanent_model,omitempty"`
+	// OrphanDisable 表示该账号盘上 disabled:true 但不带任何归属标记。
+	// 归属（谁禁的）一旦丢失，无法判断是否该自动恢复，插件侧绝不自动启用，
+	// 只在面板暴露提示，交人工决策。
+	OrphanDisable bool `json:"orphan_disable,omitempty"`
 }
 
 // resolveRegisteredState 判定账号是否已完成注册。已有 plan（trial/free/付费）的账号
@@ -168,6 +178,10 @@ func buildDashboardEx(force, fetchCredits bool) map[string]any {
 			if t, ok := parseCreatedAtFromAccessToken(sa.Auth.AccessToken); ok {
 				acct.CreatedAt = t.Format(time.RFC3339)
 			}
+			// ExpiresAt：access token 过期时间（unix 秒）；0 表示未知/旧账号，不展示。
+			if sa.Auth.ExpiresAt > 0 {
+				acct.ExpiresAt = time.Unix(sa.Auth.ExpiresAt, 0).UTC().Format(time.RFC3339)
+			}
 			if phys != nil {
 				acct.Disabled = phys.Disabled
 				acct.TestFailed = parseTestFailedFromAuthJSON(phys.JSON)
@@ -184,6 +198,18 @@ func buildDashboardEx(force, fetchCredits bool) map[string]any {
 				// 结束都用内存 Metadata 重建文件，标记与 disabled 都可能被覆盖）。
 				// 把不一致暴露出来，避免面板显示「已禁用」而实际仍在吃流量。
 				acct.FailoverUnconfirmed = failoverUnconfirmed(acct.FailoverDisabled, f.Disabled)
+				// 永久封禁读盘：11140 是凭据被上游封死的硬事实，盘上带标记就该显示。
+				// 它与 disabled 无关——人工启用不会让被封凭据恢复，插件侧排除仍然保留，
+				// 直到用户在面板显式清除标记。
+				doc2 := parseFailoverAuthDoc(phys.JSON)
+				if doc2.permanent {
+					acct.Permanent = true
+				}
+				// 孤儿禁用：盘上 disabled:true 但不带任何归属标记。
+				if acct.Disabled && !doc2.manualDisable && !doc2.exhaustedDisable &&
+					!doc2.lowCreditDisable && !doc2.permanent {
+					acct.OrphanDisable = true
+				}
 				if phys.Name != "" {
 					acct.Name = phys.Name
 				}
@@ -292,6 +318,12 @@ func buildDashboardEx(force, fetchCredits bool) map[string]any {
 		if !out[i].FailoverDisabled && isFailoverDisabledLocal(out[i].AuthID) {
 			out[i].FailoverDisabled = true
 			out[i].FailoverModel = failoverProbeModelFor(out[i].AuthID)
+		}
+		// 永久封禁：内存集合是热路径真相源（sidecar 已由启动载入同步进来），
+		// 盘上标记只作交叉核对。人工启用不解除这里的排除。
+		if isPermanentBanned(out[i].AuthID) {
+			out[i].Permanent = true
+			out[i].PermanentModel = permanentBanModel(out[i].AuthID)
 		}
 	}
 	resp := map[string]any{

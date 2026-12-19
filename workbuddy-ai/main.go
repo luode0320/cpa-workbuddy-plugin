@@ -57,6 +57,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -107,6 +108,19 @@ var (
 const loginStatesPruneInterval = time.Minute
 
 func init() {
+	// 登记本实例所有权标记：宿主热重载不调用 plugin_shutdown，旧实例的常驻
+	// 循环会一直跑下去，各循环用 retireIfSuperseded 自行退出（见 instance_guard.go）。
+	claimPluginInstance()
+	// 永久封禁（11140）的跨重启记忆由 sidecar 承担，载入点在这里：必须在任何
+	// 路由判据可用之前完成，否则重启后的第一个请求会放行一个被封账号。
+	if n := loadPermanentBansFromSidecar(); n > 0 {
+		log.Printf("[workbuddy-ai] loaded %d permanently banned accounts from sidecar", n)
+	}
+	// 存量清理：退役前的 sidecar 条目记录的是「写盘禁用」，那条链路已不存在，
+	// 启动时把它们从文件里物理删掉，避免磁盘上长期留着失效的「禁用账本」。
+	if n := cleanupRetiredFailoverStateEntries(); n > 0 {
+		log.Printf("[workbuddy-ai] failover sidecar cleanup: removed %d retired entries from disk", n)
+	}
 	// 启动错峰：避免多个插件在同一时刻拉起后台循环形成内存与请求峰值。
 	goAfterStartupJitter(watchdogLoop)
 	// 禁用探活：每 10 分钟串行遍历被本机制禁用的账号，回放失败模型，成功即解除禁用。
@@ -115,6 +129,10 @@ func init() {
 	// 外部启用对账：每 2 分钟把「用户已手动启用」同步回插件侧（含盘上陈旧标记），
 	// 否则手动启用的号最长 10 分钟仍被排除。
 	goAfterStartupJitter(failoverReconcileLoop)
+	// 积分扫描：每小时串行刷新全部账号（不区分启用/禁用），写 sidecar 后
+	// 逐个跑三档分级检查。与 watchdog 分工：watchdog 管探活，本循环管积分。
+	// 首轮带抖动，避免六个插件同刻对齐形成整点尖峰。
+	goAfterStartupJitter(creditSweepLoop)
 	go func() {
 		ticker := time.NewTicker(loginStatesPruneInterval)
 		defer ticker.Stop()
@@ -302,7 +320,7 @@ type registrationCapability struct {
 	UsagePlugin           bool                         `json:"usage_plugin"`
 }
 
-var version = "1.0.2"
+var version = "1.0.3"
 
 func wbRegistration() registration {
 	return registration{
@@ -316,7 +334,12 @@ func wbRegistration() registration {
 			ConfigFields: []pluginapi.ConfigField{
 				{Name: "checkin_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用自动签到（每4小时一次，本地时间 00:00/04:00/08:00/12:00/16:00/20:00，默认开启）。"},
 				{Name: "lifecycle_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用后台备注维护与历史「额度耗尽禁用」标记的解禁（默认关闭）；额度耗尽本身不会禁用账号。"},
-				{Name: "token_keepalive", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用每4小时 access-token 自动刷新，防止 Keycloak 离线会话过期（默认开启）。"},
+				{Name: "token_keepalive", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用 access-token 自动刷新，防止 Keycloak 离线会话过期（默认开启）：每小时一个续期检查点，距上次成功续期满 keepalive_interval_hours（默认 8 小时，实际刷新间隔稳定在 7~8 小时）或 access token 临近过期（24 小时内）时刷新。"},
+				{Name: "keepalive_interval_hours", Type: pluginapi.ConfigFieldTypeInteger, Description: "主动续期的承诺间隔（小时，默认 8）：距上次成功续期满这个时长即续期一次，不等令牌临近过期。实际刷新间隔 = 该值减去 1 小时（判定每小时一次），所以填 8 时实际间隔稳定在 7~8 小时。填 0 使用缺省值；超过 8 会被夹到 8（每 8 小时至少主动续一次是红线，配置不能突破）；调小更激进（刷得更早、上游调用更多）。"},
+				{Name: "context_char_budget", Type: pluginapi.ConfigFieldTypeInteger, Description: "上下文字符预算（默认 0 = 关闭裁剪，全量透传）：填正数才启用——超预算时裁掉最旧的中间历史并保留 system、首轮与最近尾条。建议 290000（约 512KB 请求体）。填 0 立即恢复全量透传。"},
+				{Name: "context_keep_head_messages", Type: pluginapi.ConfigFieldTypeInteger, Description: "上下文裁剪时保留的头部消息条数（默认保留 system 与首轮对话），<=0 由内部忽略。"},
+				{Name: "context_keep_tail_messages", Type: pluginapi.ConfigFieldTypeInteger, Description: "上下文裁剪时保留的尾部最近消息条数，<=0 由内部忽略。"},
+				{Name: "dsh_fingerprint_neutralize", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用 DSH 客户端指纹中和（默认开启）：DeepSeek-Harness 客户端会往 system/assistant 注入 @ 文件引用说明段，上游命中即回 400/code 11128。开启后把该段锚点改写为 (at)，user/tool 消息一字不动。上游撤销该风控规则后可填 false 关闭。"},
 				{Name: "models", Type: pluginapi.ConfigFieldTypeArray, Description: "可选模型列表。每个条目可包含 id、name、alias、context、max_tokens、enabled、reasoning 字段；配置后优先于自动获取的模型列表。"},
 				{Name: "scheduler_mode", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: []string{schedulerModeSession, schedulerModeCredits, schedulerModeOff}, Description: "多账号选择策略：session（按会话轮询，同一会话 1 小时内固定同一账号；默认）／credits（面板指定的固定账号）／off（交给内置逻辑）。"},
 				{Name: "failover_disable_min_count", Type: pluginapi.ConfigFieldTypeInteger, Description: "写盘禁用的连续失败门限，默认 3：同一账号连续失败达到该次数才写盘禁用。前两次失败只走内存冷却（数分钟内自愈）。填 1 恢复「首次失败即禁用」的旧行为；拥堵类失败（6004 模型级限流 / 6021 渠道满载）不受此项影响，永不禁用。"},
@@ -413,6 +436,9 @@ var modelAliasCache struct {
 type storedAuth struct {
 	Auth    storedTokens  `json:"auth"`
 	Account storedAccount `json:"account"`
+	// RefreshedAt 是最近一次令牌续期成功的时间（unix 秒），落在文档顶层。
+	// keepalive 用它实现「距上次成功续期满 keepaliveActiveInterval 即主动续期」。
+	RefreshedAt int64 `json:"refreshedAt,omitempty"`
 }
 
 type storedTokens struct {
@@ -466,6 +492,9 @@ func parseStored(raw []byte) (*storedAuth, error) {
 		if err := json.Unmarshal(raw, &sa); err != nil {
 			return nil, fmt.Errorf("storage_parse_error: %w", err)
 		}
+	} else if isThirdPartyStored(probe) {
+		// 第三方导出的账号记录 {"auth_raw":{...},"profile_raw":{...}}。
+		sa = parseThirdPartyStored(raw)
 	} else {
 		var flat struct {
 			AccessToken  string `json:"accessToken"`
@@ -475,12 +504,14 @@ func parseStored(raw []byte) (*storedAuth, error) {
 			UID          string `json:"uid"`
 			EnterpriseID string `json:"enterpriseId"`
 			Nickname     string `json:"nickname"`
+			RefreshedAt  int64  `json:"refreshedAt"`
 		}
 		if err := json.Unmarshal(raw, &flat); err != nil {
 			return nil, fmt.Errorf("storage_parse_error: %w", err)
 		}
 		sa.Auth = storedTokens{AccessToken: flat.AccessToken, RefreshToken: flat.RefreshToken, ExpiresAt: flat.ExpiresAt, Domain: flat.Domain}
 		sa.Account = storedAccount{UID: flat.UID, EnterpriseID: flat.EnterpriseID, Nickname: flat.Nickname}
+		sa.RefreshedAt = flat.RefreshedAt
 	}
 	if sa.Auth.AccessToken == "" {
 		return nil, fmt.Errorf("parse_error: missing accessToken")

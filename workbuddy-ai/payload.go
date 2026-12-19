@@ -7,8 +7,47 @@ package main
 
 import (
 	"encoding/json"
+	"log"
 	"strings"
 )
+
+// trimMessagesAnyToBudget 把 []any 形态的 messages 归一化后套用字符预算裁剪。
+//
+// [参数] messages: 请求体里的 messages 数组；budget: 字符预算，<=0 表示不裁剪。
+// [返回] 裁剪后的 []any；被裁掉的条数（0 表示未裁剪）。
+func trimMessagesAnyToBudget(messages []any, budget int) ([]any, int) {
+	norm := make([]map[string]any, 0, len(messages))
+	for _, m := range messages {
+		obj, ok := m.(map[string]any)
+		if !ok {
+			return messages, 0
+		}
+		norm = append(norm, obj)
+	}
+	kept, dropped := trimMessagesToBudget(norm, budget)
+	if dropped == 0 {
+		return messages, 0
+	}
+	out := make([]any, 0, len(kept))
+	for _, m := range kept {
+		out = append(out, m)
+	}
+	return out, dropped
+}
+
+// messageCharsAny 统计 []any 形态 messages 的字符数，供裁剪日志给出裁剪前规模。
+//
+// [参数] messages: 请求体里的 messages 数组。
+// [返回] 估算字符数（形态不符的元素忽略）。
+func messageCharsAny(messages []any) int {
+	norm := make([]map[string]any, 0, len(messages))
+	for _, m := range messages {
+		if obj, ok := m.(map[string]any); ok {
+			norm = append(norm, obj)
+		}
+	}
+	return messageChars(norm)
+}
 
 // forceStreamBody returns the request body with "stream":true set, since the
 // upstream rejects non-streaming chat requests.
@@ -53,6 +92,21 @@ func prepareUpstreamBody(payload, original []byte, sa *storedAuth, upstreamModel
 	// 7. normalizeMaxTokens: 别名翻译 + GPT 系下限，其余原样透传。
 	// 不再放宽或抬升客户端显式值（2026-11-07 按社区共识改造，详见 model_specs.go）。
 	normalizeMaxTokensInPlace(obj)
+
+	// 8. 上下文预算：超预算时裁掉最旧的历史消息。
+	//
+	// 默认关闭（defaultContextCharBudget = 0）：budget <= 0 直接跳过，
+	// messages 原样透传；需要启用时在插件配置里显式写 context_char_budget。
+	// 实现见 context_budget.go，日志前缀用国际版 [workbuddy-ai]。
+	if budget := loadedContextCharBudget(); budget > 0 {
+		if raw, ok := obj["messages"].([]any); ok {
+			if trimmed, dropped := trimMessagesAnyToBudget(raw, budget); dropped > 0 {
+				obj["messages"] = trimmed
+				log.Printf("[workbuddy-ai] context trimmed: dropped_messages=%d kept=%d budget_chars=%d input_chars=%d",
+					dropped, len(trimmed), budget, messageCharsAny(raw))
+			}
+		}
+	}
 
 	out, err := json.Marshal(obj)
 	if err != nil {
@@ -375,9 +429,10 @@ func ensureSystemMessage(payload []byte, sa *storedAuth) []byte {
 // handling both plain-string and OpenAI multimodal (array of parts) shapes.
 // Returns true if the message was modified.
 func rewriteContentField(msg map[string]any) bool {
+	role, _ := msg["role"].(string)
 	switch c := msg["content"].(type) {
 	case string:
-		if r := sanitizeBlockedTemplates(c); r != c {
+		if r := neutralizeForRole(c, role); r != c {
 			msg["content"] = r
 			return true
 		}
@@ -389,7 +444,7 @@ func rewriteContentField(msg map[string]any) bool {
 				continue
 			}
 			if t, ok := part["text"].(string); ok {
-				if r := sanitizeBlockedTemplates(t); r != t {
+				if r := neutralizeForRole(t, role); r != t {
 					part["text"] = r
 					modified = true
 				}
@@ -400,14 +455,16 @@ func rewriteContentField(msg map[string]any) bool {
 	return false
 }
 
+// sanitizeBlockedTemplates 中和上游逐字拦截的模板短语与品牌词。
+//
+// 上游对 messages 内容做子串级关键词风控，命中即返回 HTTP 400 / code 11128
+// ("Illegal API invocation from an unapproved channel")。改写方式是把品牌词
+// 之间的空白换成可见连字符（不可见字符会被上游归一化剥离，实测无效）；
+// 文件路径语境自动跳过，避免把坏路径交给工具。
+//
+// 实现与根因证据见 keyword_neutralize.go。
 func sanitizeBlockedTemplates(s string) string {
-	s = strings.ReplaceAll(s,
-		"You are Claude Code, Anthropic's official CLI for Claude.",
-		"You are Claude Code, Anthropic's official CLI tool for Claude.")
-	s = strings.ReplaceAll(s,
-		"Main branch (you will usually use this for PRs)",
-		"Default branch (you will usually use this for PRs)")
-	return s
+	return neutralizeBlockedPhrases(s)
 }
 
 // reasoningEffortFromBody extracts the "reasoning_effort" string value from a

@@ -120,6 +120,13 @@ func cachedAccountDetails(authID string, sa *storedAuth, force bool) (plan strin
 	// 盘上已是最接近的数据，重复写盘只会制造无意义的 fsnotify 事件。
 	if creditsFetched {
 		tagCreditsPersist(sa.Account.UID, cr)
+		// 写快照 + 分级：任何路径取到新积分后都要让三档分级立刻生效，
+		// 否则被硬积分线禁用的账号要等到下一轮小时扫描才可能解禁。
+		if cr != nil {
+			recordCreditSnapshot(authID, cr, sa.Account.Nickname, accountRegion(sa))
+			authIndex, _ := resolveAuthIndexAndID(authID)
+			gradeCreditsForAuth(authIndex, authID, sa, cr)
+		}
 	}
 	pruneAccountCacheSoftCap(accountCacheSoftCap)
 	return plan, ci, cr, errList

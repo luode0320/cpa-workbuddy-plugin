@@ -18,7 +18,9 @@
 package main
 
 import (
+	"encoding/json"
 	"log"
+	"net/http"
 	"strings"
 )
 
@@ -55,6 +57,12 @@ func noteModelBlockedHit(authID, model string) bool {
 // [返回] true 表示已按账号×模型记账；渠道级拦截返回 false 且不产生任何状态。
 // 最近修改时间：2026-11-07；改动原因：新增，渠道级拦截不再惩罚账号。
 func noteUpstreamBlockHit(authID, model string, status int, body string) bool {
+	// 账号级永久封禁（11140）：凭据已被上游封死，冷却到期也无济于事。
+	// 写入独立 permanent 标记，由路由排除该号。
+	if isPermanentBanError(status, body) {
+		markPermanentBan(authID, model)
+		return noteModelBlockedHit(authID, model)
+	}
 	if isChannelBlockError(status, body) {
 		log.Printf("[workbuddy-ai] channel-level block (11128 unapproved channel): auth=%s model=%s",
 			authID, strings.TrimSpace(model))
@@ -77,4 +85,77 @@ func resetModelBlockedState(model string) {
 		return
 	}
 	clearAuthModelCooldowns("", model)
+}
+
+// isPermanentBanError 判定上游是否返回「账号级永久封禁」。
+//
+// 只认 11140（request illegal + account blocked）。它与 11128 渠道级拦截、
+// 6004 模型限流的区别：11140 表示凭据本身被封死，换模型、等冷却都无效。
+// [参数] status：上游 HTTP 状态码；body：上游响应正文。
+// [返回] true 表示账号已被永久封禁。
+func isPermanentBanError(status int, body string) bool {
+	if status != http.StatusForbidden && status != http.StatusBadRequest {
+		return false
+	}
+	return strings.Contains(body, "11140")
+}
+
+// markPermanentBan 把账号标记为永久封禁。
+//
+// 落点为「内存集合 + sidecar + 路由判据直接排除」（见 permanent_ban.go），
+// 并保留盘上 failover_permanent 标记写入：宿主重建 auth 文档时只保留白名单键，
+// 该标记必须靠这条写盘路径跨宿主回写存活；sidecar 只覆盖插件自己的进程重启。
+//
+// 取 A 语义：人工启用不解除排除，因为上游封禁不会因人工启用而消失。
+// [参数] authID：账号标识；model：触发封禁的模型名，可为空。
+// [返回] 无。
+func markPermanentBan(authID, model string) {
+	authID = strings.TrimSpace(authID)
+	if authID == "" {
+		return
+	}
+	// 1. 内存 + sidecar：路由判据的直接来源，插件重启后由 sidecar 重新载入。
+	markPermanentBanned(authID, model)
+	// 2. auth 文档标记：跨宿主回存存活的那一份。
+	writePermanentMarkerToAuthDoc(authID, model)
+}
+
+// writePermanentMarkerToAuthDoc 把 failover_permanent 标记写进物理 auth 文档。
+//
+// 写盘失败只记日志：内存 + sidecar 已经生效，路由排除不会因此失效；
+// 这一份只是为了让宿主重建文档时不把标记抹掉。
+//
+// [参数] authID：账号标识；model：触发封禁的模型名，可为空。
+// [返回] 无。
+func writePermanentMarkerToAuthDoc(authID, model string) {
+	authIndex, _ := failoverResolveIndexFn(authID)
+	authIndex = strings.TrimSpace(authIndex)
+	if authIndex == "" {
+		return
+	}
+	lock := failoverDocLock(authIndex)
+	lock.Lock()
+	defer lock.Unlock()
+	phys, err := failoverGetPhysicalFn(authIndex)
+	if err != nil || phys == nil || len(phys.JSON) == 0 {
+		return
+	}
+	var rawDoc map[string]any
+	if err := json.Unmarshal(phys.JSON, &rawDoc); err != nil || rawDoc == nil {
+		return
+	}
+	if rawDoc[failoverPermanentKey] == true {
+		return
+	}
+	rawDoc[failoverPermanentKey] = true
+	raw, errMarshal := json.Marshal(rawDoc)
+	if errMarshal != nil {
+		return
+	}
+	// 走 failoverPersistFn 而不是直接调 persistAuthDirect：前者是本机制的
+	// 注入点，单测用假宿主替换它才能观察到写盘内容。
+	if errPersist := failoverPersistFn(phys.Name, phys.Path, "", raw); errPersist == nil {
+		log.Printf("[workbuddy-ai] account marked permanently banned (11140): auth=%s model=%s",
+			authID, strings.TrimSpace(model))
+	}
 }

@@ -419,6 +419,11 @@ func handleCreditsQuery(req pluginapi.ManagementRequest) map[string]any {
 				// 仍显示盘上的旧快照，持久化停在旧值。
 				tagCreditsPersist(sa.Account.UID, cr)
 				flushCreditsSnapshots()
+				// 写快照 + 分级：单卡刷新与批量刷新/签到/小时扫描走同一口径。
+				if cr != nil {
+					recordCreditSnapshot(f.ID, cr, sa.Account.Nickname, accountRegion(sa))
+					gradeCreditsForAuth(f.AuthIndex, f.ID, sa, cr)
+				}
 			}
 			return map[string]any{"accounts": []map[string]any{acct}}
 		}
@@ -538,4 +543,64 @@ func perAccountFileName(name, authIndex string, used map[string]int) string {
 		base = fmt.Sprintf("%s-%d.json", strings.TrimSuffix(base, ".json"), n)
 	}
 	return base
+}
+
+// handleClearPermanentBan 清掉一个账号的永久封禁标记（11140）。
+//
+// 这是取 A 语义下的人工兜底入口：永久封禁在插件侧永久排除该号，人工启用
+// 不会解除它（上游封禁不会因人工启用消失），只有用户显式点这个按钮才会解除。
+//
+// 四处状态必须一起清，缺一处就会留下「半恢复」：
+//  1. 内存集合（permanent_ban.go）—— 路由判据的直接来源；
+//  2. sidecar 条目 —— 管插件重启后复活；
+//  3. auth 文档上的 failover_permanent 顶层键 —— 管宿主回存重建文档时
+//     把标记带回来。
+//
+// 只接受 auth_index：写操作的安全原则是「宿主列表是唯一真相源」，
+// 本端点同样以宿主列表为准，不接受客户端自带的 uid/name/path。
+//
+// [参数] req：管理请求，body 带 auth_index。
+// [返回] 结果 map；出错时带 error 字段。
+func handleClearPermanentBan(req pluginapi.ManagementRequest) map[string]any {
+	var body struct {
+		AuthIndex string `json:"auth_index"`
+	}
+	_ = json.Unmarshal(req.Body, &body)
+	authIndex := strings.TrimSpace(body.AuthIndex)
+	if authIndex == "" {
+		return map[string]any{"error": "auth_index is required"}
+	}
+	files, err := hostAuthList()
+	if err != nil {
+		return map[string]any{"error": "host.auth.list: " + err.Error()}
+	}
+	for _, f := range files {
+		if f.AuthIndex != authIndex {
+			continue
+		}
+		// 1. 内存 + sidecar：路由排除立刻解除。
+		// sidecar 落盘失败必须上抛：盘上条目残留会让插件下次重启把被封账号
+		// 重新载入，用户会看到「清除后又变回永久封禁」。
+		if errClear := clearPermanentBanned(f.ID); errClear != nil {
+			return map[string]any{
+				"ok":         false,
+				"error":      "failover sidecar persist failed: " + errClear.Error(),
+				"auth_index": authIndex,
+				"auth_id":    f.ID,
+			}
+		}
+		// 2. auth 文档标记：宿主下次回存重建文档时不要把它带回来。
+		phys, errPhys := hostAuthGetPhysical(authIndex)
+		diskCleared := false
+		if errPhys == nil && phys != nil {
+			diskCleared = persistFailoverMarkersCleared(phys)
+		}
+		return map[string]any{
+			"ok":           true,
+			"auth_index":   authIndex,
+			"auth_id":      f.ID,
+			"disk_cleared": diskCleared,
+		}
+	}
+	return map[string]any{"error": "account not found", "auth_index": authIndex}
 }

@@ -71,6 +71,7 @@ func managementRegistration() managementRegistrationResponse {
 			{Method: http.MethodPost, Path: base + "/register", Description: "Complete account registration (region + cloud account + trial) for one account (auth_index)."},
 			{Method: http.MethodPost, Path: base + "/select", Description: "Select the active account card used for chat routing (body: {auth_index})."},
 			{Method: http.MethodPost, Path: base + "/delete", Description: "Delete one WorkBuddy AI account and auth file (body: {auth_index})."},
+			{Method: http.MethodPost, Path: base + "/permanent/clear", Description: "Clear the permanent-ban (11140) marker of one account (body: {auth_index})."},
 			{Method: http.MethodPost, Path: base + "/keepalive", Description: "Manually refresh access tokens for all accounts."},
 			{Method: http.MethodGet, Path: base + "/keepalive/status", Description: "Last keepalive run summary + config."},
 			{Method: http.MethodGet, Path: base + "/models", Description: "List models available for one account (auth_index query), for the panel test picker."},
@@ -132,6 +133,8 @@ func handleManagement(raw []byte) ([]byte, error) {
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleSelectAuth(req)))
 	case req.Method == http.MethodPost && path == base+"/delete":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleDeleteAuth(req)))
+	case req.Method == http.MethodPost && path == base+"/permanent/clear":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleClearPermanentBan(req)))
 	case req.Method == http.MethodPost && path == base+"/test-active":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleTestActive(req)))
 	case req.Method == http.MethodGet && path == base+"/models":

@@ -58,6 +58,10 @@ const (
 	failoverDisableModelKey = "failover_disable_model"
 	failoverDisableAtKey    = "failover_disable_at"
 
+	// failoverPermanentKey 标记「账号级永久封禁」：上游明确返回 11140 时写入。
+	// 它是跨宿主回存存活的那一份标记，sidecar 只覆盖插件自己的进程重启。
+	failoverPermanentKey = "failover_permanent"
+
 	// failoverProbeFallbackModel 是探活兜底模型：当盘上标记与内存都没记失败
 	// 模型时用它回放。取平台默认模型，保证标记残缺的禁用号仍有恢复通道。
 	// 最近修改时间：2026-10-31；改动原因：新增，修复标记缺失导致探活永久跳过。
@@ -226,6 +230,14 @@ type failoverAuthDoc struct {
 	failoverModel string
 	// manualDisable 是用户的禁用意图，恢复时必须让位，绝不解除。
 	manualDisable bool
+	// exhaustedDisable 是生命周期额度耗尽的自动禁用标记：由 4 小时签到
+	// reconcile 在额度恢复时解除，本机制不得抢占它的恢复职责。
+	exhaustedDisable bool
+	// lowCreditDisable 是硬积分线的自动禁用标记：由积分分级检查负责恢复，
+	// 同样不属于本机制。
+	lowCreditDisable bool
+	// permanent 标记上游账号级永久封禁（11140）：探活必须跳过。
+	permanent bool
 }
 
 // parseFailoverAuthDoc 从物理 auth JSON 里取出本机制关心的顶层键。
@@ -237,17 +249,23 @@ type failoverAuthDoc struct {
 // 最近修改时间：2026-10-21；改动原因：新增。
 func parseFailoverAuthDoc(raw []byte) failoverAuthDoc {
 	var m struct {
-		Disabled        bool   `json:"disabled"`
-		FailoverDisable bool   `json:"failover_disable"`
-		FailoverModel   string `json:"failover_disable_model"`
-		ManualDisable   bool   `json:"manual_disable"`
+		Disabled         bool   `json:"disabled"`
+		FailoverDisable  bool   `json:"failover_disable"`
+		FailoverModel    string `json:"failover_disable_model"`
+		ManualDisable    bool   `json:"manual_disable"`
+		ExhaustedDisable bool   `json:"exhausted_disable"`
+		LowCreditDisable bool   `json:"low_credit_disable"`
+		Permanent        bool   `json:"failover_permanent"`
 	}
 	_ = json.Unmarshal(raw, &m)
 	return failoverAuthDoc{
-		disabled:        m.Disabled,
-		failoverDisable: m.FailoverDisable,
-		failoverModel:   strings.TrimSpace(m.FailoverModel),
-		manualDisable:   m.ManualDisable,
+		disabled:         m.Disabled,
+		failoverDisable:  m.FailoverDisable,
+		failoverModel:    strings.TrimSpace(m.FailoverModel),
+		manualDisable:    m.ManualDisable,
+		exhaustedDisable: m.ExhaustedDisable,
+		lowCreditDisable: m.LowCreditDisable,
+		permanent:        m.Permanent,
 	}
 }
 
@@ -988,6 +1006,9 @@ func failoverReconcileLoop() {
 	ticker := time.NewTicker(failoverReconcileInterval)
 	defer ticker.Stop()
 	for range ticker.C {
+		if retireIfSuperseded("failover reconcile loop") {
+			return
+		}
 		// 对账是幂等读改写，不加 TryLock：上一轮再慢也只是多读一次，
 		// 丢轮次反而会延长「手动启用未生效」的窗口。
 		reconcileFailoverLocalSet()
@@ -1010,6 +1031,9 @@ func failoverProbeLoop() {
 	ticker := time.NewTicker(failoverProbeInterval)
 	defer ticker.Stop()
 	for range ticker.C {
+		if retireIfSuperseded("failover probe loop") {
+			return
+		}
 		runFailoverTickNonOverlap(func() {
 			// 先对账本地集合：外部（面板 / 宿主 UI / lifecycle）已把号启用时，
 			// 必须让插件不再排除它，否则它会一直被跳过直到重启。

@@ -288,3 +288,117 @@ func displayNote(sa *storedAuth, cr *creditsSummary, disabled bool) string {
 	}
 	return note
 }
+
+// defaultMinRoutableCredits 是保活线默认值（50 点）。
+// 剩余额度低于该阈值的账号仍可承载请求，但排在健康号之后——它是软降级，
+// 不再是硬排除：低于禁用线的号才写盘停用，禁用线与保活线之间的号属于
+// 「保活」档，保留路由能力但优先级最低。
+const defaultMinRoutableCredits int64 = 50
+
+// defaultLowCreditDisableBelow 是硬禁用线默认值（20 点）。
+// 剩余额度低于该值的账号写盘 disabled:true，由宿主路由判据直接停用；
+// 恢复要求积分回到该值以上且探活成功（见 credit_disable.go）。
+const defaultLowCreditDisableBelow int64 = 20
+
+var (
+	minRoutableCredits   int64 = defaultMinRoutableCredits
+	minRoutableCreditsMu sync.RWMutex
+
+	lowCreditDisableBelow   int64 = defaultLowCreditDisableBelow
+	lowCreditDisableBelowMu sync.RWMutex
+)
+
+// loadedLowCreditDisableBelow 返回当前生效的硬禁用线。
+// [参数] 无。
+// [返回] 积分低于该值的账号会被写盘停用；0 表示关闭该机制。
+func loadedLowCreditDisableBelow() int64 {
+	lowCreditDisableBelowMu.RLock()
+	defer lowCreditDisableBelowMu.RUnlock()
+	return lowCreditDisableBelow
+}
+
+// setLowCreditDisableBelow 设置硬禁用线并返回清理函数，供单测使用。
+// [参数] n：新的硬禁用线，负数按 0 处理。
+// [返回] 还原旧值的函数。
+func setLowCreditDisableBelow(n int64) func() {
+	if n < 0 {
+		n = 0
+	}
+	lowCreditDisableBelowMu.Lock()
+	old := lowCreditDisableBelow
+	lowCreditDisableBelow = n
+	lowCreditDisableBelowMu.Unlock()
+	return func() {
+		lowCreditDisableBelowMu.Lock()
+		lowCreditDisableBelow = old
+		lowCreditDisableBelowMu.Unlock()
+	}
+}
+
+// loadedMinRoutableCredits 返回当前生效的保活线。
+// [参数] 无。
+// [返回] 保活线阈值；低于该值的账号降级到保活档。
+func loadedMinRoutableCredits() int64 {
+	minRoutableCreditsMu.RLock()
+	defer minRoutableCreditsMu.RUnlock()
+	return minRoutableCredits
+}
+
+// setMinRoutableCredits 设置保活线并返回清理函数，供单测或动态配置使用。
+// [参数] n：新的保活线。
+// [返回] 还原旧值的函数。
+func setMinRoutableCredits(n int64) func() {
+	minRoutableCreditsMu.Lock()
+	old := minRoutableCredits
+	minRoutableCredits = n
+	minRoutableCreditsMu.Unlock()
+	return func() {
+		minRoutableCreditsMu.Lock()
+		minRoutableCredits = old
+		minRoutableCreditsMu.Unlock()
+	}
+}
+
+// isCreditsExhausted is the shared "耗尽" definition for panel + scheduler.
+// Exhausted = we have usage signal and no remaining credits.
+// Missing credits data is NOT exhausted (unknown).
+func isCreditsExhausted(cr *creditsSummary) bool {
+	if cr == nil {
+		return false
+	}
+	if cr.TotalRemain > 0 {
+		return false
+	}
+	// remain==0: exhausted only when we know there was/is a package total
+	// (used>0, size>0, or packages present). Pure zero with no packages = no data.
+	if cr.TotalUsed > 0 || cr.TotalSize > 0 {
+		return true
+	}
+	return len(cr.Packages) > 0
+}
+
+// isCreditsRoutable 判定账号积分是否仍允许承载新请求。
+//
+// 三档语义：低于硬禁用线或已知耗尽 → 不可路由；禁用线与保活线之间 →
+// 可路由但降级（保活档）；保活线以上 → 正常。
+// nil（积分未知）返回 true：没有数据不等于没钱，误判会把健康号踢出路由。
+// [参数] cr：积分汇总，可为 nil。
+// [返回] true 表示可承载请求。
+func isCreditsRoutable(cr *creditsSummary) bool {
+	if cr == nil {
+		return true
+	}
+	if isCreditsExhausted(cr) {
+		return false
+	}
+	disableBelow := loadedLowCreditDisableBelow()
+	return disableBelow <= 0 || cr.TotalRemain >= disableBelow
+}
+
+// isCreditsLowOrExhausted 判定账号是否已不可路由（旧名保留，语义收窄）。
+// 与 isCreditsRoutable 互为否定，仅供既有调用点过渡使用。
+// [参数] cr：积分汇总，可为 nil。
+// [返回] true 表示积分已不足以承载请求。
+func isCreditsLowOrExhausted(cr *creditsSummary) bool {
+	return !isCreditsRoutable(cr)
+}

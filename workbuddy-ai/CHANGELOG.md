@@ -1,5 +1,37 @@
 # WorkBuddy AI Plugin Changelog
 
+## 1.0.3 (2026-12-19)
+
+### Feat - 补齐「每 8 小时自动续期 + 授权到期展示」，与国内版 workbuddy 对齐
+
+- 背景: 国际版 workbuddy-ai 原先只在固定的签到时间点（0/4/8/12/16/20 时）顺带续期，且没有授权到期时间展示；国内版 workbuddy 已实现「至少每 8 小时主动续一次 + 到期前 24h 临期兜底」并展示授权到期，两版能力出现差异。
+- 改动:
+  - `keepalive.go`: 新增 `keepaliveActiveInterval`（缺省 8h、上限 8h）、`keepaliveRefreshThreshold`（= 承诺间隔 − 1h，下限 1 分钟）、`keepaliveDue`（到期/临期/无基准三种判定）与 `keepaliveLoop`（每分钟 tick、每小时一个检查点跑 `runTokenKeepalive(false)`），并从 `schedulerLoop` 的 4 小时 tick 中摘除续期调用，避免两套调度重复触发；
+  - `keepalive.go`: `refreshOneAuth` 成功后续写 `RefreshedAt` 并持久化；`runTokenKeepalive(force)` 支持 `force=true` 忽略开关与判定全量刷新（`/keepalive` 无 auth_index 分支走此路径）；`runTokenKeepalive` 改用 `hostAuthListFn` / `hostAuthGetFn` 测试接缝，回归测试可真正驱动刷新分支；
+  - `main.go`: `storedAuth` / `parseStored` 增 `refreshedAt` 字段；配置项新增 `keepalive_interval_hours`（0 用缺省、>8 夹到 8），`token_keepalive` 描述改为新口径；
+  - `usage_config.go`: 解析 `keepalive_interval_hours:` 并下发到 `setKeepaliveIntervalHours`，非法值回落缺省；
+  - `authfile.go`: `mergeAuthDoc` 保留顶层 `refreshedAt`，避免写回时丢续期基准；
+  - `panel.go` / `panel.html`: 账号卡片新增 `expires_at`（RFC3339）与「授权到期」展示行。
+- 语义: 检查粒度 1h，续期阈值 = 承诺间隔 − 1h，实际刷新间隔稳定落在 [7h, 8h]；`/keepalive/status` 保留 `schedule` 兼容字段并新增 `check_interval_hours` / `active_interval_hours` / `requested_interval_hours` / `refresh_threshold_hours`。
+- 影响范围: 仅续期调度、配置解析、auth 文件合并与面板展示；请求转发、模型发现、计费链路零改动。
+- 验证: `python scripts/cgo-shim-build.py workbuddy-ai` build / vet / test 全绿（`all green (workbuddy-ai)`）；新增 `keepalive_refresh_interval_test.go`（11 个用例，覆盖 due 判定、间隔夹取、检查点网格、force 绕过判定、手动刷新忽略开关、`mergeAuthDoc` 保留 `refreshedAt`）、`keepalive_interval_config_test.go`（配置解析边界、`expires_at` JSON 契约与面板模板渲染）与 `keepalive_persist_roundtrip_test.go`（`mergeAuthDoc` + `persistAuthDirect` 真实落盘后 `parseStored` 重读，`refreshedAt` 与其余顶层键均保留；扁平形态凭据同样能读回 `refreshedAt`）。
+
+### Feat - 补齐国内版既有能力模块（实例守卫、上下文裁剪、关键词中和、积分分档、永久封禁）
+
+- 背景: 国际版 workbuddy-ai 相比国内版 workbuddy 缺失多项运行期能力模块，本轮按模块分批移植并接线，逐批跑门禁。
+- 改动:
+  - 实例守卫: 新增 `instance_guard.go` / `instance_pid_unix.go` / `instance_pid_windows.go`（标记文件名国际版专属 `cpa-workbuddy-ai-provider-instance`，日志前缀 `[workbuddy-ai]`），`main.go` init 首行 `claimPluginInstance()`，四个常驻循环（watchdog / keepalive / failoverReconcile / failoverProbe）循环体接入 `retireIfSuperseded`；配套 `instance_guard_test.go` / `instance_guard_orphan_test.go`；
+  - 第三方凭据解析: 新增 `auth_thirdparty.go`，`main.go` 的 `parseStored` 增加 `isThirdPartyStored` 分支；
+  - 上下文预算裁剪: 新增 `context_budget.go` + `context_budget_test.go`；`usage_config.go` 解析 `context_char_budget` / `context_keep_head_messages` / `context_keep_tail_messages` 并下发；`main.go` ConfigFields 注册这三项与 `dsh_fingerprint_neutralize`；`payload.go` 新增 `trimMessagesAnyToBudget` / `messageCharsAny` 并在 `prepareUpstreamBody` 第 8 步裁剪（默认 0 = 关闭裁剪、全量透传）；
+  - 关键词中和: 新增 `keyword_neutralize.go`，`payload.go` 的 `rewriteContentField` 改为按 role 分派 `neutralizeForRole`，`sanitizeBlockedTemplates` 改为 `neutralizeBlockedPhrases`；配套 `dsh_fingerprint_test.go`；
+  - 积分三模块: 新增 `credits_snapshot.go` / `credit_disable.go` / `credits_sweep.go`，`policy.go` 补阈值段（`minRoutableCredits` / `lowCreditDisableBelow` 及其判定）；`failover_disable.go` 的 `failoverAuthDoc` 补 `exhaustedDisable` / `lowCreditDisable` / `permanent`; `accountFailover.go` 抽出 `resetCooldownState`；`main.go` init 启动 `creditSweepLoop`；接入 `cache.go` / `checkin.go` / `credits_handler.go` 三处积分写点；
+  - 永久封禁（11140）: 新增 `account_key.go` / `permanent_ban.go` / `failover_state.go`；`model_circuit.go` 的 `noteUpstreamBlockHit` 增 11140 分支（`isPermanentBanError` / `markPermanentBan` / `writePermanentMarkerToAuthDoc`）；`credits_handler.go` 新增 `handleClearPermanentBan`，`management.go` 注册 `POST /permanent/clear`；`main.go` init 载入 sidecar 与清理退役条目；`accountFailover.go` 的 `isAccountCoolingDown` 前置 `isPermanentBanned` 判据；
+  - 面板: `panel.go` 新增 `Permanent` / `PermanentModel` / `OrphanDisable` 字段与读盘、渲染循环填充。
+- 语义: 积分持久化唯一真相源仍是国际版既有 `credits_persist.go`（auth 顶层 `credits_snapshot`），不落 sidecar；调度器不引入三档分档排除——保持国际版「零积分仍可路由、面板选中优先」既有口径，积分只影响排序；永久封禁为独立层，永不自动恢复，只能人工清除。
+- 未移植: 国内版 `growth*.go`（成长中心，14 文件）跳过——其 `growth_handler.go` 对 global 域账号直接 `skipped_global`，而国际版账号 Domain 恒为 `www.workbuddy.ai`，照搬对本插件全部账号恒不生效。
+- 影响范围: 实例生命周期、出站请求体裁剪/中和、积分快照与分级、失败处置与永久封禁、面板展示；请求转发主链路与模型发现零改动。
+- 验证: `python scripts/cgo-shim-build.py workbuddy-ai` build / vet / test 全绿（`all green (workbuddy-ai)`，7.5s）；`gofmt -l` 对本轮改动文件无输出。
+
 ## 1.0.2 (2026-12-17)
 
 ### Fix - Codex 流量 100% 失败（上游 11128 unapproved channel）：出站前把 developer 角色归一化为 system
