@@ -615,7 +615,7 @@
       "name": "WorkBuddy AI",
       "description": "Tencent CodeBuddy International (WorkBuddy AI) OAuth provider for CLIProxyAPI: dedicated workbuddy.ai endpoint, clean prefix workbuddyai-, built-in QR login modal in plugin panel, dynamic models, Pro 14-day trial (+250 credits), 4h token keepalive and 10m watchdog.",
       "author": "luode0320",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
       "logo": "https://raw.githubusercontent.com/DGZSbot/ai-icon/refs/heads/main/WorkBuddy.png",
       "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/workbuddy-ai",
@@ -633,41 +633,84 @@
           {
             "goos": "linux",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.2/workbuddy-ai-provider_1.0.2_linux_amd64.zip",
-            "sha256": "a9f42f88a9de562700da7905bdb09511cf03da622dda1ce5bc148f8e77eab74e",
-            "size": 3347307
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.3/workbuddy-ai-provider_1.0.3_linux_amd64.zip",
+            "sha256": "6c98305dc06508553713860cde43f372494a33f92166e6298e171b51484247fb",
+            "size": 3392611
           },
           {
             "goos": "linux",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.2/workbuddy-ai-provider_1.0.2_linux_arm64.zip",
-            "sha256": "5ff544df6de25f457f4c82429684031258cdec696ecbd5c77933abd5c6b560b3",
-            "size": 3040976
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.3/workbuddy-ai-provider_1.0.3_linux_arm64.zip",
+            "sha256": "db7b109b54eefe8813613e74756fd6acd4398d8996cfe153f85deebf22698f1d",
+            "size": 3080916
           },
           {
             "goos": "windows",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.2/workbuddy-ai-provider_1.0.2_windows_amd64.zip",
-            "sha256": "88662b5365dd03bdb026ec2b88503d9d133af859890a7651b82502cc87939d97",
-            "size": 3269178
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.3/workbuddy-ai-provider_1.0.3_windows_amd64.zip",
+            "sha256": "afbddc2594c07dc5947e4bfb46b1ab45c38f43d6d314cb7201549830627557f1",
+            "size": 3318099
           },
           {
             "goos": "windows",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.2/workbuddy-ai-provider_1.0.2_windows_arm64.zip",
-            "sha256": "7f28b7e772012dbf199ad78d430e1ca55efa255d0af66650044d79e8e33d7830",
-            "size": 3017461
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.3/workbuddy-ai-provider_1.0.3_windows_arm64.zip",
+            "sha256": "3cc51b6e8bc0f1cfbf86a21a62aa9493fd79ad089546386b8f79850de0f7c754",
+            "size": 3061472
           },
           {
             "goos": "darwin",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.2/workbuddy-ai-provider_1.0.2_darwin_amd64.zip",
-            "sha256": "e21d18da4d5309bcefb9a18fff01bfa32d3ba2042aedbd3e0ec87e17e58bef46",
-            "size": 3184557
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.3/workbuddy-ai-provider_1.0.3_darwin_amd64.zip",
+            "sha256": "c49db2e9e7faf5cf6ca1cfa8fe16ab1cd19adf5afdc50417b5f2c989d30ace4f",
+            "size": 3227908
           }
         ]
       },
       "versions": [
+        {
+          "version": "1.0.3",
+          "install": {
+            "type": "direct",
+            "artifacts": [
+              {
+                "goos": "linux",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.3/workbuddy-ai-provider_1.0.3_linux_amd64.zip",
+                "sha256": "6c98305dc06508553713860cde43f372494a33f92166e6298e171b51484247fb",
+                "size": 3392611
+              },
+              {
+                "goos": "linux",
+                "goarch": "arm64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.3/workbuddy-ai-provider_1.0.3_linux_arm64.zip",
+                "sha256": "db7b109b54eefe8813613e74756fd6acd4398d8996cfe153f85deebf22698f1d",
+                "size": 3080916
+              },
+              {
+                "goos": "windows",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.3/workbuddy-ai-provider_1.0.3_windows_amd64.zip",
+                "sha256": "afbddc2594c07dc5947e4bfb46b1ab45c38f43d6d314cb7201549830627557f1",
+                "size": 3318099
+              },
+              {
+                "goos": "windows",
+                "goarch": "arm64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.3/workbuddy-ai-provider_1.0.3_windows_arm64.zip",
+                "sha256": "3cc51b6e8bc0f1cfbf86a21a62aa9493fd79ad089546386b8f79850de0f7c754",
+                "size": 3061472
+              },
+              {
+                "goos": "darwin",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/workbuddy-ai-provider-v1.0.3/workbuddy-ai-provider_1.0.3_darwin_amd64.zip",
+                "sha256": "c49db2e9e7faf5cf6ca1cfa8fe16ab1cd19adf5afdc50417b5f2c989d30ace4f",
+                "size": 3227908
+              }
+            ]
+          }
+        },
         {
           "version": "1.0.2",
           "install": {
