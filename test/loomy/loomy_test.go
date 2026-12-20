@@ -1323,6 +1323,17 @@ func TestManagementRoutesDispatch(t *testing.T) {
 	if len(reg.Resources) == 0 || reg.Resources[0].Path != resourcePath {
 		t.Fatalf("panel resource not registered: %+v", reg.Resources)
 	}
+	// 登录桥接路径必须同样登记在 Resources 里：宿主只放行登记过的 resource
+	// 路径，漏登记时生产 /login 会在宿主层直接 404（2026-12-21 生产实证）。
+	resPaths := map[string]bool{}
+	for _, r := range reg.Resources {
+		resPaths[r.Path] = true
+	}
+	for _, want := range []string{"/login", loginBridgeSubmitPath} {
+		if !resPaths[want] {
+			t.Fatalf("login resource %q not registered; have %v", want, resPaths)
+		}
+	}
 
 	raw, err := handleManagement(marshalManagementRequest(t, http.MethodGet, "/v0/management/plugins/"+providerName+"/does-not-exist", nil))
 	if err != nil {
@@ -1581,7 +1592,7 @@ func TestSelfTestHandlerAndPingRoute(t *testing.T) {
 }
 // TestReleaseRegistrationFiles 验证 CYCLE-09 发布登记产物齐全。
 //
-// 判据：loomy/VERSION 内容为 0.1.1、loomy/LICENSE 存在且含 MIT、
+// 判据：loomy/VERSION 内容为 0.1.2、loomy/LICENSE 存在且含 MIT、
 // loomy/README.md 存在且含 loomy-provider；不写文件。
 // 最近修改时间：2026-12-21 03:10:00；新增 TASK-15 镜像测试
 func TestReleaseRegistrationFiles(t *testing.T) {
@@ -1590,8 +1601,8 @@ func TestReleaseRegistrationFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read loomy/VERSION: %v", err)
 	}
-	if strings.TrimSpace(string(ver)) != "0.1.1" {
-		t.Fatalf("loomy/VERSION = %q; want 0.1.1", strings.TrimSpace(string(ver)))
+	if strings.TrimSpace(string(ver)) != "0.1.2" {
+		t.Fatalf("loomy/VERSION = %q; want 0.1.2", strings.TrimSpace(string(ver)))
 	}
 	lic, err := os.ReadFile(filepath.Join(root, "LICENSE"))
 	if err != nil {

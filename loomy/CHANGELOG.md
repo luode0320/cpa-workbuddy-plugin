@@ -1,3 +1,21 @@
+## 0.1.2 (2026-12-21)
+
+### 修复
+
+- **生产 `/v0/resource/plugins/loomy-provider/login` 404（登录入口打不开）**：宿主的 resource 路由只放行 `managementRegistration().Resources` 里显式登记过的路径，`/panel` 之外一律在宿主层直接 404（同机 `doubao-provider` 的 `/login`、`/login/callback` 因已登记而 200，未登记的 `/callback` 同样 404）。loomy 的 `Resources` 此前只登记了 `/panel`，导致宿主登录弹窗打开的桥接页 URL 拿不到页面。
+  - `loomy/management.go` 的 `Resources` 补登记 `/login` 与 `/login/submit`；
+  - `test/loomy/loomy_test.go` 增加资源登记断言（`/panel` + `/login` + `/login/submit` 必须在 `Resources` 里），防回归。
+
+### 涉及文件
+
+- 修改：`loomy/management.go`、`loomy/VERSION`、`loomy/config.go`、`test/loomy/loomy_test.go`
+- 新增：无
+
+### 验证
+
+- `python scripts/cgo-shim-build.py loomy`：go build / vet / test 全绿
+- `code_rules_gate.py --root . --diff-only`：HEADER / HARDCODE / TEST-COMPANION 全 PASS
+
 ## 0.1.1 (2026-12-20)
 
 ### 修复

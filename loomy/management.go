@@ -34,6 +34,10 @@ func managementRegistration() pluginapi.ManagementRegistrationResponse {
 		},
 		Resources: []pluginapi.ResourceRoute{
 			{Path: resourcePath, Menu: menuLabel, Description: "Loomy 面板：账号、积分、签到与导入导出。"},
+			// 登录桥接页与提交入口必须登记：宿主只放行 Resources 里声明过的
+			// resource 路径，未登记的 /login 会在宿主层直接 404（生产实证）。
+			{Path: "/login", Description: "Loomy 登录桥接：粘贴 workspace cookie 完成登录（免管理密钥）。"},
+			{Path: loginBridgeSubmitPath, Description: "Loomy 登录桥接提交入口（免管理密钥，state 短时凭证）。"},
 		},
 	}
 }
