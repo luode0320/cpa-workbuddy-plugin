@@ -1,3 +1,30 @@
+## 0.1.3 (2026-12-21)
+
+### 新增
+
+- **豆包式书签回调登录**：用户在 Loomy 网页版用手机号 + 验证码登录后，点一下书签栏里的「Loomy 一键授权」，书签在 `loomy.xunfei.cn` 页面上下文内同源 `fetch` 调换票接口 `/api/workspace/auth/model-session`（HttpOnly Cookie 自动携带），拿到 `session` 与 `userId` 后跳回插件回调页 `/v0/resource/plugins/loomy-provider/login/callback` 完成落盘。
+  - 新增 `/login/callback` resource 路由（`loomy/management.go` 登记 + `handleManagement` 分派）与 `handleLoginCallback` / `loginCallbackShell` 接收页；
+  - 书签为**固定书签**（不带 state，装一次长期复用）；带 state 的宿主弹窗通过 `adoptPendingLoginSession` 认领结果自动关闭；
+  - session 与 userId 走 `X-Loomy-Session` / `X-Loomy-User` 请求头回传（fragment 不经服务端、不进访问日志）；落盘前 `verifySession` 做一次轻量 `GET /models` 探活（401/403、非 200、200+鉴权业务码均拒绝）；
+  - 书签 origin 用 `__CPA_ORIGIN__` 占位符 + 页面 `location.origin` 替换（反代/端口自然生效），经 `jsLiteral` 注入避免引号破坏；
+  - cookie 粘贴兜底保留（仅带 state 的桥接页渲染；固定书签入口隐藏，避免提交必 400）。
+
+### 修复
+
+- **`expiresAt` 数字解析导致换票必败**：上游 `/api/workspace/auth/model-session` 真实返回的 `expiresAt` 是毫秒数字（如 `1798962717796`），原 `string` 声明让 `json.Unmarshal` 直接报 `cannot unmarshal number ... of type string`。新增 `flexString` 自定义类型同时接受 JSON 数字与字符串，并由 `normalizeExpiresAt` 把毫秒数字归一成 RFC3339。
+- 轮询等待文案从「等待在桥接页粘贴 cookie」改为书签授权引导。
+
+### 涉及文件
+
+- 修改：`loomy/login.go`、`loomy/management.go`、`loomy/workspace.go`、`loomy/config.go`、`loomy/VERSION`
+- 新增：`test/loomy/login_callback_test.go`
+
+### 验证
+
+- `python scripts/cgo-shim-build.py loomy`：go build / vet / test 全绿（哨兵验证新测试确进编译）
+- `code_rules_gate.py --root . --diff-only`：HEADER / HARDCODE / TEST-COMPANION 全 PASS
+- 真实浏览器验证：桥接页书签 href 的 `__CPA_ORIGIN__` 已替换为实际 origin、无残留占位符、`new Function` 语法可解析；回调页读 hash + 请求头回传 + `replaceState` 清 fragment 链路可用
+
 ## 0.1.2 (2026-12-21)
 
 ### 修复

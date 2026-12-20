@@ -1592,17 +1592,17 @@ func TestSelfTestHandlerAndPingRoute(t *testing.T) {
 }
 // TestReleaseRegistrationFiles 验证 CYCLE-09 发布登记产物齐全。
 //
-// 判据：loomy/VERSION 内容为 0.1.2、loomy/LICENSE 存在且含 MIT、
+// 判据：loomy/VERSION 内容与 pluginVersion 常量一致、loomy/LICENSE 存在且含 MIT、
 // loomy/README.md 存在且含 loomy-provider；不写文件。
-// 最近修改时间：2026-12-21 03:10:00；新增 TASK-15 镜像测试
+// 最近修改时间：2026-12-21 04:00:00；改动原因：版本号与 pluginVersion 对齐，避免每次 bump 改测试
 func TestReleaseRegistrationFiles(t *testing.T) {
 	root := filepath.Join("..", "..", "loomy")
 	ver, err := os.ReadFile(filepath.Join(root, "VERSION"))
 	if err != nil {
 		t.Fatalf("read loomy/VERSION: %v", err)
 	}
-	if strings.TrimSpace(string(ver)) != "0.1.2" {
-		t.Fatalf("loomy/VERSION = %q; want 0.1.2", strings.TrimSpace(string(ver)))
+	if strings.TrimSpace(string(ver)) != pluginVersion {
+		t.Fatalf("loomy/VERSION = %q; want %q (pluginVersion)", strings.TrimSpace(string(ver)), pluginVersion)
 	}
 	lic, err := os.ReadFile(filepath.Join(root, "LICENSE"))
 	if err != nil {
