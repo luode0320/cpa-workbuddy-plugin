@@ -16,8 +16,10 @@ const (
 	// modelPrefix 是模型路由前缀，用户请求里的模型 id 带这个前缀。
 	modelPrefix = "loomy/"
 
-	pluginVersion = "0.1.0"
+	pluginVersion = "0.1.1"
 	pluginRepo    = "https://github.com/luode0320/cpa-workbuddy-plugin"
+	// pluginLogoURL 是插件在 CPA 管理中心展示的图标地址，走仓库自托管 assets/icons。
+	pluginLogoURL = "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/Loomy.png"
 
 	// defaultUpstreamBase 是 Loomy 网关基址。
 	defaultUpstreamBase = "https://loomyad.xunfei.cn/api/v1"

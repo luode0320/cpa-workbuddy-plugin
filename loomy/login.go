@@ -103,7 +103,7 @@ func loginBridgeHTML(state string) string {
 //
 // [参数] raw 宿主登录起点请求载荷。
 // [返回] []byte 登录起点响应信封；error 处理失败原因。
-// 最近修改时间：2026-12-20 21:50:00；改动原因：新增 Loomy 登录起点。
+// 最近修改时间：2026-12-21 01:12:00；改动原因：登录起点元数据补 logo，对齐 doubao 惯例。
 func handleStartLogin(raw []byte) ([]byte, error) {
 	state := randomUUID()
 	loginSessionsMu.Lock()
@@ -118,6 +118,7 @@ func handleStartLogin(raw []byte) ([]byte, error) {
 		State:     state,
 		ExpiresAt: time.Now().Add(loginStateTTL).UTC(),
 		Metadata: map[string]any{
+			"logo":       pluginLogoURL,
 			"bridge_url": bridgeURL,
 			"prompt":     "在打开的引导页中粘贴 Loomy workspace cookie 完成登录。",
 		},

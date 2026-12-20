@@ -79,7 +79,7 @@ func pluginConfigFields() []pluginapi.ConfigField {
 //
 // [参数] 无。
 // [返回] registration：登记信息。
-// 最近修改时间：2026-12-20 20:30:00；改动原因：新增 Loomy 插件登记。
+// 最近修改时间：2026-12-21 01:10:00；改动原因：Metadata 补 Logo 字段，管理中心展示图标。
 func pluginRegistration() registration {
 	return registration{
 		SchemaVersion: pluginabi.SchemaVersion,
@@ -88,6 +88,7 @@ func pluginRegistration() registration {
 			Version:          pluginVersion,
 			Author:           "luode0320",
 			GitHubRepository: pluginRepo,
+			Logo:             pluginLogoURL,
 			ConfigFields:     pluginConfigFields(),
 		},
 		Capabilities: registrationCapability{
