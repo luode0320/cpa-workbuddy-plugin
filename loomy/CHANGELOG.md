@@ -1,3 +1,24 @@
+## 0.1.4 (2026-12-21)
+
+### 修复
+
+- **生产登录落盘必败（`host.auth.save: invalid auth file: unknown method: auth.parse`）**：宿主 `host.auth.save` 在写文件前会调用 `auth.parse` 把凭据文件认领成 provider 账号；loomy 此前未实现该方法，宿主收到 `unknown_method` 后直接拒绝保存（生产真实书签端到端复现，账号数恒为 0）。新增 `loomy/auth_parse.go` 实现 `handleParseAuth` 并在 `handleMethod` 接入 `auth.parse`：
+  - 归属判定：顶层 `type` 只认 `loomy-provider`；缺 `type` 时只认文件名前缀 `loomy-`（宿主在 `req.Provider` 为空时会改写成插件 portalIdentifier，不能用它判定归属）；
+  - 返回 `AuthData`：`Provider=loomy-provider`、`ID` 留空由宿主按物理路径回填（防重复注册）、`FileName` 回显、`Label=Loomy (<脱敏uid>)`、`StorageJSON` 复用 `buildAuthFileJSON`、`Disabled` 透传凭据文件标志。
+- **同补 `auth.refresh`**：`handleRefreshAuth` 原样交回现有凭据并把 `NextRefreshAfter` 推远 24 小时（上游不发 refresh token，无法自助续期），`Metadata` 原样回显再补 `type`，防止 `note`/`priority`/`disabled` 在刷新后丢失；`ID`/`FileName` 留空由宿主回填。
+- **统一 `AuthData` 构造**：`authDataForLogin` 改走 `authDataFromStored`（与 `auth.parse` 同一份 `buildAuthFileJSON` 正文），登录轮询落盘形态与凭据文件一致。
+
+### 涉及文件
+
+- 新增：`loomy/auth_parse.go`、`test/loomy/auth_parse_test.go`
+- 修改：`loomy/registration.go`、`loomy/login.go`、`loomy/config.go`、`loomy/VERSION`、`loomy/CHANGELOG.md`
+
+### 验证
+
+- `python scripts/cgo-shim-build.py loomy`：go build / vet / test 全绿（哨兵 `t.Fatal` 证实新测试真实执行）
+- `code_rules_gate.py --root . --diff-only`：全 PASS
+- 生产 0.1.4 热重载后真实书签端到端：回调页 `ok:true`，`/accounts` count=1，落盘 `loomy-*.json` 存在且可解析
+
 ## 0.1.3 (2026-12-21)
 
 ### 新增

@@ -10,12 +10,12 @@ import (
 
 // handleMethod 把一次宿主 RPC 分派到对应处理器。
 //
-// 当前接通注册、标识、模型注册、登录与执行器五类方法，
+// 当前接通注册、标识、模型注册、认证解析与刷新、登录、执行器、配额与管理八类方法，
 // 其余方法返回明确的未实现错误，待对应周期落地后逐个接入。
 //
 // [参数] method 方法名；request 请求字节。
 // [返回] []byte 回包字节；error 处理失败原因。
-// 最近修改时间：2026-12-20 20:30:00；改动原因：新增插件方法分派。
+// 最近修改时间：2026-12-21 04:10:00；改动原因：新增 auth.parse 与 auth.refresh 分派。
 func handleMethod(method string, request []byte) ([]byte, error) {
 	switch method {
 	case pluginabi.MethodPluginRegister, pluginabi.MethodPluginReconfigure:
@@ -32,6 +32,10 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 
 	case pluginabi.MethodAuthIdentifier:
 		return okEnvelope(identifierResponse{Identifier: providerName})
+	case pluginabi.MethodAuthParse:
+		return handleParseAuth(request)
+	case pluginabi.MethodAuthRefresh:
+		return handleRefreshAuth(request)
 	case pluginabi.MethodAuthLoginStart:
 		return handleStartLogin(request)
 	case pluginabi.MethodAuthLoginPoll:

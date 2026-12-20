@@ -626,33 +626,25 @@ func pruneExpiredLoginSessionsLocked() {
 // authDataForLogin 把账号转成宿主可直接落盘的 AuthData。
 //
 // ID 必须与宿主文件扫描派生的 ID 同形（相对 auth 目录的文件名，含 .json），
-// 否则同一个物理文件会被注册成两条账号记录。
+// 否则同一个物理文件会被注册成两条账号记录。StorageJSON 复用 auth.parse
+// 同一构造（buildAuthFileJSON），保证登录轮询落盘与凭据文件形态一致。
 //
 // [参数] authID 账号标识（凭据文件名）。
 // [返回] pluginapi.AuthData 宿主认证数据。
-// 最近修改时间：2026-12-20 21:50:00；改动原因：新增 Loomy 登录结果转 AuthData。
+// 最近修改时间：2026-12-21 04:10:00；改动原因：统一 AuthData 构造，补齐落盘字段。
 func authDataForLogin(authID string) pluginapi.AuthData {
 	fileName := strings.TrimSpace(authID)
 	if !strings.HasSuffix(fileName, ".json") {
 		fileName += ".json"
 	}
 	record := pool.find(fileName)
-	storage := []byte("{}")
-	label := "Loomy"
-	if record != nil && record.Auth != nil {
-		if raw, err := json.Marshal(record.Auth); err == nil {
-			storage = raw
-		}
-		label = authLabel(record.Auth)
+	var sa *StoredAuth
+	disabled := false
+	if record != nil {
+		sa = record.Auth
+		disabled = record.Disabled
 	}
-	return pluginapi.AuthData{
-		Provider:    providerName,
-		ID:          fileName,
-		FileName:    fileName,
-		Label:       label,
-		StorageJSON: storage,
-		Metadata:    map[string]any{"type": providerName},
-	}
+	return authDataFromStored(sa, fileName, disabled)
 }
 
 // loginBridgeSubmitPath 是桥接页提交 cookie 的相对路径。
