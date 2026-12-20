@@ -56,13 +56,14 @@ on:
       - "lobster-provider-v*"
       - "minimax-provider-v*"
       - "deveco-provider-v*"
+      - "loomy-provider-v*"
   workflow_dispatch:
     inputs:
       plugin:
         description: "Plugin to release"
         required: true
         type: choice
-        options: [workbuddy-provider, qoderwork-provider, workbuddy-token-usage, traework-provider, workbuddy-ai-provider, cursor-provider, qoder-ai-provider, zcode-provider, copilot-provider, coze-provider, qwenwork-provider, safeguard-killer, doubao-provider, glm-provider, opencode-provider, free-provider, lobster-provider, minimax-provider, deveco-provider]
+        options: [workbuddy-provider, qoderwork-provider, workbuddy-token-usage, traework-provider, workbuddy-ai-provider, cursor-provider, qoder-ai-provider, zcode-provider, copilot-provider, coze-provider, qwenwork-provider, safeguard-killer, doubao-provider, glm-provider, opencode-provider, free-provider, lobster-provider, minimax-provider, deveco-provider, loomy-provider]
       version:
         description: "Version without v (empty = plugin's VERSION file)"
         required: false
@@ -111,6 +112,7 @@ jobs:
           - dir: lobster
           - dir: minimax
           - dir: deveco
+          - dir: loomy
     defaults:
       run:
         working-directory: ${{ matrix.dir }}
@@ -180,6 +182,8 @@ jobs:
               "minimax-provider": "minimax",
               # 华为 DevEco Code（DevEco Studio 内置 AI 助手），插件 ID 带 -provider，源码目录为短名。
               "deveco-provider": "deveco",
+              # 讯飞 Loomy 桌面客户端，插件 ID 带 -provider，源码目录为短名。
+              "loomy-provider": "loomy",
           }
           NATIVE = [
               ("linux", "amd64", "ubuntu-24.04", "so"),
@@ -462,7 +466,8 @@ jobs:
         startsWith(github.ref, 'refs/tags/free-provider-v') ||
         startsWith(github.ref, 'refs/tags/lobster-provider-v') ||
         startsWith(github.ref, 'refs/tags/minimax-provider-v') ||
-        startsWith(github.ref, 'refs/tags/deveco-provider-v')
+        startsWith(github.ref, 'refs/tags/deveco-provider-v') ||
+        startsWith(github.ref, 'refs/tags/loomy-provider-v')
       )
     needs:
       - test
@@ -518,6 +523,8 @@ jobs:
             P="minimax-provider"; V="${GITHUB_REF_NAME#minimax-provider-v}"
           elif [[ "${GITHUB_REF_NAME}" == deveco-provider-v* ]]; then
             P="deveco-provider"; V="${GITHUB_REF_NAME#deveco-provider-v}"
+          elif [[ "${GITHUB_REF_NAME}" == loomy-provider-v* ]]; then
+            P="loomy-provider"; V="${GITHUB_REF_NAME#loomy-provider-v}"
           else
             P="workbuddy-token-usage"; V="${GITHUB_REF_NAME#workbuddy-token-usage-v}"
           fi
@@ -625,6 +632,7 @@ jobs:
             lobster-provider)      DISPLAY="Lobster Provider" ;;
             minimax-provider)      DISPLAY="MiniMax Provider" ;;
             deveco-provider)       DISPLAY="DevEco Code Provider" ;;
+            loomy-provider)        DISPLAY="Loomy Provider" ;;
           esac
           TITLE="${DISPLAY:-$PLUGIN} v${VERSION}"
           # 缺失平台只在个别平台被 runner 取消时出现，写进 notes，避免读者按 6 平台理解本次资产。

@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Loomy 面板</title>
+<style>
+:root{color-scheme:light;--bg:#faf9f5;--card:#fff;--border:#e3e1db;--fg:#2d2a26;--mut:#6d6760;--acc:#4c8dff;--on-acc:#fff;--ok:#10b981;--warn:#e0aa14;--err:#c65746;--surface:#f0eee8;--radius:12px}
+:root[data-theme=dark]{color-scheme:dark;--bg:#1e1d1b;--card:#26241f;--border:#3a3833;--fg:#ede9e3;--mut:#9a948c;--acc:#4c8dff;--on-acc:#fff;--ok:#34d399;--warn:#f0c050;--err:#e07a6a;--surface:#2f2d28}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:1320px;margin:0 auto;padding:20px 20px 48px}
+header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:14px}
+header h1{font-size:18px;margin:0;font-weight:600}
+header .ver{font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--mut);border:1px solid var(--border);border-radius:5px;padding:1px 6px}
+header .sp{flex:1}
+button,input,select,textarea{font:inherit}
+button{display:inline-flex;align-items:center;justify-content:center;gap:6px;background:var(--acc);color:var(--on-acc);border:1px solid var(--acc);border-radius:8px;padding:7px 12px;font-size:12px;cursor:pointer;min-height:34px;white-space:nowrap}
+button.ghost{background:transparent;border-color:var(--border);color:var(--fg)}
+button.ghost:hover{background:var(--surface)}
+button.sm{padding:4px 8px;font-size:11px;min-height:28px}
+button:disabled{opacity:.45;cursor:not-allowed}
+input,select,textarea{background:var(--card);color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12px;min-height:34px;max-width:100%}
+textarea{width:100%;min-height:90px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--mut);outline-offset:1px}
+nav.tabs{display:flex;gap:22px;border-bottom:1px solid var(--border);margin:0 0 22px;overflow-x:auto}
+nav.tabs button{position:relative;background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--mut);padding:14px 0 12px;font-size:13px;white-space:nowrap}
+nav.tabs button.on{color:var(--fg);border-bottom-color:var(--fg)}
+nav.tabs button:hover{color:var(--fg)}
+.view-title{margin:0 0 18px}
+.view-title h2{font-size:22px;margin:0 0 6px;font-weight:600}
+.view-title p{color:var(--mut);font-size:13px;margin:0}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:16px 18px;min-width:0}
+.card .k{color:var(--mut);font-size:12px}
+.card .v{font:500 26px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;margin:6px 0 2px}
+.card .s{color:var(--mut);font-size:11px}
+.panel{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:20px;margin-top:18px;min-width:0}
+.panel h3{margin:0 0 14px;font-size:13px;font-weight:600}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.bar .sp{flex:1}
+.inl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.inl input[type=number]{width:96px}
+.sw{display:inline-flex;align-items:center;gap:8px;cursor:pointer;user-select:none;font-size:12px}
+.sw input{width:16px;height:16px;min-height:0}
+.tw{overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius);background:var(--card)}
+table{width:100%;border-collapse:collapse}
+th,td{padding:12px;text-align:left;border-bottom:1px solid var(--border);font-size:12px;white-space:nowrap;vertical-align:middle}
+th{color:var(--mut);font-weight:500;font-size:11px;background:var(--surface);position:sticky;top:0}
+tr:last-child td{border-bottom:0}
+.num{text-align:right;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:6px;vertical-align:middle}
+.ok{background:var(--ok)}.warn{background:var(--warn)}.bad{background:var(--err)}.off{background:var(--mut)}
+.dim{color:var(--mut)}.small{font-size:12px}.err{color:var(--err)}.wtxt{color:var(--warn)}
+.pill{display:inline-block;padding:1px 6px;border-radius:5px;font-size:10px;border:1px solid var(--border);color:var(--mut);margin-right:3px;line-height:18px}
+.pill.on{color:var(--fg);background:var(--surface)}
+.empty{padding:32px 20px;text-align:center;color:var(--mut)}
+.actions{display:flex;gap:4px}
+.actions button{border-color:transparent;background:transparent;color:var(--mut)}
+.actions button:hover{color:var(--fg);background:var(--surface)}
+.chart{display:flex;align-items:flex-end;gap:14px;height:170px;padding:6px 0}
+.chart .col{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;justify-content:flex-end;min-width:0}
+.chart .stack{width:100%;max-width:32px;display:flex;flex-direction:column-reverse;border-radius:3px 3px 0 0;overflow:hidden;background:var(--border);min-height:2px}
+.chart .stack i{display:block;background:var(--mut)}
+.chart .lab{font:10px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--mut)}
+pre.code{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:14px;font-size:11px;overflow:auto;margin:0;white-space:pre-wrap;word-break:break-all}
+.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:50;padding:20px}
+.modal{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:24px;width:100%;max-width:460px;max-height:88vh;overflow:auto}
+.modal h3{margin:0 0 16px;font-size:16px;font-weight:600}
+.modal .row{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}
+.modal .foot{display:flex;gap:8px;justify-content:flex-end;margin-top:18px}
+#toasts{position:fixed;right:20px;bottom:20px;display:flex;flex-direction:column;gap:8px;z-index:60}
+.toast{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 14px;font-size:12px;max-width:360px;box-shadow:0 4px 18px rgba(0,0,0,.12)}
+.toast.bad{color:var(--err)}.toast.ok{color:var(--fg)}
+.gate{max-width:420px;margin:12vh auto;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:28px}
+.gate h2{margin:0 0 12px;font-size:18px}
+.gate>input{width:100%;margin:18px 0 10px}
+.hide{display:none!important}
+.banner{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid var(--border);background:var(--card);border-radius:var(--radius);padding:14px 18px;margin:0 0 18px}
+.banner b{color:var(--err)}
+footer{display:flex;justify-content:space-between;color:var(--mut);font-size:11px;margin-top:28px;padding-top:16px;border-top:1px solid var(--border)}
+@media(max-width:1050px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.grid2{grid-template-columns:1fr}}
+@media(max-width:640px){.wrap{padding:14px 14px 36px}.cards{grid-template-columns:1fr}.panel{padding:16px}th,td{padding:10px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Loomy 面板</h1>
+  <span class="ver" id="ver">v0.1.0</span>
+  <span class="sp"></span>
+  <span class="small dim" id="updated"></span>
+  <button class="ghost sm" id="reload">刷新</button>
+  <button class="ghost sm" id="theme">主题</button>
+  <button class="ghost sm" id="logout">退出</button>
+</header>
+
+<div id="gate" class="gate hide">
+  <h2>输入管理密钥</h2>
+  <p class="small dim">管理密钥来自 CPA 的 config.yaml（remote-management.secret-key），只保存在当前浏览器。</p>
+  <input id="gate-key" type="password" placeholder="管理密钥" autocomplete="off">
+  <div class="inl"><label class="sw"><input type="checkbox" id="gate-remember"> 记住此浏览器</label></div>
+  <div class="small err" id="gate-err"></div>
+  <div class="inl" style="margin-top:14px"><button id="gate-go">进入</button></div>
+</div>
+
+<div id="app" class="hide">
+<nav class="tabs" id="tabs">
+  <button data-tab="overview" class="on">概览</button>
+  <button data-tab="accounts">账号</button>
+  <button data-tab="activities">活动</button>
+  <button data-tab="usage">用量</button>
+  <button data-tab="settings">设置</button>
+</nav>
+
+<div class="view-title"><h2 id="view-title">运行概览</h2><p id="view-desc">账号池、积分与今日额度一览。</p></div>
+
+<div id="risk-banner" class="banner hide"><span class="dot bad"></span><span id="risk-text"></span><span class="sp" style="flex:1"></span><button class="ghost sm" id="risk-release">立即解除</button></div>
+
+<section id="tab-overview">
+  <div class="cards" id="kpis"></div>
+  <div class="grid2">
+    <div class="panel"><h3>近 7 天积分消耗</h3><div class="chart" id="chart"></div><div class="small dim" style="margin-top:4px">按业务日（北京时间 00:05 切日）汇总</div></div>
+    <div class="panel"><h3>需要处理</h3><ul class="small" id="attn" style="margin:0;padding-left:18px"></ul></div>
+  </div>
+</section>
+
+<section id="tab-accounts" class="hide">
+  <div class="bar">
+    <input id="acc-search" placeholder="搜索账号 / 文件名" style="width:200px">
+    <span class="sp"></span>
+    <button class="ghost sm" id="acc-refresh">刷新积分</button>
+    <button class="ghost sm" id="export-json">导出 JSON</button>
+    <button class="ghost sm" id="export-zip">导出 ZIP</button>
+    <button class="ghost sm" id="import-open">导入账号</button>
+  </div>
+  <div class="tw"><table>
+    <thead><tr><th>账号</th><th>状态</th><th class="num">今日积分</th><th class="num">永久积分</th><th class="num">可用</th><th class="num">会话剩余</th><th>操作</th></tr></thead>
+    <tbody id="acc-rows"></tbody>
+  </table></div>
+</section>
+
+<section id="tab-activities" class="hide">
+  <div class="grid2">
+    <div class="panel" style="margin-top:0"><h3>每日签到</h3><div class="small dim">每天 00:05（北京时间）换日，签到领取当日积分。</div>
+      <div class="bar" style="margin-top:10px"><span id="ci-state"></span><span class="sp"></span><button class="sm" id="ci-all">全部签到</button></div></div>
+    <div class="panel" style="margin-top:0"><h3>新手任务 · 邀请码</h3><div class="small dim">新手任务每个账号一次性领取；邀请码每个账号只能绑定一次。</div>
+      <div class="bar" style="margin-top:10px"><span id="tk-state"></span><span class="sp"></span><button class="sm" id="tk-all">领取全部任务</button></div></div>
+  </div>
+  <div class="tw" style="margin-top:16px"><table>
+    <thead><tr><th>账号</th><th>今日签到</th><th>新手任务</th><th>我的邀请码</th><th>已填邀请码</th><th>操作</th></tr></thead>
+    <tbody id="act-rows"></tbody>
+  </table></div>
+</section>
+
+<section id="tab-usage" class="hide">
+  <div class="cards" id="us-kpis"></div>
+  <div class="panel"><h3>近 7 天积分消耗</h3><div class="chart" id="us-chart"></div></div>
+  <div class="tw" style="margin-top:16px"><table>
+    <thead><tr><th>账号</th><th class="num">今日剩余</th><th class="num">今日已用（每日池）</th><th class="num">今日已用（永久）</th><th class="num">累计每日池</th><th class="num">累计永久</th></tr></thead>
+    <tbody id="us-rows"></tbody>
+  </table></div>
+</section>
+
+<section id="tab-settings" class="hide">
+  <div class="grid2">
+    <div class="panel" style="margin-top:0"><h3>风控熔断</h3>
+      <div class="small dim" style="margin-bottom:10px">10 分钟内有 2 个以上账号被上游风控拒绝时，账号池暂停派发，避免一起被封。</div>
+      <div class="bar"><span id="risk-state"></span><span class="sp"></span><button class="ghost sm" id="risk-release2">解除熔断</button></div></div>
+    <div class="panel" style="margin-top:0"><h3>积分护栏</h3>
+      <div class="small dim" style="margin-bottom:10px">开启后账号今日积分降到底线时，付费模型在本地返回 429，不再扣永久积分；免费模型不受限。</div>
+      <div class="bar"><span id="guard-state"></span><span class="sp"></span><button class="ghost sm" id="guard-toggle">切换</button></div>
+      <div class="bar"><label class="sw"><input type="checkbox" id="prefer-daily"> 优先使用快到期积分</label></div>
+      <div class="inl small"><span class="dim">今日积分底线</span><input type="number" id="guard-floor" min="0" max="100000" step="50"><button class="ghost sm" id="guard-save">保存</button></div>
+    </div>
+  </div>
+  <div class="panel"><h3>客户端接入</h3><pre class="code" id="snippet"></pre>
+    <div class="bar" style="margin:10px 0 0"><button class="ghost sm" id="copy-snippet">复制</button><span class="small dim">API key 用 CPA 的 access key（不是管理密钥）。</span></div></div>
+</section>
+
+<footer><span>Loomy 账号池 · 本地控制台</span><span>凭据保留在你的 CPA 实例</span></footer>
+</div>
+</div>
+<div id="modal-root"></div>
+<div id="toasts"></div>
+
+<script>
+(function(){
+'use strict';
+const API = "/v0/management/plugins/loomy-provider";
+const KEY_LS = 'loomy.mgmt.key';
+const $ = s => document.querySelector(s);
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = n => Math.round(Number(n) || 0).toLocaleString('en-US');
+const pad = n => String(n).padStart(2, '0');
+const tstr = ms => { if (!ms) return '—'; const d = new Date(ms); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+const ago = ms => { if (!ms) return '—'; const s = (Date.now() - ms) / 1000; if (s < 60) return '刚刚'; if (s < 3600) return Math.floor(s / 60) + ' 分钟前'; if (s < 86400) return Math.floor(s / 3600) + ' 小时前'; return Math.floor(s / 86400) + ' 天前'; };
+
+let mkey = localStorage.getItem(KEY_LS) || sessionStorage.getItem(KEY_LS) || '';
+const state = { tab: 'overview', ov: null, guard: null, guardAt: 0, busy: false, timer: null, accounts: [], points: null, usage: null, activities: null };
+
+function toast(msg, kind) {
+  const el = document.createElement('div');
+  el.className = 'toast ' + (kind || '');
+  el.textContent = msg;
+  $('#toasts').appendChild(el);
+  setTimeout(() => el.remove(), kind === 'bad' ? 5000 : 2600);
+}
+
+async function api(method, path, body, opts) {
+  opts = opts || {};
+  const res = await fetch((opts.raw ? API : API) + path, {
+    method,
+    headers: { 'Authorization': 'Bearer ' + mkey, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+    cache: 'no-store'
+  });
+  if (res.status === 401 || res.status === 403) { lock('管理密钥无效或已过期，请重新输入'); throw new Error('unauthorized'); }
+  if (opts.raw) return res;
+  let data = null;
+  const text = await res.text();
+  try { data = text ? JSON.parse(text) : {}; } catch (e) { data = { error: text.slice(0, 200) }; }
+  if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+  return data;
+}
+
+// ---- gate ----
+function lock(msg) {
+  mkey = '';
+  localStorage.removeItem(KEY_LS);
+  sessionStorage.removeItem(KEY_LS);
+  $('#app').classList.add('hide');
+  $('#gate').classList.remove('hide');
+  $('#gate-err').textContent = msg || '';
+  stopTimer();
+  $('#gate-key').focus();
+}
+async function unlock() {
+  const k = $('#gate-key').value.trim();
+  if (!k) return;
+  if (/^\$2[aby]\$/.test(k)) { $('#gate-err').textContent = '这是 config.yaml 里的 bcrypt 哈希，不是明文密钥。'; return; }
+  $('#gate-go').disabled = true;
+  $('#gate-err').textContent = '';
+  mkey = k;
+  try {
+    const res = await fetch(API + '/accounts', { headers: { 'Authorization': 'Bearer ' + k }, cache: 'no-store' });
+    if (res.status === 401 || res.status === 403) { mkey = ''; $('#gate-err').textContent = '密钥不正确'; return; }
+    if (res.status === 404) { mkey = ''; $('#gate-err').textContent = '没找到插件管理接口，请确认 Loomy 插件已启用'; return; }
+    (($('#gate-remember').checked) ? localStorage : sessionStorage).setItem(KEY_LS, k);
+    $('#gate-key').value = '';
+    start();
+  } catch (e) { mkey = ''; $('#gate-err').textContent = '连接失败：' + e.message; }
+  finally { $('#gate-go').disabled = false; }
+}
+$('#gate-go').onclick = unlock;
+$('#gate-key').onkeydown = e => { if (e.key === 'Enter') unlock(); };
+$('#logout').onclick = () => { if (confirm('清除本浏览器保存的管理密钥？')) lock(''); };
+$('#theme').onclick = () => {
+  const cur = document.documentElement.getAttribute('data-theme');
+  const next = cur === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  localStorage.setItem('loomy.theme', next);
+};
+
+// ---- tabs ----
+const views = {
+  overview: ['运行概览', '账号池、积分与今日额度一览。'],
+  accounts: ['账号管理', '账号列表、积分与导入导出。'],
+  activities: ['活动与奖励', '每日签到、新手任务与邀请码。'],
+  usage: ['用量看板', '近 7 天积分消耗与业务日汇总。'],
+  settings: ['池子设置', '风控熔断、积分护栏与客户端接入。']
+};
+$('#tabs').onclick = e => {
+  const b = e.target.closest('button[data-tab]');
+  if (b) showTab(b.dataset.tab);
+};
+function showTab(t) {
+  if (!views[t]) t = 'overview';
+  state.tab = t;
+  $('#view-title').textContent = views[t][0];
+  $('#view-desc').textContent = views[t][1];
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  document.querySelectorAll('section[id^=tab-]').forEach(s => s.classList.toggle('hide', s.id !== 'tab-' + t));
+  history.replaceState(null, '', '#' + t);
+  refreshTab();
+}
+function refreshTab() {
+  loadGuard();
+  if (state.tab === 'usage') loadUsage();
+  else if (state.tab === 'activities') loadActivities();
+  else if (state.tab === 'accounts') loadAccounts();
+  else loadOverview();
+}
+
+// ---- overview ----
+async function loadOverview() {
+  if (state.busy) return;
+  state.busy = true;
+  $('#reload').disabled = true;
+  if (!state.ov) $('#kpis').innerHTML = Array(4).fill('<div class="card"><div class="k"><span class="skel">…</span></div></div>').join('');
+  try {
+    const [pts, us, accs] = await Promise.all([api('GET', '/points'), api('GET', '/usage'), api('GET', '/accounts')]);
+    state.points = pts; state.usage = us; state.accounts = (accs.items || []);
+    state.ov = { points: pts, usage: us, accounts: state.accounts };
+    renderOverview();
+    renderAccounts();
+    renderUsage();
+    updateUpdatedAt();
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast('加载失败：' + e.message, 'bad');
+  } finally { state.busy = false; $('#reload').disabled = false; }
+}
+function renderOverview() {
+  const pts = state.points || {}, us = state.usage || {}, accs = state.accounts || [];
+  const kp = [
+    ['账号', accs.length, '已接入 Loomy 账号'],
+    ['可用积分合计', fmt(pts.total_available), '每日 ' + fmt(pts.total_daily) + ' / 永久 ' + fmt(pts.total_permanent)],
+    ['今日已用', fmt(us.today_daily), '永久消耗 ' + fmt(us.today_permanent)],
+    ['今日剩余合计', fmt(us.daily_left), '各账号每日池合计']
+  ];
+  $('#kpis').innerHTML = kp.map(k => '<div class="card"><div class="k">' + esc(k[0]) + '</div><div class="v">' + esc(k[1]) + '</div><div class="s">' + esc(k[2]) + '</div></div>').join('');
+  const W = us.week || [];
+  const max = Math.max(1, ...W.map(d => (d.daily || 0) + (d.permanent || 0)));
+  $('#chart').innerHTML = W.map(d => {
+    const t = (d.daily || 0) + (d.permanent || 0);
+    const h = t / max * 100;
+    return '<div class="col" title="' + esc(d.day) + '：每日池 ' + fmt(d.daily) + '，永久 ' + fmt(d.permanent) + '"><span class="small dim">' + (t ? fmt(t) : '') + '</span><div class="stack" style="height:' + Math.max(h, 1.5) + '%"><i style="flex:' + (d.daily || 0) + '"></i><i style="flex:' + (d.permanent || 0) + '"></i></div><span class="lab">' + esc((d.day || '').slice(5)) + '</span></div>';
+  }).join('') || '<div class="empty">暂无用量数据</div>';
+  const attn = [];
+  accs.forEach(a => {
+    if (a.disabled) attn.push('<span class="dot off"></span>' + esc(a.account) + ' 已停用');
+    if (a.status === 'auth_invalid') attn.push('<span class="dot bad"></span>' + esc(a.account) + ' 会话失效，请重新登录');
+    if (a.days_left != null && a.days_left >= 0 && a.days_left < 3) attn.push('<span class="dot warn"></span>' + esc(a.account) + ' 会话约 ' + a.days_left.toFixed(1) + ' 天后到期');
+  });
+  $('#attn').innerHTML = attn.length ? attn.map(x => '<li>' + x + '</li>').join('') : '<li class="dim" style="list-style:none;margin-left:-18px">一切正常</li>';
+  const base = location.origin + '/v1';
+  const ex = accs.length ? 'loomy/spark-x2.6' : 'loomy/<模型>';
+  $('#snippet').textContent = 'base_url: ' + base + '\napi_key:  <CPA access key>\nmodel:    ' + ex + '\n\ncurl ' + base + '/chat/completions \\\n  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \\\n  -d \'{"model":"' + ex + '","stream":true,"messages":[{"role":"user","content":"你好"}]}\'';
+}
+function updateUpdatedAt() { $('#updated').textContent = '更新于 ' + new Date().toLocaleTimeString(); }
+$('#reload').onclick = () => { loadGuard(); refreshTab(); };
+
+// ---- accounts ----
+async function loadAccounts() {
+  try {
+    const [pts, accs] = await Promise.all([api('GET', '/points?refresh=1'), api('GET', '/accounts')]);
+    state.points = pts; state.accounts = (accs.items || []);
+    renderAccounts();
+    updateUpdatedAt();
+  } catch (e) { if (e.message !== 'unauthorized') toast('加载失败：' + e.message, 'bad'); }
+}
+function pointsFor(id) {
+  const list = (state.points && state.points.accounts) || [];
+  return list.find(x => x.auth_id === id) || null;
+}
+function filteredAccounts() {
+  const q = $('#acc-search').value.trim().toLowerCase();
+  return (state.accounts || []).filter(a => !q || String(a.account + ' ' + a.auth_id).toLowerCase().includes(q));
+}
+function renderAccounts() {
+  const rows = filteredAccounts();
+  if (!rows.length) { $('#acc-rows').innerHTML = '<tr><td colspan="7" class="empty">还没有账号，点「导入账号」或从 CPA 认证文件页添加</td></tr>'; return; }
+  $('#acc-rows').innerHTML = rows.map(a => {
+    const p = pointsFor(a.auth_id);
+    const pt = p && p.points ? p.points : null;
+    const st = a.disabled ? '<span class="dot off"></span>已停用' : (a.status === 'auth_invalid' ? '<span class="dot bad"></span>会话失效' : '<span class="dot ok"></span>正常');
+    const days = a.days_left == null ? '—' : (a.days_left < 0 ? '已过期' : a.days_left.toFixed(1) + ' 天');
+    return '<tr>' +
+      '<td><div>' + esc(a.account) + '</div><div class="small dim">' + esc(a.auth_id) + '</div></td>' +
+      '<td>' + st + '</td>' +
+      '<td class="num">' + (pt ? fmt(pt.daily) : '—') + '</td>' +
+      '<td class="num">' + (pt ? fmt(pt.permanent) : '—') + '</td>' +
+      '<td class="num">' + (pt ? fmt(pt.available) : '—') + '</td>' +
+      '<td class="num">' + days + '</td>' +
+      '<td><div class="actions"><button class="ghost sm" data-act="test" data-i="' + esc(a.auth_id) + '">测试</button></div></td>' +
+      '</tr>';
+  }).join('');
+}
+$('#acc-search').oninput = renderAccounts;
+$('#acc-refresh').onclick = () => loadAccounts();
+$('#acc-rows').onclick = e => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const a = (state.accounts || []).find(x => x.auth_id === b.dataset.i);
+  if (!a) return;
+  const run = async (fn, okMsg) => {
+    b.disabled = true;
+    try { await fn(); toast(okMsg, 'ok'); await loadAccounts(); }
+    catch (err) { if (err.message !== 'unauthorized') toast(err.message, 'bad'); }
+    finally { b.disabled = false; }
+  };
+  if (b.dataset.act === 'test') run(() => api('POST', '/selftest', { auth_id: a.auth_id }), '测试完成');
+};
+$('#export-json').onclick = () => download('loomy-accounts.json', '', API + '/export');
+$('#export-zip').onclick = () => download('loomy-accounts.zip', '', API + '/export/zip');
+function download(name, content, url) {
+  if (url) {
+    fetch(url, { headers: { 'Authorization': 'Bearer ' + mkey } }).then(res => {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.blob();
+    }).then(blob => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }).catch(e => toast('导出失败：' + e.message, 'bad'));
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([content], { type: 'text/plain' }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+$('#import-open').onclick = () => {
+  const m = document.createElement('div');
+  m.className = 'modal-bg';
+  m.innerHTML = '<div class="modal"><h3>导入账号</h3>' +
+    '<div class="row"><label class="small dim">粘贴导出的 JSON 备份</label><textarea id="m-json" placeholder="{...}"></textarea></div>' +
+    '<div id="m-err" class="small err"></div>' +
+    '<div class="foot"><button class="ghost" id="m-cancel">取消</button><button id="m-ok">导入</button></div></div>';
+  document.getElementById('modal-root').appendChild(m);
+  m.querySelector('#m-cancel').onclick = () => m.remove();
+  m.onclick = e => { if (e.target === m) m.remove(); };
+  m.querySelector('#m-ok').onclick = async () => {
+    const raw = m.querySelector('#m-json').value.trim();
+    if (!raw) { m.querySelector('#m-err').textContent = '请粘贴 JSON'; return; }
+    let parsed;
+    try { parsed = JSON.parse(raw); } catch (e) { m.querySelector('#m-err').textContent = '不是合法 JSON'; return; }
+    try {
+      const r = await api('POST', '/import', { json: parsed });
+      toast('导入完成：成功 ' + (r.imported || 0) + '，跳过 ' + (r.skipped || 0), 'ok');
+      m.remove();
+      await loadAccounts();
+    } catch (e) { m.querySelector('#m-err').textContent = e.message; }
+  };
+};
+
+// ---- activities ----
+async function loadActivities() {
+  try {
+    const d = await api('GET', '/activities?refresh=1');
+    state.activities = d;
+    renderActivities();
+    updateUpdatedAt();
+  } catch (e) { if (e.message !== 'unauthorized') toast('加载失败：' + e.message, 'bad'); }
+}
+function renderActivities() {
+  const d = state.activities || {};
+  const items = d.items || [];
+  const ci = items.filter(x => x.checkin && x.checkin.ok).length;
+  const tk = items.reduce((n, x) => n + (x.tasks_earned || 0), 0);
+  $('#ci-state').innerHTML = '<span class="dot ok"></span>已签到 ' + ci + ' / ' + items.length;
+  $('#tk-state').innerHTML = '<span class="dot ok"></span>已领 ' + fmt(tk) + ' 积分';
+  if (!items.length) { $('#act-rows').innerHTML = '<tr><td colspan="6" class="empty">还没有账号</td></tr>'; return; }
+  $('#act-rows').innerHTML = items.map(a => {
+    const ck = a.checkin ? (a.checkin.ok ? '<span class="dot ok"></span>' + (a.checkin.already ? '今日已签' : '已签到') : (a.checkin.error ? '<span class="dot bad"></span>失败' : '<span class="dot off"></span>未签到')) : '<span class="dot off"></span>未知';
+    const tk = (a.tasks_done ? Object.keys(a.tasks_done).length : 0);
+    const total = (d.tasks || []).length || 8;
+    return '<tr>' +
+      '<td><div>' + esc(a.account) + '</div><div class="small dim">' + esc(a.auth_id) + '</div></td>' +
+      '<td>' + ck + '</td>' +
+      '<td>' + tk + ' / ' + total + '</td>' +
+      '<td class="num">' + esc(a.invite_code || '—') + '</td>' +
+      '<td class="num">' + (a.activated === true ? '已绑定' : a.activated === false ? '未绑定' : '—') + '</td>' +
+      '<td><div class="actions"><button class="ghost sm" data-act="checkin" data-i="' + esc(a.auth_id) + '">签到</button><button class="ghost sm" data-act="tasks" data-i="' + esc(a.auth_id) + '">领任务</button><button class="ghost sm" data-act="invite" data-i="' + esc(a.auth_id) + '">填邀请码</button></div></td>' +
+      '</tr>';
+  }).join('');
+}
+$('#ci-all').onclick = async e => {
+  e.target.disabled = true;
+  try { const r = await api('POST', '/checkin', {}); toast('签到完成：成功 ' + (r.ok || 0) + '，已签 ' + (r.already || 0) + '，失败 ' + (r.failed || 0), 'ok'); await loadActivities(); }
+  catch (err) { toast(err.message, 'bad'); }
+  finally { e.target.disabled = false; }
+};
+$('#tk-all').onclick = async e => {
+  e.target.disabled = true;
+  try { const r = await api('POST', '/tasks/claim', {}); toast('领取完成，共 ' + (r.points || 0) + ' 积分', 'ok'); await loadActivities(); }
+  catch (err) { toast(err.message, 'bad'); }
+  finally { e.target.disabled = false; }
+};
+$('#act-rows').onclick = async e => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const a = (state.activities && state.activities.items || []).find(x => x.auth_id === b.dataset.i);
+  if (!a) return;
+  const act = b.dataset.act;
+  b.disabled = true;
+  try {
+    if (act === 'checkin') { const r = await api('POST', '/checkin', { auth_id: a.auth_id }); toast(r.items && r.items[0] && r.items[0].error ? r.items[0].error : '签到完成', 'ok'); }
+    else if (act === 'tasks') { const r = await api('POST', '/tasks/claim', { auth_id: a.auth_id }); toast('领取完成，共 ' + (r.points || 0) + ' 积分', 'ok'); }
+    else if (act === 'invite') {
+      const code = prompt('输入邀请码（6 位字母数字）', '');
+      if (!code) return;
+      const r = await api('POST', '/invite/bind', { auth_id: a.auth_id, code: code.trim() });
+      toast(r.ok ? '邀请码已绑定' : ('绑定失败：' + (r.error || '未知错误')), r.ok ? 'ok' : 'bad');
+    }
+    await loadActivities();
+  } catch (err) { if (err.message !== 'unauthorized') toast(err.message, 'bad'); }
+  finally { b.disabled = false; }
+};
+
+// ---- usage ----
+async function loadUsage() {
+  try {
+    const d = await api('GET', '/usage?refresh=1');
+    state.usage = d;
+    renderUsage();
+    updateUpdatedAt();
+  } catch (e) { if (e.message !== 'unauthorized') toast('加载失败：' + e.message, 'bad'); }
+}
+function renderUsage() {
+  const U = state.usage || {}, items = U.items || [], W = U.week || [];
+  const kp = [
+    ['今日已用（每日池）', fmt(U.today_daily), '所有账号合计'],
+    ['今日已用（永久）', fmt(U.today_permanent), '一次性积分'],
+    ['今日剩余合计', fmt(U.daily_left), '各账号每日池'],
+    ['业务日', U.business_day || '—', '北京时间 00:05 切日']
+  ];
+  $('#us-kpis').innerHTML = kp.map(k => '<div class="card"><div class="k">' + esc(k[0]) + '</div><div class="v">' + esc(k[1]) + '</div><div class="s">' + esc(k[2]) + '</div></div>').join('');
+  const max = Math.max(1, ...W.map(d => (d.daily || 0) + (d.permanent || 0)));
+  $('#us-chart').innerHTML = W.map(d => {
+    const t = (d.daily || 0) + (d.permanent || 0);
+    const h = t / max * 100;
+    return '<div class="col" title="' + esc(d.day) + '：每日池 ' + fmt(d.daily) + '，永久 ' + fmt(d.permanent) + '"><span class="small dim">' + (t ? fmt(t) : '') + '</span><div class="stack" style="height:' + Math.max(h, 1.5) + '%"><i style="flex:' + (d.daily || 0) + '"></i><i style="flex:' + (d.permanent || 0) + '"></i></div><span class="lab">' + esc((d.day || '').slice(5)) + '</span></div>';
+  }).join('') || '<div class="empty">暂无用量数据</div>';
+  if (!items.length) { $('#us-rows').innerHTML = '<tr><td colspan="6" class="empty">还没有账号</td></tr>'; return; }
+  $('#us-rows').innerHTML = items.map(a => '<tr>' +
+    '<td><div>' + esc(a.account) + '</div><div class="small dim">' + esc(a.auth_id) + '</div></td>' +
+    '<td class="num">' + fmt(a.daily) + '</td>' +
+    '<td class="num">' + fmt(a.today_daily) + '</td>' +
+    '<td class="num">' + fmt(a.today_permanent) + '</td>' +
+    '<td class="num">' + fmt(a.daily) + '</td>' +
+    '<td class="num">' + fmt(a.permanent) + '</td>' +
+    '</tr>').join('');
+}
+
+// ---- guard / risk ----
+function mmss(sec) { sec = Math.max(0, sec | 0); return Math.floor(sec / 60) + ' 分 ' + pad(sec % 60) + ' 秒'; }
+function renderGuard(g) {
+  state.guard = g;
+  state.guardAt = Date.now();
+  $('#risk-banner').classList.toggle('hide', !g.paused);
+  if (g.paused) $('#risk-text').innerHTML = '<b>风控熔断中</b>：' + esc(g.pause_reason || '多个账号被上游拒绝') + '，剩余 <span id="risk-left">' + mmss(g.paused_left || 0) + '</span>';
+  $('#risk-state').innerHTML = g.paused ? '<span class="dot bad"></span>熔断中' : '<span class="dot ok"></span>守护中';
+  $('#guard-state').innerHTML = g.daily_only ? '<span class="dot ok"></span>只用每日额度（底线 ' + fmt(g.daily_floor) + '）' : '<span class="dot off"></span>未开启：每日池用完会扣永久积分';
+  $('#guard-toggle').textContent = g.daily_only ? '关闭护栏' : '开启护栏';
+  if (document.activeElement !== $('#guard-floor')) $('#guard-floor').value = g.daily_floor || 0;
+  $('#prefer-daily').checked = !!g.prefer_daily;
+}
+async function loadGuard() {
+  try { renderGuard(await api('POST', '/guard/settings', {})); } catch (e) {}
+}
+function releaseRisk() {
+  api('POST', '/risk/release', {}).then(() => { toast('已解除熔断', 'ok'); loadGuard(); }).catch(e => toast(e.message, 'bad'));
+}
+$('#risk-release').onclick = releaseRisk;
+$('#risk-release2').onclick = releaseRisk;
+$('#guard-toggle').onclick = async e => {
+  e.target.disabled = true;
+  try {
+    const on = !(state.guard && state.guard.daily_only);
+    await api('POST', '/guard/settings', { daily_only: on });
+    toast(on ? '已开启积分护栏' : '已关闭积分护栏', 'ok');
+    await loadGuard();
+  } catch (err) { toast(err.message, 'bad'); }
+  finally { e.target.disabled = false; }
+};
+$('#prefer-daily').onchange = async e => {
+  const on = e.target.checked;
+  e.target.disabled = true;
+  try { await api('POST', '/guard/settings', { prefer_daily: on }); toast(on ? '已开启：优先使用快到期积分' : '已关闭：优先使用快到期积分', 'ok'); await loadGuard(); }
+  catch (err) { e.target.checked = !on; toast(err.message, 'bad'); }
+  finally { e.target.disabled = false; }
+};
+$('#guard-save').onclick = async e => {
+  e.target.disabled = true;
+  try {
+    const v = Math.round(+$('#guard-floor').value);
+    if (!(v >= 0 && v <= 100000)) throw new Error('请输入 0 到 100000');
+    await api('POST', '/guard/settings', { daily_floor: v });
+    toast('底线已设为 ' + v, 'ok');
+    await loadGuard();
+  } catch (err) { toast(err.message, 'bad'); }
+  finally { e.target.disabled = false; }
+};
+$('#copy-snippet').onclick = () => {
+  const t = $('#snippet').textContent;
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('已复制', 'ok'), () => {
+    const ta = document.createElement('textarea');
+    ta.value = t;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+    toast('已复制', 'ok');
+  });
+};
+
+// ---- boot ----
+function start() {
+  $('#gate').classList.add('hide');
+  $('#app').classList.remove('hide');
+  const hash = (location.hash || '').replace('#', '');
+  showTab(views[hash] ? hash : 'overview');
+  startTimer();
+}
+function stopTimer() { if (state.timer) { clearInterval(state.timer); state.timer = null; } }
+function startTimer() {
+  stopTimer();
+  state.timer = setInterval(() => {
+    const g = state.guard;
+    if (!g || !g.paused) return;
+    const left = (g.paused_left || 0) - Math.floor((Date.now() - state.guardAt) / 1000);
+    if (left <= 0) { loadGuard(); return; }
+    const el = $('#risk-left');
+    if (el) el.textContent = mmss(left);
+  }, 1000);
+}
+(function init() {
+  const t = localStorage.getItem('loomy.theme');
+  if (t) document.documentElement.setAttribute('data-theme', t);
+  if (mkey) start(); else $('#gate').classList.remove('hide');
+})();
+})();
+</script>
+</body>
+</html>
