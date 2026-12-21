@@ -2718,36 +2718,36 @@
             "goos": "darwin",
             "goarch": "amd64",
             "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/loomy-provider-v0.1.5/loomy-provider_0.1.5_darwin_amd64.zip",
-            "sha256": "983d4bce55828dd2c48eda4dd7062113d0181bb14dbda468c0762203809b7763",
-            "size": 3134567
+            "sha256": "eb97ad7a7e77c4d3069b0ca6b4521c468ca658bb1b2501a3ef0d1aa562391708",
+            "size": 3133563
           },
           {
             "goos": "linux",
             "goarch": "amd64",
             "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/loomy-provider-v0.1.5/loomy-provider_0.1.5_linux_amd64.zip",
-            "sha256": "28a0d7349c82f95a2685ca7d6d9eda2178f545de7b6ce08ef7c79f08f4d9975f",
-            "size": 3297104
+            "sha256": "c4e7938f21cb59719b0c4ba8181c607a39ca52309e1c06cdae6f27a396964ef4",
+            "size": 3295861
           },
           {
             "goos": "linux",
             "goarch": "arm64",
             "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/loomy-provider-v0.1.5/loomy-provider_0.1.5_linux_arm64.zip",
-            "sha256": "c8866b46ee0959b638429f8ff4e19ae0c9078d2a78aef427fc8ad668b0a41d6d",
-            "size": 3000387
+            "sha256": "2f532cb68a55cc0feec36899151fc86c58843370d48f22f9ae15e1bcb14590c1",
+            "size": 2998898
           },
           {
             "goos": "windows",
             "goarch": "amd64",
             "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/loomy-provider-v0.1.5/loomy-provider_0.1.5_windows_amd64.zip",
-            "sha256": "c6d70f72bd03ec7c3991d61efca06a4f9c4ca5ddfde95cf754e80afff6289c82",
-            "size": 3204832
+            "sha256": "5b4f631a486e7e2156c4c4505cde36ec51a7bbd11edecdde4a78b21629980086",
+            "size": 3203791
           },
           {
             "goos": "windows",
             "goarch": "arm64",
             "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/loomy-provider-v0.1.5/loomy-provider_0.1.5_windows_arm64.zip",
-            "sha256": "6e119129586a07f6574bbd8b1862717f845ee9ebf7f0f5c0ea1cb3dffdf67765",
-            "size": 2967779
+            "sha256": "cf0b29d7aef85312a12c89d45611b3e31cb5d3383841c879b535a9ca4372d61c",
+            "size": 2966477
           }
         ]
       },
@@ -2761,36 +2761,36 @@
                 "goos": "darwin",
                 "goarch": "amd64",
                 "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/loomy-provider-v0.1.5/loomy-provider_0.1.5_darwin_amd64.zip",
-                "sha256": "983d4bce55828dd2c48eda4dd7062113d0181bb14dbda468c0762203809b7763",
-                "size": 3134567
+                "sha256": "eb97ad7a7e77c4d3069b0ca6b4521c468ca658bb1b2501a3ef0d1aa562391708",
+                "size": 3133563
               },
               {
                 "goos": "linux",
                 "goarch": "amd64",
                 "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/loomy-provider-v0.1.5/loomy-provider_0.1.5_linux_amd64.zip",
-                "sha256": "28a0d7349c82f95a2685ca7d6d9eda2178f545de7b6ce08ef7c79f08f4d9975f",
-                "size": 3297104
+                "sha256": "c4e7938f21cb59719b0c4ba8181c607a39ca52309e1c06cdae6f27a396964ef4",
+                "size": 3295861
               },
               {
                 "goos": "linux",
                 "goarch": "arm64",
                 "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/loomy-provider-v0.1.5/loomy-provider_0.1.5_linux_arm64.zip",
-                "sha256": "c8866b46ee0959b638429f8ff4e19ae0c9078d2a78aef427fc8ad668b0a41d6d",
-                "size": 3000387
+                "sha256": "2f532cb68a55cc0feec36899151fc86c58843370d48f22f9ae15e1bcb14590c1",
+                "size": 2998898
               },
               {
                 "goos": "windows",
                 "goarch": "amd64",
                 "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/loomy-provider-v0.1.5/loomy-provider_0.1.5_windows_amd64.zip",
-                "sha256": "c6d70f72bd03ec7c3991d61efca06a4f9c4ca5ddfde95cf754e80afff6289c82",
-                "size": 3204832
+                "sha256": "5b4f631a486e7e2156c4c4505cde36ec51a7bbd11edecdde4a78b21629980086",
+                "size": 3203791
               },
               {
                 "goos": "windows",
                 "goarch": "arm64",
                 "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/loomy-provider-v0.1.5/loomy-provider_0.1.5_windows_arm64.zip",
-                "sha256": "6e119129586a07f6574bbd8b1862717f845ee9ebf7f0f5c0ea1cb3dffdf67765",
-                "size": 2967779
+                "sha256": "cf0b29d7aef85312a12c89d45611b3e31cb5d3383841c879b535a9ca4372d61c",
+                "size": 2966477
               }
             ]
           }
