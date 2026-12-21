@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.4.5 (2026-12-21)
+
+### Fix - 上游 502 不再透传 nginx HTML，也不再逐个账号记模型冷却
+
+- **根因**：上游华为网关瞬时返回 502 时，错误正文是 nginx 生成的整段 HTML；
+  插件把 `upstreamStatusError` 原文放进错误信封与流内错误帧，客户端只能看到一串标签。
+  同时 502 被记到具体「账号 × 模型」的模型冷却上，宿主也会对返回 502 的凭据再记一次
+  自己的模型冷却，生产表现为「每失败一次就多冻一个账号，逐个账号轮流冷却」。
+- **修复**：
+  - 新增 `deveco/cooldown_global.go`：5xx 归类为网关级瞬时故障，只拉全局闸门
+    （15 秒起、2 分钟封顶、任一成功清零、到期只放一个试探），不再对具体账号 × 模型记冷却。
+  - 新增 `deveco/gate.go`：闸门期间统一返回可读中文文案（不含 HTML，带真实状态码与剩余秒数）；
+    流式路径异步发错误帧后关流，避免宿主同步 RPC 重入等待。
+  - `deveco/scheduler.go`：闸门期间调度层直接拒绝取号（`deveco_upstream_transient`），
+    宿主不会对任何账号记模型冷却、也不逐个换号；混合候选不阻断其它 provider 回退。
+  - `deveco/executor.go`、`deveco/executor_cooldown.go`、`deveco/executor_error.go`、
+    `deveco/stream.go`、`deveco/envelope.go`：5xx 改走全局闸门与可读错误文案；
+    信封补 `retryable` 字段对齐宿主 `pluginabi.Error`（宿主当前未消费，仅 ABI 语义标注）。
+  - 连接层超时等非 5xx 失败仍走原有模型级冷却。
+- **回归测试**：`TestGlobalTransientFailureClassification`、`TestGatewayGateBlocksWhileArmed`、
+  `TestGatewayGateClearsOnSuccess`、`TestGatewayGateEscalatesAndCaps`、
+  `TestGatewayGateDisabledByConfig`、`TestGatewayGateReleasesOneProbeAfterExpiry`、
+  `TestGatewayGateReopensProbeAfterRearm`、`TestStreamFailureMessageHidesHTML`、
+  `TestExecutorErrorEnvelopeHidesHTML`、`TestSchedulerKeepsAccountsWhileGatewayGateArmed`、
+  `TestSchedulerPickRejectsWhileGatewayGateArmed`、`TestSchedulerPickAllowsProbeAfterGatewayGateExpiry`、
+  `TestSchedulerPickDoesNotGateMixedProviders`。
+- **涉及文件**：`deveco/cooldown_global.go`、`deveco/gate.go`、`deveco/scheduler.go`、
+  `deveco/executor.go`、`deveco/executor_cooldown.go`、`deveco/executor_error.go`、
+  `deveco/stream.go`、`deveco/envelope.go`、`deveco/failure_transient_test.go`、
+  `deveco/gate_test.go`、`deveco/scheduler_test.go`、`deveco/VERSION`、`deveco/config.go`。
+- **边界**：502 本体是上游网关瞬时故障，本版只修正冷却归属、对外文案与闸门，
+  不保证消除上游 502；宿主自身对单次失败凭据的瞬时冷却由宿主配置决定。
+
 ## 0.4.4 (2026-12-15)
 
 ### Feat - 面板每个账号卡片新增独立「刷新配额」

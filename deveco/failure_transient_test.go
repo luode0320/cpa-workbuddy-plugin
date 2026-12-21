@@ -81,19 +81,26 @@ func TestClassifyFailureDetectsNetTimeoutError(t *testing.T) {
 	}
 }
 
-// TestRecordExecutorOutcomeCoolsDownOnTransientFailure 验证瞬时故障进冷却。
+// TestRecordExecutorOutcomeCoolsDownOnTransientFailure 验证瞬时故障的歇脚归属。
 //
-// 这是本次修复的核心行为：502 与超时必须让同账号同模型短暂歇脚，
-// 否则宿主会立刻换下一个账号再打一轮，每轮都是 60 秒起步。
+// 2026-12-21 口径变更：502 是网关级瞬态，对整池账号同时成立，
+// 因此只拉全局闸门，不再记到具体「账号 × 模型」上。
+// 旧口径（记到单个组合）的后果是冷却一结束该账号就回到候选集、再被打一次 502，
+// 用户侧看到「一个一个账号轮流冷却」。
 func TestRecordExecutorOutcomeCoolsDownOnTransientFailure(t *testing.T) {
 	resetConfigForTest()
 	defer resetConfigForTest()
 	resetCooldowns()
 	defer resetCooldowns()
+	resetGlobalTransient()
+	defer resetGlobalTransient()
 	req := executorRequestForTest("deveco-u-1.json", "DeepSeek-V4.1-Flash-1017")
 	recordExecutorOutcome(req, &upstreamStatusError{Status: 502, Body: "<html>502 Bad Gateway</html>"})
-	if !isModelCoolingDown("deveco-u-1.json", "DeepSeek-V4.1-Flash-1017") {
-		t.Error("a 502 failure must enter the model cooldown table")
+	if isModelCoolingDown("deveco-u-1.json", "DeepSeek-V4.1-Flash-1017") {
+		t.Error("a 502 failure must not freeze a single account-model pair")
+	}
+	if !globalTransientActive() {
+		t.Error("a 502 failure must arm the global gateway gate")
 	}
 }
 

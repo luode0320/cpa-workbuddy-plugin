@@ -82,6 +82,9 @@ func handleExecExecute(raw []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if gated := gateReply(req, ""); gated != nil {
+		return gated.Raw, nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), currentConfig().requestTimeout())
 	defer cancel()
 	upstream := newClient(currentConfig())
@@ -137,6 +140,9 @@ func handleExecStream(raw []byte) ([]byte, error) {
 	sa, body, err := prepareExecution(req.ExecutorRequest)
 	if err != nil {
 		return nil, err
+	}
+	if gated := gateReply(req.ExecutorRequest, req.StreamID); gated != nil {
+		return gated.Raw, nil
 	}
 	if strings.TrimSpace(req.StreamID) == "" {
 		chunks, errCollect := collectStream(sa, body)

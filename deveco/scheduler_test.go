@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
@@ -197,6 +198,110 @@ func TestSchedulerPickRotatesBetweenCandidates(t *testing.T) {
 	}
 	if !seen["deveco-a.json"] || !seen["deveco-b.json"] {
 		t.Errorf("picked ids = %v, want both candidates to receive traffic", seen)
+	}
+}
+
+// TestSchedulerPickRejectsWhileGatewayGateArmed 验证闸门期间调度层直接拒绝取号。
+//
+// 502 之后宿主会对被选中的账号记模型冷却；若闸门期仍放行取号，
+// 宿主会逐个账号打一轮并把每个账号都标成「模型冷却中」。
+func TestSchedulerPickRejectsWhileGatewayGateArmed(t *testing.T) {
+	resetConfigForTest()
+	defer resetConfigForTest()
+	resetCooldowns()
+	defer resetCooldowns()
+	resetGlobalTransient()
+	defer resetGlobalTransient()
+	resetSchedulerIndex()
+	markGlobalTransient(&upstreamStatusError{Status: 502})
+	req := pluginapi.SchedulerPickRequest{
+		Model: "DeepSeek-V4.1-Flash-1017",
+		Candidates: []pluginapi.SchedulerAuthCandidate{
+			devecoCandidate("deveco-u-1.json", "active"),
+			devecoCandidate("deveco-u-2.json", "active"),
+		},
+	}
+	raw, err := handleSchedulerPick(mustJSON(t, req))
+	if err != nil {
+		t.Fatalf("pick: %v", err)
+	}
+	result := pickResult(t, raw)
+	if !result.Handled || !result.Reject {
+		t.Fatalf("pick = %+v, want Handled+Reject while the gateway gate is armed", result)
+	}
+	if result.RejectCode != gateRejectCode {
+		t.Errorf("reject code = %q, want %q", result.RejectCode, gateRejectCode)
+	}
+	if result.AuthID != "" {
+		t.Errorf("auth id = %q, want empty when rejected", result.AuthID)
+	}
+	if containsHTMLTag(result.RejectReason) {
+		t.Errorf("reject reason must not carry raw HTML, got %q", result.RejectReason)
+	}
+	if result.RejectReason != gateMessage() {
+		t.Errorf("reject reason = %q, want %q", result.RejectReason, gateMessage())
+	}
+}
+
+// TestSchedulerPickAllowsProbeAfterGatewayGateExpiry 验证闸门到期后调度层放行试探且不消耗名额。
+func TestSchedulerPickAllowsProbeAfterGatewayGateExpiry(t *testing.T) {
+	resetConfigForTest()
+	defer resetConfigForTest()
+	resetCooldowns()
+	defer resetCooldowns()
+	resetGlobalTransient()
+	defer resetGlobalTransient()
+	resetSchedulerIndex()
+	markGlobalTransient(&upstreamStatusError{Status: 502})
+	globalTransientMu.Lock()
+	globalTransient.Until = time.Now().Add(-time.Second)
+	globalTransientMu.Unlock()
+	req := pluginapi.SchedulerPickRequest{
+		Model: "DeepSeek-V4.1-Flash-1017",
+		Candidates: []pluginapi.SchedulerAuthCandidate{
+			devecoCandidate("deveco-u-1.json", "active"),
+		},
+	}
+	raw, err := handleSchedulerPick(mustJSON(t, req))
+	if err != nil {
+		t.Fatalf("pick: %v", err)
+	}
+	result := pickResult(t, raw)
+	if result.Reject || result.AuthID != "deveco-u-1.json" {
+		t.Fatalf("pick = %+v, want the probe to be allowed after expiry", result)
+	}
+	if globalTransientActive() {
+		t.Error("the scheduler must not consume the probe slot; the executor entry still owns it")
+	}
+}
+
+// TestSchedulerPickDoesNotGateMixedProviders 验证混合候选不会被闸门整体拒绝。
+func TestSchedulerPickDoesNotGateMixedProviders(t *testing.T) {
+	resetConfigForTest()
+	defer resetConfigForTest()
+	resetCooldowns()
+	defer resetCooldowns()
+	resetGlobalTransient()
+	defer resetGlobalTransient()
+	resetSchedulerIndex()
+	markGlobalTransient(&upstreamStatusError{Status: 502})
+	req := pluginapi.SchedulerPickRequest{
+		Model: "DeepSeek-V4.1-Flash-1017",
+		Candidates: []pluginapi.SchedulerAuthCandidate{
+			devecoCandidate("deveco-u-1.json", "active"),
+			{ID: "other-1.json", Provider: "other-provider", Status: "active"},
+		},
+	}
+	raw, err := handleSchedulerPick(mustJSON(t, req))
+	if err != nil {
+		t.Fatalf("pick: %v", err)
+	}
+	result := pickResult(t, raw)
+	if result.Reject {
+		t.Fatalf("pick = %+v, mixed candidates must not be rejected by the gate", result)
+	}
+	if result.AuthID != "deveco-u-1.json" {
+		t.Errorf("auth id = %q, want the deveco candidate", result.AuthID)
 	}
 }
 

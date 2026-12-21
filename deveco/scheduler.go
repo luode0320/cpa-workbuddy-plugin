@@ -98,6 +98,17 @@ func handleSchedulerPick(raw []byte) ([]byte, error) {
 			return nil, err
 		}
 	}
+	// 网关级瞬态期间整池账号都不该被打：直接拒绝取号，
+	// 宿主不会对任何账号记模型冷却，也不会逐个换号。
+	// 只在候选集全部属于本 provider 时拒绝，避免阻断其它 provider 的回退。
+	if globalTransientBlocking() && onlyProviderCandidates(req) {
+		return okEnvelope(pluginapi.SchedulerPickResponse{
+			Handled:      true,
+			Reject:       true,
+			RejectCode:   gateRejectCode,
+			RejectReason: gateMessage(),
+		})
+	}
 	candidates := schedulerCandidates(req)
 	if len(candidates) == 0 {
 		if hasProviderCandidate(req) {
@@ -118,6 +129,23 @@ func handleSchedulerPick(raw []byte) ([]byte, error) {
 		Handled: true,
 		AuthID:  candidates[idx].ID,
 	})
+}
+
+// onlyProviderCandidates 判断候选集是否只包含本 provider 的账号。
+//
+// [参数] req 宿主调度请求。
+// [返回] bool：候选集非空且全部属于本 provider。
+// 最近修改时间：2026-12-21 22:40:00；改动原因：闸门拒绝不阻断其它 provider 的回退。
+func onlyProviderCandidates(req pluginapi.SchedulerPickRequest) bool {
+	if len(req.Candidates) == 0 {
+		return false
+	}
+	for _, candidate := range req.Candidates {
+		if candidate.Provider != providerName {
+			return false
+		}
+	}
+	return true
 }
 
 // hasProviderCandidate 判断候选集里是否存在本 provider 的账号。

@@ -43,7 +43,8 @@ func pumpStream(params pumpStreamParams) {
 	stream, err := upstream.postChatStream(ctx, sa, body)
 	if err != nil {
 		recordExecutorOutcome(req, err)
-		streamEmitError(streamID, err.Error())
+		// 网关 5xx 的正文是整段 HTML 错误页，直接下发会让客户端收到一串标签。
+		streamEmitError(streamID, streamFailureMessage(err))
 		streamClose(streamID)
 		return
 	}
@@ -136,6 +137,25 @@ func shouldFailEmptyStream(readErr error, emitted int, downstreamGone bool) bool
 		return false
 	}
 	return emitted == 0
+}
+
+// streamFailureMessage 生成随流下发的失败文案。
+//
+// 网关 5xx 的正文是 nginx 生成的整段 HTML 错误页，直接下发会让客户端
+// 收到一串 `<html><head><title>502 Bad Gateway</title>...` 标签；
+// 这里统一换成一句可读文案，原始正文只留在插件日志里。
+//
+// [参数] err 上游返回的错误。
+// [返回] string：可读文案。
+// 最近修改时间：2026-12-21 21:20:00；改动原因：5xx 不再把 HTML 错误页透传给客户端。
+func streamFailureMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	if isGlobalTransientFailure(err) {
+		return msgUpstreamTransient
+	}
+	return truncate(err.Error(), 200)
 }
 
 // modelFromStreamBody 取出请求体里的模型 id，用于释放对应的上游槽位。

@@ -51,13 +51,18 @@ func (e *executorStatusError) Unwrap() error {
 //
 // 状态码口径与宿主一致：
 //
-//   - 上游返回了状态码：原样带出（如 400 不重试、502 允许轮换）。
+//   - 上游返回了状态码：原样带出（如 400 不重试）。
 //   - 连接层超时没有状态码：按 504 报，宿主按上游超时处理。
 //   - 其余未知错误：按 500 报，与宿主默认口径一致。
+//
+// 正文不再原样搬运上游响应：502 的正文是 nginx 生成的一整段 HTML 错误页，
+// 客户端（New-API、各类 SDK）拿到后无法解析，用户侧只能看到一串尖括号标签。
+// 网关级 5xx 统一换成一句可读文案，原始正文只留在插件日志里。
 //
 // [参数] err 上游返回的错误。
 // [返回] error：带 http_status 的错误。
 // 最近修改时间：2026-12-14 03:10:00；改动原因：让宿主按真实状态码决定是否轮换凭据。
+// 2026-12-21 21:20:00；改动原因：5xx 不再把 HTML 错误页透传给客户端。
 func executorErrorEnvelope(err error) error {
 	if err == nil {
 		return nil
@@ -66,9 +71,13 @@ func executorErrorEnvelope(err error) error {
 	if status <= 0 {
 		status = 500
 	}
+	message := err.Error()
+	if status >= 500 && status <= 599 {
+		message = msgUpstreamTransient
+	}
 	return &executorStatusError{
 		Status:  status,
-		Message: err.Error(),
+		Message: message,
 		cause:   err,
 	}
 }
