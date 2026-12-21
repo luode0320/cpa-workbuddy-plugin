@@ -248,11 +248,23 @@ func handleExecStream(raw []byte) ([]byte, error) {
 	if err != nil {
 		return errorEnvelope("invalid_request", err.Error(), 400), nil
 	}
+	upstreamModel := stripModelPrefix(req.Model)
+	// 冷却短路：宿主指定的账号还在冷却窗口内时直接本地返回 429，
+	// 不再打上游把限流打穿。无流 id 的同步路径与主路径共用同一道闸。
+	if blocked := streamCooldownBlock(req.AuthID, upstreamModel); blocked != nil {
+		recordExecutorOutcome(req.ExecutorRequest, &allCoolingDownError{Message: "account cooling down"})
+		return blocked, nil
+	}
 	if req.StreamID == "" {
 		// 宿主未下发流 id：退回同步收集分片，保证兼容旧路径。
+		// 该路径同样走换号与记冷却，否则 429 永远不会进入冷却表。
 		ctx, cancel := context.WithTimeout(context.Background(), streamTimeout)
 		defer cancel()
-		chunks, errSync := collectStream(ctx, httpClient(0), sa.Session, body)
+		if preErr := preflight(ctx, sa, upstreamModel); preErr != nil {
+			recordExecutorOutcome(req.ExecutorRequest, preErr)
+			return executorErrorEnvelope(preErr), nil
+		}
+		chunks, errSync := collectStreamWithFailover(ctx, upstreamModel, req.AuthID, body)
 		if errSync != nil {
 			recordExecutorOutcome(req.ExecutorRequest, errSync)
 			return executorErrorEnvelope(errSync), nil
@@ -265,41 +277,48 @@ func handleExecStream(raw []byte) ([]byte, error) {
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), streamTimeout)
-	preErr := preflight(ctx, sa, stripModelPrefix(req.Model))
-	if preErr != nil {
+	// 冷却短路：所有候选账号都处于冷却窗口时，直接本地返回 429 并给出
+	// 最早解除时间，不再打上游把限流打穿。
+	if coolingErr := allAccountsCoolingDownErr(upstreamModel); coolingErr != nil {
+		if _, ok := coolingErr.(*allCoolingDownError); ok {
+			cancel()
+			recordExecutorOutcome(req.ExecutorRequest, coolingErr)
+			return executorErrorEnvelope(coolingErr), nil
+		}
+	}
+	if preErr := preflight(ctx, sa, upstreamModel); preErr != nil {
 		cancel()
 		recordExecutorOutcome(req.ExecutorRequest, preErr)
 		return executorErrorEnvelope(preErr), nil
 	}
 	client := httpClient(0)
-	resp, err := postChat(ctx, client, sa.Session, body, true)
-	if err != nil {
+	// 流式主路径接入换号与冷却：429/5xx/账号级 4xx 换下一个账号重试，
+	// 每次失败按分类写冷却，成功清零。旧实现直接 postChat 且只打日志，
+	// 导致 429 从不写冷却表。
+	resp, usedAuthID, failErr := openStreamWithFailover(ctx, upstreamModel, req.AuthID, client, body)
+	if failErr != nil {
 		cancel()
-		recordExecutorOutcome(req.ExecutorRequest, err)
-		return errorEnvelope("upstream_error", err.Error(), http.StatusBadGateway), nil
+		recordExecutorOutcome(req.ExecutorRequest, failErr)
+		return executorErrorEnvelope(failErr), nil
 	}
-	if resp.StatusCode >= 400 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		resp.Body.Close()
-		cancel()
-		recordExecutorOutcome(req.ExecutorRequest, &httpStatusError{status: resp.StatusCode, body: msg})
-		return upstreamHTTPError(resp.StatusCode, msg), nil
-	}
-	// 同步窥探首帧：业务错误仍要先映射成正确的 HTTP 状态码（驱动上层冷却），
-	// 之后才把流交给后台泵逐帧转发。
+	// 同步窥探首帧：业务错误帧同样按分类记冷却（旧实现只打日志），
+	// 并把首帧错映射成正确的 HTTP 状态码。
 	wrapper := newFirstEventReader(resp.Body)
 	if errFirst := wrapper.peekFirst(ctx); errFirst != nil {
 		resp.Body.Close()
 		cancel()
+		recordFailureScoped(usedAuthID, upstreamModel, failureScopeFor(errFirst))
 		recordExecutorOutcome(req.ExecutorRequest, errFirst)
 		return executorErrorEnvelope(errFirst), nil
 	}
+	reqForPump := req.ExecutorRequest
+	reqForPump.AuthID = usedAuthID
 	go pumpStream(pumpStreamParams{
 		Ctx:      ctx,
 		Cancel:   cancel,
 		StreamID: req.StreamID,
 		Body:     wrapper,
-		Request:  req.ExecutorRequest,
+		Request:  reqForPump,
 	})
 	return okEnvelope(executorStreamResponse{
 		Headers: http.Header{"Content-Type": {"text/event-stream"}},
@@ -326,6 +345,10 @@ func executorErrorEnvelope(err error) []byte {
 	var httpErr *httpStatusError
 	if errors.As(err, &httpErr) {
 		return upstreamHTTPError(httpErr.status, httpErr.body)
+	}
+	var cooling *allCoolingDownError
+	if errors.As(err, &cooling) {
+		return rateLimitedEnvelope("all_accounts_cooling", cooling.Message, cooling.RetryAfterSeconds)
 	}
 	return errorEnvelope("upstream_error", err.Error(), http.StatusBadGateway)
 }

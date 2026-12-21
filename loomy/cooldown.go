@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -242,4 +244,141 @@ type cooldownView struct {
 	LastModel        string         `json:"last_model,omitempty"`
 	RemainingSeconds int            `json:"remaining_seconds,omitempty"`
 	Models           map[string]int `json:"models,omitempty"`
+}
+
+// accountNameFor 把宿主下发的凭据 ID 归一化成账号池内的账号名。
+//
+// [参数] authID 宿主下发的 AuthID（可能带 .json 后缀）。
+// [返回] string 账号池内 Name；无法匹配时回显去空白后的原值。
+// 最近修改时间：2026-12-21 16:40:00；改动原因：新增 Loomy 账号名归一化。
+func accountNameFor(authID string) string {
+	id := strings.TrimSpace(authID)
+	if id == "" {
+		return ""
+	}
+	if rec := pool.find(id); rec != nil && rec.Name != "" {
+		return rec.Name
+	}
+	return id
+}
+
+// streamCooldownBlock 判断宿主为本请求指定的账号是否处于冷却窗口内。
+//
+// 流式路径不走 doWithFailover 的多账号换号，所以这里只检查宿主指定的账号：
+// 命中冷却时直接返回本地 429 信封，避免在冷却窗口内继续打上游。
+//
+// [参数] authID 宿主下发的凭据文件名；model 上游模型名（已去前缀）。
+// [返回] 拒绝时的错误信封字节，放行时为 nil。
+// 最近修改时间：2026-12-21 16:40:00；改动原因：新增 Loomy 流式冷却短路。
+func streamCooldownBlock(authID, model string) []byte {
+	ensurePool()
+	name := strings.TrimSpace(authID)
+	if rec := pool.find(authID); rec != nil && rec.Name != "" {
+		name = rec.Name
+	}
+	if name == "" || !isModelCoolingDown(name, model) {
+		return nil
+	}
+	msg := "该 Loomy 账号正在冷却中，请稍后重试"
+	retry := cooldownRemainingFor(name, model)
+	return rateLimitedEnvelope("account_cooling", msg, retry)
+}
+
+// cooldownRemainingFor 返回账号在该模型上最早解除冷却的剩余秒数，至少 1。
+//
+// [参数] authID 账号名（池内 Name）；model 上游模型名。
+// [返回] int 剩余秒数。
+// 最近修改时间：2026-12-21 16:40:00；改动原因：新增 Loomy 冷却剩余秒数计算。
+func cooldownRemainingFor(authID, model string) int {
+	failoverMu.Lock()
+	defer failoverMu.Unlock()
+	st := failoverStates[authID]
+	if st == nil {
+		return 1
+	}
+	now := time.Now()
+	remain := 0
+	if now.Before(st.cooldownUntil) {
+		remain = int(st.cooldownUntil.Sub(now).Seconds())
+	}
+	if model != "" {
+		if ms := st.modelStates[model]; ms != nil && now.Before(ms.cooldownUntil) {
+			if r := int(ms.cooldownUntil.Sub(now).Seconds()); r > remain {
+				remain = r
+			}
+		}
+	}
+	if remain < 1 {
+		remain = 1
+	}
+	return remain
+}
+
+// allCoolingDownError 表示本次请求没有可用账号：所有候选都处于冷却窗口内。
+//
+// 与「池里根本没有账号」区分开：前者是暂时性的，执行器应本地返回 429
+// 并提示剩余等待时间，避免在冷却窗口内继续打上游把限流打穿。
+type allCoolingDownError struct {
+	// RetryAfterSeconds 是所有候选里最早解除冷却的剩余秒数，至少 1。
+	RetryAfterSeconds int
+	// Message 可直接下发给客户端的提示文案。
+	Message string
+}
+
+// Error 实现 error 接口。
+func (e *allCoolingDownError) Error() string {
+	if e == nil {
+		return "all loomy accounts are cooling down"
+	}
+	return e.Message
+}
+
+// allAccountsCoolingDownErr 构造所有候选冷却中错误，并计算最早解除冷却的等待秒数。
+//
+// [参数] model 上游模型名，可为空；空时按账号级冷却计算。
+// [返回] error 冷却中错误；若实际没有任何账号在冷却（例如池为空）则返回通用错误。
+// 最近修改时间：2026-12-21 16:40:00；改动原因：新增 Loomy 冷却短路错误。
+func allAccountsCoolingDownErr(model string) error {
+	ensurePool()
+	records := pool.snapshot()
+	if len(records) == 0 {
+		return errors.New("no available account")
+	}
+	failoverMu.Lock()
+	now := time.Now()
+	minRemain := 0
+	for _, rec := range records {
+		st := failoverStates[rec.Name]
+		if st == nil {
+			continue
+		}
+		remain := 0
+		if now.Before(st.cooldownUntil) {
+			remain = int(st.cooldownUntil.Sub(now).Seconds())
+		}
+		if model != "" {
+			if ms := st.modelStates[model]; ms != nil && now.Before(ms.cooldownUntil) {
+				if r := int(ms.cooldownUntil.Sub(now).Seconds()); r > remain {
+					remain = r
+				}
+			}
+		}
+		if remain <= 0 {
+			continue
+		}
+		if minRemain == 0 || remain < minRemain {
+			minRemain = remain
+		}
+	}
+	failoverMu.Unlock()
+	if minRemain <= 0 {
+		return errors.New("no available account")
+	}
+	if minRemain < 1 {
+		minRemain = 1
+	}
+	return &allCoolingDownError{
+		RetryAfterSeconds: minRemain,
+		Message:           fmt.Sprintf("所有 Loomy 账号都在冷却中，约 %d 秒后可重试", minRemain),
+	}
 }

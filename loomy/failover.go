@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
-	"errors"
+	"io"
 	"net/http"
 	"strings"
+
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
 
 // failoverMaxAttempts 是单次请求内最多尝试的账号数。
@@ -49,7 +51,7 @@ func failoverCandidates(preferredAuthID, model string) []accountRecord {
 	records := pool.snapshot()
 	out := make([]accountRecord, 0, len(records))
 	seen := map[string]bool{}
-	if preferred := pool.find(preferredAuthID); preferred != nil && preferred.Auth != nil && preferred.Auth.Session != "" {
+	if preferred := pool.find(preferredAuthID); preferred != nil && preferred.Auth != nil && preferred.Auth.Session != "" && !isModelCoolingDown(preferred.Name, model) {
 		out = append(out, *preferred)
 		seen[preferred.Name] = true
 	}
@@ -83,7 +85,7 @@ func doWithFailover(ctx context.Context, model, preferredAuthID string, send fun
 	candidates := failoverCandidates(preferredAuthID, model)
 	outcome := failoverOutcome{}
 	if len(candidates) == 0 {
-		outcome.LastErr = errors.New("no available account")
+		outcome.LastErr = allAccountsCoolingDownErr(model)
 		return outcome
 	}
 	if len(candidates) > failoverMaxAttempts {
@@ -118,6 +120,82 @@ func doWithFailover(ctx context.Context, model, preferredAuthID string, send fun
 		}
 	}
 	return outcome
+}
+
+// openStreamWithFailover 按候选账号依次发起流式请求，失败时换号重试。
+//
+// 与 doWithFailover 的区别：流式请求要保留 200 响应的 Body 供后续泵读取，
+// 因此成功时直接返回 *http.Response，失败时按分类写冷却并换下一个账号。
+//
+// [参数] ctx 上下文；model 上游模型名；preferredAuthID 宿主指定账号；
+// client 上游客户端；body 请求体。
+// [返回] *http.Response 上游响应（调用方负责关闭 Body）；string 实际使用的账号名；
+// error 最终失败原因。
+// 最近修改时间：2026-12-21 17:00:00；改动原因：新增 Loomy 流式换号入口。
+func openStreamWithFailover(ctx context.Context, model, preferredAuthID string, client *http.Client, body []byte) (*http.Response, string, error) {
+	candidates := failoverCandidates(preferredAuthID, model)
+	if len(candidates) == 0 {
+		return nil, "", allAccountsCoolingDownErr(model)
+	}
+	if len(candidates) > failoverMaxAttempts {
+		candidates = candidates[:failoverMaxAttempts]
+	}
+	var lastErr error
+	for _, rec := range candidates {
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
+		resp, err := postChat(ctx, client, rec.Auth.Session, body, true)
+		if err != nil {
+			lastErr = err
+			recordFailureScoped(rec.Name, model, failureScopeAuth)
+			continue
+		}
+		if resp.StatusCode < 400 {
+			recordSuccessScoped(rec.Name, model)
+			return resp, rec.Name, nil
+		}
+		msg, _ := readLimited(resp.Body, 64<<10)
+		resp.Body.Close()
+		lastErr = &httpStatusError{status: resp.StatusCode, body: msg}
+		scope := classifyUpstreamFailure(resp.StatusCode, string(msg))
+		recordFailureScoped(rec.Name, model, scope)
+		if !shouldRotateOnStatus(resp.StatusCode) {
+			return nil, "", lastErr
+		}
+	}
+	if lastErr == nil {
+		lastErr = allAccountsCoolingDownErr(model)
+	}
+	return nil, "", lastErr
+}
+
+// collectStreamWithFailover 按候选账号依次发起流式请求并收成离散分片。
+//
+// 用于宿主未下发 stream_id 的同步路径：与主路径共用同一套换号与冷却记账。
+//
+// [参数] ctx 上下文；model 上游模型名；preferredAuthID 宿主指定账号；body 请求体。
+// [返回] []pluginapi.ExecutorStreamChunk 分片列表；error 失败原因。
+// 最近修改时间：2026-12-21 17:00:00；改动原因：新增 Loomy 同步流换号收集。
+func collectStreamWithFailover(ctx context.Context, model, preferredAuthID string, body []byte) ([]pluginapi.ExecutorStreamChunk, error) {
+	client := httpClient(0)
+	resp, _, err := openStreamWithFailover(ctx, model, preferredAuthID, client, body)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, errRead := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if errRead != nil {
+		return nil, errRead
+	}
+	if code, desc := appErr(firstJSON(raw)); code != "" {
+		return nil, &streamBusinessError{code: code, desc: desc}
+	}
+	chunks := make([]pluginapi.ExecutorStreamChunk, 0, 16)
+	for _, part := range splitSSE(raw) {
+		chunks = append(chunks, pluginapi.ExecutorStreamChunk{Payload: part})
+	}
+	return chunks, nil
 }
 
 // readLimited 读取至多 limit 字节。
