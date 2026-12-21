@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小浣熊面板</title>
+<style>
+/* 三套主题变量与 CPA 管理面板（key-policy / themes.scss）对齐：
+   默认 :root 为 light（纸感），data-theme=white 与 data-theme=dark 覆盖；嵌入 iframe 时同步父页面主题。 */
+:root{
+  --bg:#faf9f5;--card:#ffffff;--border:#e3e1db;--fg:#2d2a26;--mut:#6d6760;
+  --acc:#4c8dff;--on-acc:#ffffff;--ok:#10b981;--warn:#e0aa14;--err:#c65746;
+  --surface:#f0eee8;--surface-muted:#e9e6df;--btn-sec:#eef1f6;--btn-sec-hover:#e4e8ef;
+  --input-bg:#ffffff;--code-bg:#f3f4f6;--code-fg:#374151;--placeholder:rgba(109,103,96,.55);
+  --ok-soft:rgba(16,185,129,.10);--ok-border:rgba(16,185,129,.30);
+  --warn-soft:rgba(224,170,20,.12);--warn-border:rgba(224,170,20,.32);
+  --err-soft:rgba(198,87,70,.10);--err-border:rgba(198,87,70,.30);
+  --mut-soft:rgba(109,103,96,.12);--mut-border:rgba(109,103,96,.28);
+  --scrim:rgba(45,42,38,.35);--toast-shadow:0 10px 28px rgba(0,0,0,.12),0 0 0 1px rgba(0,0,0,.04);
+  --modal-shadow:0 24px 56px rgba(0,0,0,.18),0 0 0 1px rgba(0,0,0,.04);
+  --acc-ring:rgba(76,141,255,.18);--radius-md:12px;--radius-lg:16px;
+  color-scheme:light
+}
+:root[data-theme="white"]{
+  --bg:#f5f5f5;--card:#ffffff;--border:#e6e6e6;--fg:#1f1f1f;--mut:#707070;
+  --surface:#fafafa;--surface-muted:#efefef;--btn-sec:#f0f0f0;--btn-sec-hover:#e8e8e8;
+  --input-bg:#ffffff;--code-bg:#f3f4f6;--code-fg:#374151;--placeholder:rgba(112,112,112,.55);
+  --scrim:rgba(0,0,0,.32);--toast-shadow:0 10px 28px rgba(0,0,0,.10),0 0 0 1px rgba(0,0,0,.04);
+  --modal-shadow:0 24px 56px rgba(0,0,0,.16),0 0 0 1px rgba(0,0,0,.04);
+  color-scheme:light
+}
+:root[data-theme="dark"]{
+  --bg:#1e1d1b;--card:#26241f;--border:#3a3833;--fg:#ede9e3;--mut:#9a948c;
+  --acc:#4c8dff;--on-acc:#ffffff;--ok:#34d399;--warn:#f0c050;--err:#e07a6a;
+  --surface:#2f2d28;--surface-muted:#35332e;--btn-sec:#35332e;--btn-sec-hover:#3f3c36;
+  --input-bg:#1e1d1b;--code-bg:#35332e;--code-fg:#d6d1c9;--placeholder:rgba(154,148,140,.55);
+  --ok-soft:rgba(52,211,153,.12);--ok-border:rgba(52,211,153,.38);
+  --warn-soft:rgba(240,192,80,.14);--warn-border:rgba(240,192,80,.38);
+  --err-soft:rgba(224,122,106,.12);--err-border:rgba(224,122,106,.38);
+  --mut-soft:rgba(154,148,140,.16);--mut-border:rgba(154,148,140,.32);
+  --scrim:rgba(0,0,0,.55);--toast-shadow:0 10px 28px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.03);
+  --modal-shadow:0 24px 56px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.04);
+  --acc-ring:rgba(76,141,255,.28);
+  color-scheme:dark
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:1400px;margin:0 auto;padding:24px 20px}
+h1{font-size:20px;margin:0 0 4px}
+.sub{color:var(--mut);font-size:13px;margin-bottom:20px}
+.bar{display:flex;gap:8px;align-items:center;margin-bottom:16px;flex-wrap:wrap}
+button{background:var(--acc);color:var(--on-acc);border:0;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:13px}
+button.sec{background:var(--btn-sec);color:var(--fg)}
+button.sec:hover{background:var(--btn-sec-hover)}
+.summary-mount{margin-bottom:16px}
+.accounts-mount{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+/* 卡片与汇总卡样式：颜色一律取主题变量，不写死色值 */
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);padding:16px}
+.card h2{font-size:15px;margin:0 0 4px}
+.summary-row{display:flex;gap:24px;flex-wrap:wrap}
+.summary-stat{min-width:120px}
+.summary-num{font-size:22px;font-weight:600}
+.summary-label{color:var(--mut);font-size:12px}
+.uid{color:var(--mut);font-size:12px;margin:2px 0 8px}
+.row{display:flex;gap:8px;align-items:center;margin:4px 0;font-size:13px}
+.row .k{color:var(--mut)}
+.row .v.ok{color:var(--ok)}
+.row .v.warn{color:var(--warn)}
+.row .v.err{color:var(--err)}
+.actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.hint{font-size:12px;min-height:16px;margin-top:8px;color:var(--mut)}
+.hint.ok{color:var(--ok)}
+.hint.warn{color:var(--warn)}
+.hint.err{color:var(--err)}
+.empty-card{grid-column:1/-1;color:var(--mut)}
+/* 模型测试弹窗样式：遮罩与阴影取主题变量，不写死色值 */
+.modal-mask{position:fixed;inset:0;background:var(--scrim);display:none;align-items:center;justify-content:center;padding:20px;z-index:20}
+.modal-mask.open{display:flex}
+.modal-box{background:var(--card);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--modal-shadow);padding:20px;width:min(520px,100%)}
+.modal-row{display:flex;gap:8px;align-items:center;margin:12px 0}
+.modal-row label{color:var(--mut);font-size:13px;white-space:nowrap}
+select{background:var(--input-bg);color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:8px;font-size:13px;flex:1;min-width:0}
+/* 输入框与导入文本框样式：颜色一律取主题变量，不写死色值 */
+input{background:var(--input-bg);color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:8px;font-size:13px;flex:1;min-width:0}
+textarea{background:var(--input-bg);color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:8px;font-size:13px;width:100%;min-height:160px;resize:vertical;font-family:monospace}
+</style>
+<script>
+/* 首屏绘制前尽早同步主题：嵌入 CPA 主面板时镜像父页面 data-theme，
+   独立打开时回落到 prefers-color-scheme。语义与 workbuddy-ai 面板一致。 */
+(function(){
+  var ATTR="data-theme";
+  function embedded(){try{return window.self!==window.top}catch(e){return false}}
+  function apply(t){
+    var el=document.documentElement;
+    if(t==="white"||t==="dark")el.setAttribute(ATTR,t);
+    else el.removeAttribute(ATTR);
+  }
+  function parentTheme(){
+    if(!embedded())return null;
+    try{
+      var raw=window.parent.document.documentElement.getAttribute(ATTR);
+      if(raw==="white"||raw==="dark")return raw;
+      return "light";
+    }catch(e){return null}
+  }
+  function systemTheme(){
+    try{return window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}catch(e){return "light"}
+  }
+  function sync(){apply(parentTheme()||systemTheme())}
+  sync();
+  window.__xhxThemeSync=function(){
+    sync();
+    if(!embedded()){
+      try{
+        var mq=window.matchMedia("(prefers-color-scheme: dark)");
+        var on=function(){sync()};
+        if(mq.addEventListener)mq.addEventListener("change",on);
+        else if(mq.addListener)mq.addListener(on);
+      }catch(e){}
+      return;
+    }
+    try{
+      var parentEl=window.parent.document.documentElement;
+      new MutationObserver(sync).observe(parentEl,{attributes:true,attributeFilter:[ATTR]});
+      window.addEventListener("storage",function(e){if(e.key==="cli-proxy-theme")sync()});
+    }catch(e){}
+  };
+})();
+</script>
+</head>
+<body>
+<div class="wrap">
+  <!-- 页头：标题与说明 -->
+  <h1>小浣熊面板</h1>
+  <div class="sub">积分汇总、账号运维、签到、模型测试与导入导出</div>
+
+  <!-- 工具栏：主题切换（light、white、dark 三态循环）、刷新积分、账号登录与导入导出动作 -->
+  <div class="bar">
+    <button type="button" class="sec" id="themeToggle" onclick="cycleTheme()">切换主题</button>
+    <button type="button" class="sec" data-action="refresh-credits">刷新积分</button>
+    <button type="button" class="sec" onclick="openLoginModal()">账号登录</button>
+    <button type="button" class="sec" data-action="import-accounts">导入账号</button>
+    <button type="button" class="sec" data-action="export-accounts">导出 JSON</button>
+    <button type="button" class="sec" data-action="export-zip">导出 ZIP</button>
+  </div>
+
+  <!-- 挂载容器一：积分汇总卡 -->
+  <div id="summaryMount" class="summary-mount"></div>
+
+  <!-- 挂载容器二：账号卡列表 -->
+  <div id="accountsMount" class="accounts-mount"></div>
+</div>
+
+<!-- 模型测试弹窗：模型列表动态来自 /models，测试请求走 /test-active -->
+<div id="testModal" class="modal-mask" aria-hidden="true">
+  <div class="modal-box">
+    <h2 id="testModalTitle">模型测试</h2>
+    <div class="modal-row">
+      <label for="testModelSelect">模型</label>
+      <select id="testModelSelect"></select>
+    </div>
+    <div class="hint" id="testModelResult"></div>
+    <div class="actions">
+      <button type="button" onclick="onRunModelTestClick()">开始测试</button>
+      <button type="button" class="sec" onclick="closeTestModal()">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 登录弹窗：startLogin 向 API 拼接 /login/start 发 POST，pollLogin 轮询 /login/poll -->
+<div id="loginModal" class="modal-mask" aria-hidden="true">
+  <div class="modal-box">
+    <h2>账号登录</h2>
+    <div class="hint" id="loginStatus"></div>
+    <div class="modal-row">
+      <label for="loginUrl">授权地址</label>
+      <input id="loginUrl" readonly>
+    </div>
+    <div class="modal-row">
+      <label for="loginCodeInput">授权码</label>
+      <input id="loginCodeInput" placeholder="粘贴授权码或回调完整地址">
+    </div>
+    <div class="actions">
+      <button type="button" onclick="startLogin()">发起登录</button>
+      <button type="button" onclick="pollLogin()">提交并查询结果</button>
+      <button type="button" class="sec" onclick="closeLoginModal()">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 导入账号弹窗：submitImport 向 /import 提交 raw 凭据负载 -->
+<div id="importModal" class="modal-mask" aria-hidden="true">
+  <div class="modal-box">
+    <h2>导入账号</h2>
+    <div class="hint" id="importStatus"></div>
+    <textarea id="importPayload" placeholder="粘贴单账号 JSON、账号数组或导出文档"></textarea>
+    <div class="actions">
+      <button type="button" onclick="submitImport()">提交导入</button>
+      <button type="button" class="sec" onclick="closeImportModal()">关闭</button>
+    </div>
+  </div>
+</div>
+<script>
+// 管理 API 基址必须与插件 id 一致。
+const API = "/v0/management/plugins/xiaohuanxiong";
+
+/* 主题切换：在 light、white、dark 三态之间循环并写入根元素 data-theme；
+   light 对应移除 data-theme，由 :root 默认变量承载。 */
+const PANEL_THEMES = ["light", "white", "dark"];
+
+function currentPanelTheme(){
+  const attr = document.documentElement.getAttribute("data-theme");
+  return attr === "white" || attr === "dark" ? attr : "light";
+}
+
+function applyPanelTheme(theme){
+  if(theme === "white" || theme === "dark") document.documentElement.setAttribute("data-theme", theme);
+  else document.documentElement.removeAttribute("data-theme");
+}
+
+function cycleTheme(){
+  const current = currentPanelTheme();
+  const next = PANEL_THEMES[(PANEL_THEMES.indexOf(current) + 1) % PANEL_THEMES.length];
+  applyPanelTheme(next);
+}
+
+/* 初始化主题状态：同步嵌入与独立场景下的初始主题。 */
+(function initPanelTheme(){
+  if(window.__xhxThemeSync) window.__xhxThemeSync();
+  applyPanelTheme(currentPanelTheme());
+})();
+
+/* HTML 转义：渲染账号字段前转义，避免把上游文案当标签注入。 */
+function esc(value){
+  return String(value == null ? "" : value).replace(/[&<>"']/g, function(ch){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[ch];
+  });
+}
+
+/* 管理 API 请求：统一拼接 API 常量；兼容宿主直接返回数据与 RPC 封包两种响应形态。 */
+async function panelApi(path, opts){
+  const init = Object.assign({credentials: "omit"}, opts || {});
+  const resp = await fetch(API + path, init);
+  const text = await resp.text();
+  let body = null;
+  try{
+    body = text ? JSON.parse(text) : null;
+  }catch(_err){
+    throw new Error("响应不是 JSON: HTTP " + resp.status);
+  }
+  if(body && typeof body.ok === "boolean"){
+    if(!body.ok){
+      const reason = body.error && body.error.message ? body.error.message : ("HTTP " + resp.status);
+      throw new Error(reason);
+    }
+    return body.result;
+  }
+  if(!resp.ok){
+    throw new Error("HTTP " + resp.status);
+  }
+  return body;
+}
+
+/* 渲染积分汇总卡：展示总积分、未知积分计数与更新时间。 */
+function renderCreditsSummary(data){
+  const mount = document.getElementById("summaryMount");
+  if(!mount) return;
+  const total = data && typeof data.total === "number" ? data.total : 0;
+  const unknownCount = data && typeof data.unknown_count === "number" ? data.unknown_count : 0;
+  const updatedAt = data && data.updated_at ? data.updated_at : "-";
+  mount.innerHTML = `
+    <div class="card summary-card">
+      <div class="summary-row">
+        <div class="summary-stat">
+          <div class="summary-num" data-field="total">${esc(total)}</div>
+          <div class="summary-label">总积分（total）</div>
+        </div>
+        <div class="summary-stat">
+          <div class="summary-num" data-field="unknown_count">${esc(unknownCount)}</div>
+          <div class="summary-label">未知积分账号（unknown_count）</div>
+        </div>
+        <div class="summary-stat">
+          <div class="summary-num" data-field="updated_at">${esc(updatedAt)}</div>
+          <div class="summary-label">更新时间</div>
+        </div>
+      </div>
+    </div>`;
+}
+
+/* 渲染账号卡列表：逐账号展示 user_id 与积分，并挂上签到动作入口。 */
+function renderAccounts(list){
+  const mount = document.getElementById("accountsMount");
+  if(!mount) return;
+  const items = Array.isArray(list) ? list : (list && Array.isArray(list.items) ? list.items : []);
+  if(items.length === 0){
+    mount.innerHTML = `<div class="card empty-card">暂无可展示的小浣熊账号</div>`;
+    return;
+  }
+  mount.innerHTML = items.map(function(item){
+    const entry = item || {};
+    const credits = entry.credits || {};
+    const available = typeof credits.available === "number" ? credits.available : -1;
+    const totalCredits = typeof credits.total === "number" ? credits.total : -1;
+    const creditsText = available < 0 ? "未知（-1）" : (available + " 可用 / " + totalCredits + " 总额");
+    const errorHtml = entry.error ? `<div class="row"><span class="k">错误</span><span class="v err">${esc(entry.error)}</span></div>` : "";
+    return `<div class="card account-card" data-auth-index="${esc(entry.auth_index)}">
+      <h2>${esc(entry.name || entry.auth_index || "账号")}</h2>
+      <div class="uid">user_id：${esc(entry.uid || "-")}</div>
+      <div class="row"><span class="k">积分</span><span class="v ${available < 0 ? "warn" : "ok"}">${esc(creditsText)}</span></div>
+      ${errorHtml}
+      <div class="hint" data-captcha-hint="${esc(entry.auth_index)}"></div>
+      <div class="actions">
+        <button type="button" class="sec" data-action="checkin-account" data-auth-index="${esc(entry.auth_index)}">账号签到</button>
+        <button type="button" class="sec" data-action="test-account" data-auth-id="${esc(entry.auth_index)}" data-auth-index="${esc(entry.auth_index)}">测试</button>
+        <button type="button" class="sec" data-action="select-account" data-auth-id="${esc(entry.auth_index)}" data-auth-index="${esc(entry.auth_index)}">选择</button>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+/* 显示账号签到反馈：响应含 captcha_required 时提示到客户端完成每日领取，不伪造验证码。 */
+function showCheckinFeedback(authIndex, data){
+  const status = data && data.status ? String(data.status) : "";
+  const code = data && data.code ? String(data.code) : "";
+  const errorText = data && data.error ? String(data.error) : "";
+  let kind = "ok";
+  let text = "";
+  if(status === "captcha_required" || code === "captcha_required"){
+    kind = "warn";
+    text = "需要验证码：请到小浣熊客户端完成每日领取，面板不伪造 captcha_param";
+  } else if(status === "done"){
+    text = "签到成功，获得 " + (data && data.granted_points ? data.granted_points : 0) + " 积分";
+  } else if(status === "already_claimed"){
+    text = "今日已签到";
+  } else if(errorText){
+    kind = "err";
+    text = "签到失败：" + errorText;
+  } else {
+    kind = "err";
+    text = "签到未完成：" + (data && data.message ? data.message : (status || "未知状态"));
+  }
+  document.querySelectorAll("[data-captcha-hint]").forEach(function(el){
+    if(el.getAttribute("data-captcha-hint") === authIndex){
+      el.className = "hint " + kind;
+      el.textContent = text;
+    }
+  });
+  return text;
+}
+
+/* 打开模型测试弹窗：按账号拉取 /models 动态模型列表并交 renderModelOptions 渲染。 */
+async function openTestModal(authId){
+  const modal = document.getElementById("testModal");
+  if(!modal) return;
+  modal.setAttribute("data-auth-id", authId || "");
+  modal.classList.add("open");
+  const title = document.getElementById("testModalTitle");
+  if(title) title.textContent = "模型测试：" + (authId || "");
+  const resultBox = document.getElementById("testModelResult");
+  if(resultBox){ resultBox.className = "hint"; resultBox.textContent = ""; }
+  const select = document.getElementById("testModelSelect");
+  if(select) select.innerHTML = '<option value="">正在加载模型列表...</option>';
+  try{
+    const data = await panelApi("/models?auth_index=" + encodeURIComponent(authId || ""), {method: "GET"});
+    renderModelOptions(data);
+  }catch(err){
+    if(select) select.innerHTML = '<option value="">加载模型列表失败</option>';
+    if(resultBox){ resultBox.className = "hint err"; resultBox.textContent = "加载模型列表失败：" + (err.message || err); }
+  }
+}
+
+/* 渲染模型下拉选项：模型名全部来自 /models 响应，不硬编码。 */
+function renderModelOptions(data){
+  const select = document.getElementById("testModelSelect");
+  if(!select) return;
+  const models = data && Array.isArray(data.models) ? data.models : [];
+  if(models.length === 0){
+    select.innerHTML = '<option value="">暂无可测模型</option>';
+    return;
+  }
+  select.innerHTML = models.map(function(model){
+    const modelId = model.model_name || model.id || "";
+    const label = model.name && model.name !== modelId ? (modelId + "（" + model.name + "）") : modelId;
+    return '<option value="' + esc(modelId) + '">' + esc(label) + '</option>';
+  }).join("");
+}
+
+/* 运行模型测试：向 /test-active 发 POST，请求体含 auth_id 与 model。 */
+async function runModelTest(authId, model){
+  const resultBox = document.getElementById("testModelResult");
+  if(resultBox){ resultBox.className = "hint"; resultBox.textContent = "测试中..."; }
+  const data = await panelApi("/test-active", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({auth_id: authId, model: model}),
+  });
+  const failed = !!(data && data.error);
+  if(resultBox){
+    resultBox.className = "hint " + (failed ? "err" : "ok");
+    resultBox.textContent = failed ? ("测试失败：" + data.error) : ("测试通过：" + (data && data.model ? data.model : model));
+  }
+  return data;
+}
+
+/* 弹窗内开始测试按钮：读取当前选中模型并调用 runModelTest。 */
+function onRunModelTestClick(){
+  const modal = document.getElementById("testModal");
+  const select = document.getElementById("testModelSelect");
+  if(!modal || !select) return;
+  const authId = modal.getAttribute("data-auth-id") || "";
+  const model = select.value || "";
+  runModelTest(authId, model).catch(function(err){
+    const resultBox = document.getElementById("testModelResult");
+    if(resultBox){ resultBox.className = "hint err"; resultBox.textContent = "测试失败：" + (err.message || err); }
+  });
+}
+
+/* 关闭模型测试弹窗并清空结果。 */
+function closeTestModal(){
+  const modal = document.getElementById("testModal");
+  if(!modal) return;
+  modal.classList.remove("open");
+  const resultBox = document.getElementById("testModelResult");
+  if(resultBox){ resultBox.className = "hint"; resultBox.textContent = ""; }
+}
+
+/* 登录弹窗状态：loginState 保存 /login/start 返回的 state，供 /login/poll 轮询使用。 */
+let loginState = "";
+
+/* 打开登录弹窗并重置状态提示。 */
+function openLoginModal(){
+  const modal = document.getElementById("loginModal");
+  if(!modal) return;
+  modal.classList.add("open");
+  const status = document.getElementById("loginStatus");
+  if(status){ status.className = "hint"; status.textContent = ""; }
+}
+
+/* 关闭登录弹窗并清空状态提示。 */
+function closeLoginModal(){
+  const modal = document.getElementById("loginModal");
+  if(!modal) return;
+  modal.classList.remove("open");
+  const status = document.getElementById("loginStatus");
+  if(status){ status.className = "hint"; status.textContent = ""; }
+}
+
+/* 发起登录：向 /login/start 发 POST 并展示授权地址与 state。 */
+async function startLogin(){
+  const status = document.getElementById("loginStatus");
+  const urlInput = document.getElementById("loginUrl");
+  if(status){ status.className = "hint"; status.textContent = "正在发起登录..."; }
+  try{
+    const data = await panelApi("/login/start", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: "{}",
+    });
+    loginState = data && data.state ? String(data.state) : "";
+    if(urlInput) urlInput.value = data && data.url ? String(data.url) : "";
+    if(status){
+      status.className = "hint ok";
+      status.textContent = loginState ? ("已生成授权地址，请在浏览器完成授权后把授权码粘贴回来（state=" + loginState + "）") : "未取得登录 state";
+    }
+    return data;
+  }catch(err){
+    if(status){ status.className = "hint err"; status.textContent = "发起登录失败：" + (err.message || err); }
+    return null;
+  }
+}
+
+/* 轮询登录结果：携带 state 与可选授权码请求 /login/poll，成功后关闭弹窗并刷新积分。 */
+async function pollLogin(){
+  const status = document.getElementById("loginStatus");
+  const codeInput = document.getElementById("loginCodeInput");
+  if(!loginState){
+    if(status){ status.className = "hint warn"; status.textContent = "请先点击发起登录获取 state"; }
+    return null;
+  }
+  const code = codeInput ? String(codeInput.value || "").trim() : "";
+  const pollPath = "/login/poll?state=" + encodeURIComponent(loginState) + (code ? "&code=" + encodeURIComponent(code) : "");
+  try{
+    const data = await panelApi(pollPath, {method: "GET"});
+    const pollStatus = data && data.status ? String(data.status) : "";
+    if(pollStatus === "success"){
+      loginState = "";
+      closeLoginModal();
+      await handlePanelAction("refresh-credits", {});
+      return data;
+    }
+    if(status){
+      status.className = pollStatus === "error" ? "hint err" : "hint warn";
+      status.textContent = (pollStatus === "error" ? "登录失败：" : "等待授权：") + (data && data.message ? data.message : pollStatus);
+    }
+    return data;
+  }catch(err){
+    if(status){ status.className = "hint err"; status.textContent = "轮询登录失败：" + (err.message || err); }
+    return null;
+  }
+}
+
+/* 打开导入弹窗并重置状态提示。 */
+function openImportModal(){
+  const modal = document.getElementById("importModal");
+  if(!modal) return;
+  modal.classList.add("open");
+  const status = document.getElementById("importStatus");
+  if(status){ status.className = "hint"; status.textContent = ""; }
+}
+
+/* 关闭导入弹窗。 */
+function closeImportModal(){
+  const modal = document.getElementById("importModal");
+  if(!modal) return;
+  modal.classList.remove("open");
+}
+
+/* 提交导入：把文本框中的凭据负载作为 raw 提交给 /import。 */
+async function submitImport(){
+  const status = document.getElementById("importStatus");
+  const input = document.getElementById("importPayload");
+  const raw = input ? String(input.value || "").trim() : "";
+  if(!raw){
+    if(status){ status.className = "hint warn"; status.textContent = "请粘贴要导入的账号 JSON"; }
+    return null;
+  }
+  if(status){ status.className = "hint"; status.textContent = "正在导入..."; }
+  try{
+    const data = await panelApi("/import", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({raw: raw}),
+    });
+    const failed = !(data && data.success);
+    if(status){
+      status.className = "hint " + (failed ? "err" : "ok");
+      status.textContent = failed ? ("导入失败：" + (data && data.error ? data.error : "未知错误")) : ("导入成功，共 " + (data && data.count ? data.count : 0) + " 个账号");
+    }
+    if(!failed) await handlePanelAction("refresh-credits", {});
+    return data;
+  }catch(err){
+    if(status){ status.className = "hint err"; status.textContent = "导入失败：" + (err.message || err); }
+    return null;
+  }
+}
+
+/* 触发浏览器下载：按 Blob 创建临时链接并释放。 */
+function triggerDownload(blob, fileName){
+  const href = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(href);
+}
+
+/* 导出整库 JSON：向 /export 发 GET 并下载为本地文件。 */
+async function downloadExportJson(){
+  try{
+    const data = await panelApi("/export", {method: "GET"});
+    const blob = new Blob([JSON.stringify(data, null, 2)], {type: "application/json"});
+    triggerDownload(blob, "xiaohuanxiong-credentials.json");
+    return data;
+  }catch(err){
+    console.error("[xiaohuanxiong] 导出 JSON 失败", err);
+    return null;
+  }
+}
+
+/* 导出逐账号 zip：直接请求 /export/zip 拿二进制并按附件头文件名下载。 */
+async function downloadExportZip(){
+  try{
+    const resp = await fetch(API + "/export/zip", {credentials: "omit", method: "GET"});
+    if(!resp.ok){
+      let reason = "HTTP " + resp.status;
+      try{
+        const text = await resp.text();
+        if(text) reason = text;
+      }catch(_err){}
+      throw new Error(reason);
+    }
+    const blob = await resp.blob();
+    triggerDownload(blob, "xiaohuanxiong-credentials.zip");
+    return blob;
+  }catch(err){
+    console.error("[xiaohuanxiong] 导出 ZIP 失败", err);
+    return null;
+  }
+}
+
+/* 面板动作分发：data-action 值与 case 分支一一对应，供点击委托与 Node 校验共用。 */
+async function handlePanelAction(action, payload){
+  const options = payload || {};
+  switch(action){
+    case "refresh-credits": {
+      const data = await panelApi("/credits", {method: "GET"});
+      renderCreditsSummary(data);
+      renderAccounts(data && data.items ? data.items : []);
+      return data;
+    }
+    case "checkin-account": {
+      const authIndex = options.authIndex || "";
+      const data = await panelApi("/checkin", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({auth_index: authIndex}),
+      });
+      showCheckinFeedback(authIndex, data);
+      return data;
+    }
+    case "test-account": {
+      const authId = options.authId || options.authIndex || "";
+      await openTestModal(authId);
+      return null;
+    }
+    case "select-account": {
+      const authId = options.authId || options.authIndex || "";
+      const data = await panelApi("/select", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({auth_id: authId}),
+      });
+      return data;
+    }
+    case "import-accounts": {
+      openImportModal();
+      return null;
+    }
+    case "export-accounts": {
+      return await downloadExportJson();
+    }
+    case "export-zip": {
+      return await downloadExportZip();
+    }
+    default:
+      throw new Error("未知面板动作: " + action);
+  }
+}
+
+/* 点击委托：把带 data-action 的元素点击统一交给 handlePanelAction。 */
+function onPanelActionClick(ev){
+  const node = ev && ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null;
+  if(!node) return;
+  const action = node.getAttribute("data-action") || "";
+  const payload = {
+    authIndex: node.getAttribute("data-auth-index") || "",
+    authId: node.getAttribute("data-auth-id") || "",
+    button: node,
+  };
+  Promise.resolve(handlePanelAction(action, payload)).catch(function(err){
+    console.error("[xiaohuanxiong] 面板动作失败", action, err);
+  });
+}
+
+/* 初始化账号面板：绑定点击委托，并在首屏加载一次积分与账号列表。 */
+(function initPanelAccounts(){
+  document.addEventListener("click", onPanelActionClick);
+  document.addEventListener("DOMContentLoaded", function(){
+    handlePanelAction("refresh-credits", {}).catch(function(err){
+      console.error("[xiaohuanxiong] 首屏加载积分失败", err);
+    });
+  });
+})();
+</script>
+</body>
+</html>
