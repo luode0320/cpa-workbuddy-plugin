@@ -32,11 +32,11 @@ type chatMessage struct {
 
 // text 取出消息的纯文本部分。
 //
-// 多模态消息里的图片无法交给豆包网页端（它不接受外部图片地址作为输入），
-// 因此只保留文本部分，图片以占位说明代替，避免调用方以为图片已被理解。
+// 多模态消息里的图片以占位说明代替（真正的图片经 image_input.go 上传后放进
+// 附件块，不经过提示词正文），避免图片内容被悄悄丢掉让调用方以为图片没被看到。
 // [参数] 无。
 // [返回] 文本内容。
-// 最近修改时间：2026-10-17；改动原因：新增，消息文本提取。
+// 最近修改时间：2026-12-21 10:40:00；改动原因：图片输入已接入附件块，占位文案改为中性说明。
 func (m *chatMessage) text() string {
 	if len(m.Content) == 0 {
 		return ""
@@ -59,8 +59,8 @@ func (m *chatMessage) text() string {
 			if strings.TrimSpace(p.Text) != "" {
 				out = append(out, p.Text)
 			}
-		case "image_url":
-			out = append(out, "[图片内容：本插件不支持把图片作为输入，已忽略]")
+		case "image_url", "input_image", "image":
+			out = append(out, imagePlaceholder)
 		}
 	}
 	return strings.Join(out, "\n")

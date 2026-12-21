@@ -291,19 +291,24 @@ func TestUseSamanthaDialogGuards(t *testing.T) {
 	restore := swapConfigForTest(samanthaConfig())
 	defer restore()
 
-	if useSamanthaDialog(textMode(), resumePoint{}) != true {
+	if useSamanthaDialog(textMode(), resumePoint{}, false) != true {
 		t.Error("配了 samantha 且是新会话时，对话应走 samantha")
 	}
 
 	video := textMode()
 	video.Kind = "video"
 	video.Skill = skillVideoGen
-	if useSamanthaDialog(video, resumePoint{}) {
+	if useSamanthaDialog(video, resumePoint{}, false) {
 		t.Error("视频链路必须排除 samantha")
 	}
 
-	if useSamanthaDialog(textMode(), resumePoint{ConversationID: "conv-1"}) {
+	if useSamanthaDialog(textMode(), resumePoint{ConversationID: "conv-1"}, false) {
 		t.Error("续接请求必须排除 samantha")
+	}
+
+	// 带图片的请求必须走 /chat/completion：samantha 没有附件块，图片会被静默丢掉。
+	if useSamanthaDialog(textMode(), resumePoint{}, true) {
+		t.Error("带图片的请求必须排除 samantha")
 	}
 
 	// 未配置时不走 samantha：缺省是 chat。
@@ -311,7 +316,7 @@ func TestUseSamanthaDialogGuards(t *testing.T) {
 	cfg.DialogEndpoint = dialogEndpointChat
 	restoreChat := swapConfigForTest(cfg)
 	defer restoreChat()
-	if useSamanthaDialog(textMode(), resumePoint{}) {
+	if useSamanthaDialog(textMode(), resumePoint{}, false) {
 		t.Error("缺省配置必须走 chat 通道")
 	}
 }

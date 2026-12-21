@@ -107,12 +107,18 @@ type requestBlock struct {
 	AppendFields []any            `json:"append_fields"`
 	// ExtraInfo 是块级扩展：真实网页每块都发一个空对象，缺了不报错但形状不一致。
 	ExtraInfo map[string]any `json:"extra_info"`
+	// IsFinish 标记块已完整：参考实现的图片附件块与文本块都带 true，
+	// 本插件既有文本块保持不带该键，只有图片附件块设置它，避免改变既有请求形状。
+	IsFinish bool `json:"is_finish,omitempty"`
+	// PatchType 是补丁类型：图片附件块固定为 2（与参考实现一致）。
+	PatchType int `json:"patch_type,omitempty"`
 }
 
 // requestBlockBody 是上行块体。
 type requestBlockBody struct {
-	TextBlock    *textBlockPayload `json:"text_block,omitempty"`
-	PCEventBlock string            `json:"pc_event_block"`
+	TextBlock       *textBlockPayload       `json:"text_block,omitempty"`
+	AttachmentBlock *attachmentBlockPayload `json:"attachment_block,omitempty"`
+	PCEventBlock    string                  `json:"pc_event_block"`
 }
 
 // textBlockPayload 是文本块内容。
@@ -121,6 +127,50 @@ type textBlockPayload struct {
 	IconURL     string `json:"icon_url"`
 	IconURLDark string `json:"icon_url_dark"`
 	Summary     string `json:"summary"`
+}
+
+// attachmentBlockPayload 是附件块内容（block_type=10052）。
+type attachmentBlockPayload struct {
+	// Attachments 是附件列表，每条图片附件带 uri 与 CDN 地址。
+	Attachments []attachmentItem `json:"attachments"`
+}
+
+// attachmentItem 是附件块里的一条附件。
+type attachmentItem struct {
+	// Type 是附件类型：图片固定为 1。
+	Type int `json:"type"`
+	// Identifier 是附件唯一标识（随机 UUID）。
+	Identifier string `json:"identifier"`
+	// Image 是图片附件元数据。
+	Image attachmentImage `json:"image"`
+	// ParseState 是解析状态：图片固定为 0（参考实现原样发送）。
+	ParseState int `json:"parse_state"`
+	// ReviewState 是审核状态：图片固定为 0（参考实现原样发送）。
+	ReviewState int `json:"review_state"`
+}
+
+// attachmentImage 是图片附件的元数据体。
+type attachmentImage struct {
+	// Name 是文件名。
+	Name string `json:"name"`
+	// URI 是附件引用的图片 uri。
+	URI string `json:"uri"`
+	// ImageOri 是原始图片信息（CDN 地址与宽高）。
+	ImageOri attachmentImageOri `json:"image_ori"`
+}
+
+// attachmentImageOri 是图片的原始信息。
+type attachmentImageOri struct {
+	// URL 是图片可访问的 CDN 地址。
+	URL string `json:"url"`
+	// Width 是图片像素宽度。
+	Width int `json:"width"`
+	// Height 是图片像素高度。
+	Height int `json:"height"`
+	// Format 是图片格式。
+	Format string `json:"format"`
+	// URLFormats 是多格式地址映射：参考实现发空对象。
+	URLFormats map[string]any `json:"url_formats"`
 }
 
 // completionOption 承载行为开关。
@@ -349,6 +399,24 @@ func buildCompletionRequest(input requestInput) *completionRequest {
 		messageIndex := resume.MessageIndex
 		lastIndex = &messageIndex
 	}
+	// 4. 内容块：图片附件块必须排在文本块之前，视频确认轮不接受图片输入。
+	contentBlocks := make([]requestBlock, 0, len(input.Images)+1)
+	if !confirm && !isVideoMode(mode) {
+		for _, img := range input.Images {
+			contentBlocks = append(contentBlocks, buildImageAttachmentBlock(img))
+		}
+	}
+	contentBlocks = append(contentBlocks, requestBlock{
+		BlockType:    blockTypeText,
+		BlockID:      randomUUID(),
+		ParentID:     "",
+		MetaInfo:     []any{},
+		AppendFields: []any{},
+		ExtraInfo:    map[string]any{},
+		Content: requestBlockBody{
+			TextBlock: &textBlockPayload{Text: text},
+		},
+	})
 	body := &completionRequest{
 		ClientMeta: clientMeta{
 			LocalConversationID: localConversationID,
@@ -361,17 +429,7 @@ func buildCompletionRequest(input requestInput) *completionRequest {
 		Messages: []completionMsg{{
 			LocalMessageID: localMessageID,
 			MessageStatus:  0,
-			ContentBlock: []requestBlock{{
-				BlockType:    blockTypeText,
-				BlockID:      randomUUID(),
-				ParentID:     "",
-				MetaInfo:     []any{},
-				AppendFields: []any{},
-				ExtraInfo:    map[string]any{},
-				Content: requestBlockBody{
-					TextBlock: &textBlockPayload{Text: text},
-				},
-			}},
+			ContentBlock:   contentBlocks,
 		}},
 		UserContext: []any{},
 	}
@@ -1855,6 +1913,8 @@ type completionRequestParams struct {
 	Resume resumePoint
 	// Video 是视频参数（可选，缺省即按默认档）。
 	Video videoParams
+	// Images 是待上传的图片输入（空表示纯文本请求）。
+	Images []imageInput
 }
 
 // collectCompletionWithResume 执行一轮对话并聚合完整结果。
@@ -1896,13 +1956,23 @@ func collectCompletionWithResume(ctx context.Context, params completionRequestPa
 		return nil, errIntent
 	}
 
-	// 2. 免签名通道分流。判据集中在 useSamanthaDialog：视频与续接请求一律不走
-	//    samantha，因为本通道没有 chat_ability，也接不住三段续接点。
-	if useSamanthaDialog(mode, resume) {
+	// 2. 免签名通道分流。判据集中在 useSamanthaDialog：视频、续接与带图片的请求一律
+	//    不走 samantha——本通道没有 chat_ability、接不住三段续接点，也没有附件块。
+	if useSamanthaDialog(mode, resume, len(params.Images) > 0) {
 		return collectSamanthaWithResume(ctx, sa, text, mode, onDelta)
 	}
 
-	// 3. 组装请求体：阶段决定形态，mode 决定激活视频 skill。
+	// 3. 图片输入：先上传换取附件元数据，再随请求体放进附件块（视频模式不接受图片）。
+	var uploadedImages []uploadedImage
+	if len(params.Images) > 0 {
+		uploaded, errImages := uploadImagesForRequest(ctx, sa, params.Images)
+		if errImages != nil {
+			return nil, errImages
+		}
+		uploadedImages = uploaded
+	}
+
+	// 4. 组装请求体：阶段决定形态，mode 决定激活视频 skill。
 	//
 	// 本轮实际发出去的本地会话标识要回填到续接状态里：新建会话时这个值是
 	// 此刻才随机生成的，锚点必须记下它，下一轮才能复用同一条上游会话。
@@ -1913,6 +1983,7 @@ func collectCompletionWithResume(ctx context.Context, params completionRequestPa
 		Resume:  resume,
 		Intent:  intent,
 		Video:   params.Video,
+		Images:  uploadedImages,
 	})
 	if body != nil {
 		resume.UpstreamSession.LocalConversationID = body.ClientMeta.LocalConversationID

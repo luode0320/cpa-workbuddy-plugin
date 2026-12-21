@@ -97,6 +97,13 @@ const (
 	// blockTypeCreation 是生成结果块类型（视频）。
 	blockTypeCreation = 2074
 
+	// blockTypeAttachment 是附件块类型（图片等输入附件）。
+	//
+	// 参考 wangchuxiaoji-oss/doubao2api 的 _build_completion_content_blocks：
+	// 图片需先经 /samantha/pages/upload_image 上传并换取 CDN 地址，再以该类型
+	// 的 attachment_block 放在文本块之前（见 image_input.go）。
+	blockTypeAttachment = 10052
+
 	// skillVideoGen 是视频生成能力的上游 skill id。
 	skillVideoGen = 5
 
@@ -176,24 +183,38 @@ func normalizeDialogEndpoint(raw string) (string, bool) {
 	}
 }
 
+// isVideoMode 判断生成模式是否走视频管线。
+// [参数] mode: 生成模式。
+// [返回] 视频模式返回 true。
+// 最近修改时间：2026-12-21 10:40:00；改动原因：新增，视频判定统一出口。
+func isVideoMode(mode generationMode) bool {
+	return mode.Kind == "video" || mode.Skill == skillVideoGen
+}
+
 // useSamanthaDialog 判断本次对话是否应走 samantha 免签名通道。
 //
 // 续接请求（resume 非零）一律不走 samantha：该通道没有 section_id /
 // message_index / chat_ability 的对应字段，续接过去会变成一条孤立新消息，
 // 参数确认永远等不到「开始生成」。
-// [参数] mode: 生成模式；resume: 会话续接点。
+// 带图片的请求同样不走 samantha：该通道的消息体没有附件块，图片只接在
+// /chat/completion 的 block_type=10052 上。
+// [参数] mode: 生成模式；resume: 会话续接点；hasImages: 本轮消息是否带图片。
 // [返回] 应走 samantha 通道时返回 true。
-// 最近修改时间：2026-12-12 16:40:00；改动原因：新增，通道选择唯一判据。
-func useSamanthaDialog(mode generationMode, resume resumePoint) bool {
+// 最近修改时间：2026-12-21 10:40:00；改动原因：带图片请求排除 samantha，视频判定收口到 isVideoMode。
+func useSamanthaDialog(mode generationMode, resume resumePoint, hasImages bool) bool {
 	// 1. 视频链路只能走 /chat/completion（需要 chat_ability 与三段续接）。
-	if mode.Kind == "video" || mode.Skill == skillVideoGen {
+	if isVideoMode(mode) {
 		return false
 	}
 	// 2. 既有会话里的续接请求同样只能走 /chat/completion。
 	if newRequestIntent(mode, resume).Stage != stageFirstTurn {
 		return false
 	}
-	// 3. 其余按显式配置决定。
+	// 3. 带图片的请求只能走 /chat/completion（附件块只在那边生效）。
+	if hasImages {
+		return false
+	}
+	// 4. 其余按显式配置决定。
 	endpoint, ok := normalizeDialogEndpoint(currentConfig().DialogEndpoint)
 	return ok && endpoint == dialogEndpointSamantha
 }

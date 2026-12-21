@@ -46,13 +46,13 @@ func TestBuildPromptFoldsSystemAndTurns(t *testing.T) {
 	}
 }
 
-// TestBuildPromptMultimodalKeepsText 校验多模态消息只保留文本并标注图片被忽略。
+// TestBuildPromptMultimodalKeepsText 校验多模态消息保留文本并保留图片占位。
 //
-// 这里说的是**输入侧**不接受图片，与插件是否提供生图能力无关：上游网页链路只吃
-// 文本提示词，把 image_url 段悄悄丢掉会让调用方以为图片被看过。
+// 图片本身经 image_input.go 上传后放进附件块，不进入提示词正文；正文里仍留
+// [图片内容] 占位，避免调用方以为文本被截断或图片被悄悄丢掉。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-11-18 23:25:00；改动原因：澄清输入侧能力边界，避免与生图能力混淆。
+// 最近修改时间：2026-12-21 10:40:00；改动原因：图片输入已接入附件块，占位文案改为中性说明。
 func TestBuildPromptMultimodalKeepsText(t *testing.T) {
 	raw := json.RawMessage(`[{"role":"user","content":[
 		{"type":"text","text":"这是什么"},
@@ -65,8 +65,8 @@ func TestBuildPromptMultimodalKeepsText(t *testing.T) {
 	if !strings.Contains(got, "这是什么") {
 		t.Errorf("应保留文本部分：%s", got)
 	}
-	if !strings.Contains(got, "不支持把图片作为输入") {
-		t.Errorf("应显式标注图片被忽略，而不是静默丢弃：%s", got)
+	if !strings.Contains(got, imagePlaceholder) {
+		t.Errorf("应保留图片占位说明：%s", got)
 	}
 }
 

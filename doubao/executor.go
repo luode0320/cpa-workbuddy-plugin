@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -21,6 +22,16 @@ import (
 //
 // 账号回钉与凭据解析两条路径都会读本地账号池，同一失败原因不该散落两处字面量。
 const errReadAccountsFailed = "读取账号失败：%w"
+
+// errVideoImagesUnsupported 是视频模型收到图片输入时的拒绝错误。
+//
+// 非流式与流式两条执行路径共用同一错误值，避免同一文案散落两处。
+var errVideoImagesUnsupported = errors.New("视频模型不支持图片输入")
+
+// errNoSendableText 是请求既没有文本也没有图片时的拒绝错误。
+//
+// 两条执行路径共用同一错误值，图片存在时不会走到这里。
+var errNoSendableText = errors.New("请求中没有可发送的文本内容")
 
 // streamResponse 是 executor.execute_stream 的响应信封。
 type streamResponse struct {
@@ -77,6 +88,8 @@ type chatRequest struct {
 	// 它由 decodeExecutorRequest 统一判定：两条执行路径共享这一处决策，
 	// 不用各自再接一遍，也就不用改 executor_stream.go。
 	upstreamSession upstreamSessionState
+	// images 是从本轮消息里提取出的待上传图片（两条执行路径共用）。
+	images []imageInput
 }
 
 // resumePointOf 把客户端带的三个续接字段收敛成续接点。
@@ -189,6 +202,13 @@ func decodeExecutorRequest(raw []byte) (*pluginapi.ExecutorRequest, *StoredAuth,
 		// 续接状态随续接点传下去：请求构造阶段靠它固定上游会话标识。
 		chat.upstreamSession = state.State
 	}
+	// 6. 图片输入提取：放在上游会话切片之后，只提取本轮真正要发出去的图片，
+	//    避免把上一轮已经发过的图片重复上传。
+	images, errImages := extractImageInputs(chat.Messages)
+	if errImages != nil {
+		return nil, nil, nil, errImages
+	}
+	chat.images = images
 	return &req, sa, chat, nil
 }
 
@@ -228,7 +248,8 @@ func applyUpstreamSession(sa *StoredAuth, req *pluginapi.ExecutorRequest, chat *
 	userTurns := countUserTurns(chat.Messages)
 
 	// 3. 判定本轮能否复用上游会话。
-	decision := decideUpstreamSession(sessionKey, accountAuthID(sa), userTurns, mode, chat.resumePointOf(), useSamanthaDialog(mode, chat.resumePointOf()))
+	hasImages := messageHasImages(chat.Messages)
+	decision := decideUpstreamSession(sessionKey, accountAuthID(sa), userTurns, mode, chat.resumePointOf(), useSamanthaDialog(mode, chat.resumePointOf(), hasImages))
 
 	// 4. 本轮不参与上游会话管理：视频、samantha、客户端自带续接点、开关关闭。
 	//    这些场景原路径不动，返回 false 让调用方保持原请求。
@@ -432,6 +453,12 @@ func executorExecute(raw []byte) ([]byte, error) {
 	// 而不是沿用模型别名的固定档。
 	mode = applyHostEffort(mode, chat.openaiBody)
 
+	// 视频模型不接受图片输入：图片附件块只接在文本/工作模式管线上，
+	// 静默丢弃会让调用方以为图片已被理解，这里直接报错。
+	if isVideoMode(mode) && len(chat.images) > 0 {
+		return nil, errVideoImagesUnsupported
+	}
+
 	// 视频参数在这里归一一次，首轮提示词与确认轮 chat_ability 都从这里取值。
 	params := normalizeVideoParams(chat.VideoDuration, chat.VideoResolution, chat.VideoRatio)
 
@@ -450,7 +477,11 @@ func executorExecute(raw []byte) ([]byte, error) {
 		return nil, errPrompt
 	}
 	if strings.TrimSpace(prompt) == "" {
-		return nil, fmt.Errorf("请求中没有可发送的文本内容")
+		if len(chat.images) == 0 {
+			return nil, errNoSendableText
+		}
+		// 只有图片没有文本时补一句兜底提问，附件块仍会同时生效。
+		prompt = imageOnlyPrompt
 	}
 	prompt = appendVideoParamHint(prompt, mode, params)
 	prompt += toolSection
@@ -463,6 +494,7 @@ func executorExecute(raw []byte) ([]byte, error) {
 		Prompt:  prompt,
 		Resume:  chat.resumePointOf(),
 		Video:   params,
+		Images:  chat.images,
 	})
 	if errRun != nil {
 		return nil, errRun
@@ -491,6 +523,7 @@ func executorExecute(raw []byte) ([]byte, error) {
 				Prompt:  prompt + toolRetryHint,
 				Resume:  resumePoint{},
 				Video:   params,
+				Images:  chat.images,
 			})
 			if errRetry == nil {
 				res = retryRes

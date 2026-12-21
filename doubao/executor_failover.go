@@ -47,6 +47,8 @@ type failoverParams struct {
 	Resume resumePoint
 	// Video 是视频参数（缺省即按默认档）。
 	Video videoParams
+	// Images 是待上传的图片输入（换号重试时按新账号重新上传）。
+	Images []imageInput
 	// OnDelta 是文本增量回调。
 	OnDelta func(string)
 	// OnDiscard 在本次尝试的响应被判成额度耗尽提示、需要整段丢弃时回调。
@@ -96,6 +98,7 @@ func runWithFailover(params failoverParams) (*completionResult, *StoredAuth, err
 			Mode:    mode,
 			Resume:  resume,
 			Video:   params.Video,
+			Images:  params.Images,
 		}, onDelta)
 		cancel()
 

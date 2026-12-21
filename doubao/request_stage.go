@@ -83,6 +83,8 @@ type requestInput struct {
 	Intent requestIntent
 	// Video 是视频参数（可选，缺省即按 protocol.go 的默认档）。
 	Video videoParams
+	// Images 是已上传完成的图片附件元数据（按出现顺序排在文本块之前）。
+	Images []uploadedImage
 }
 
 // newRequestInput 补全请求输入里由调用方不必关心的部分。

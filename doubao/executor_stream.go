@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -30,6 +29,11 @@ func executorExecuteStream(raw []byte) ([]byte, error) {
 	// 宿主思考档位接进生成模式：与非流式路径同一口径。
 	mode = applyHostEffort(mode, chat.openaiBody)
 
+	// 视频模型不接受图片输入：与非流式路径同一口径，直接报错而不是静默丢弃。
+	if isVideoMode(mode) && len(chat.images) > 0 {
+		return nil, errVideoImagesUnsupported
+	}
+
 	params := normalizeVideoParams(chat.VideoDuration, chat.VideoResolution, chat.VideoRatio)
 
 	// 工具协议与视频参数并列注入：只有文本形态会真正带上工具。
@@ -47,7 +51,11 @@ func executorExecuteStream(raw []byte) ([]byte, error) {
 		return nil, errPrompt
 	}
 	if strings.TrimSpace(prompt) == "" {
-		return nil, fmt.Errorf("请求中没有可发送的文本内容")
+		if len(chat.images) == 0 {
+			return nil, errNoSendableText
+		}
+		// 只有图片没有文本时补一句兜底提问，附件块仍会同时生效。
+		prompt = imageOnlyPrompt
 	}
 	prompt = appendVideoParamHint(prompt, mode, params)
 	prompt += toolSection
@@ -60,6 +68,7 @@ func executorExecuteStream(raw []byte) ([]byte, error) {
 		video:      params,
 		chat:       chat,
 		prompt:     prompt,
+		images:     chat.images,
 		toolSpecs:  toolSpecs,
 		translator: newStreamTranslator(newTranslateParams(req, chat)),
 	}
@@ -107,6 +116,7 @@ type streamRunParams struct {
 	video      videoParams
 	chat       *chatRequest
 	prompt     string
+	images     []imageInput
 	toolSpecs  []toolCallSpec
 	translator *streamTranslator
 }
@@ -137,6 +147,7 @@ func collectStreamResponse(run streamRunParams) ([]byte, error) {
 		Prompt:  prompt,
 		Resume:  resume,
 		Video:   params,
+		Images:  run.images,
 		// 额度耗尽提示被丢弃时清空已累计的帧与过滤状态，换号后的回答从干净状态重新开始。
 		OnDiscard: func() {
 			chunks = nil
@@ -170,6 +181,7 @@ func collectStreamResponse(run streamRunParams) ([]byte, error) {
 				Prompt:  prompt + toolRetryHint,
 				Resume:  resumePoint{},
 				Video:   params,
+				Images:  run.images,
 			})
 			if errRetry == nil {
 				// 2. 重发没有增量回调，按整段重新过一遍过滤器，后续收尾逻辑不用区分来源。
@@ -275,6 +287,7 @@ func pumpCompletionStream(run streamRunParams) {
 			Prompt:  promptText,
 			Resume:  resumeNow,
 			Video:   params,
+			Images:  run.images,
 			// 额度提示这条尝试整段作废：已扣住/已累计的内容全部清掉，换号后的回答从干净状态开始。
 			// first 不重置：已下发过帧时客户端已收到首帧，重置会让后续帧重复带 role。
 			OnDiscard: func() {
