@@ -3154,6 +3154,108 @@
           }
         }
       ]
+    },
+    {
+      "id": "xiaohuanxiong-provider",
+      "name": "Xiaohuanxiong Provider",
+      "description": "Xiaohuanxiong (xiaohuanxiong.com) provider for CLIProxyAPI: account login and token refresh, dynamic model discovery, OpenAI-compatible chat completions executor with SSE streaming, credits snapshot and billing summary, 8-hour keepalive and daily check-in, tiered account failover cooldown, import/export and a management panel.",
+      "author": "luode0320",
+      "version": "0.1.0",
+      "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
+      "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/xiaohuanxiong",
+      "license": "MIT",
+      "tags": [
+        "Provider",
+        "Xiaohuanxiong",
+        "AccountPool",
+        "Quota",
+        "Management"
+      ],
+      "install": {
+        "type": "direct",
+        "artifacts": [
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/xiaohuanxiong-provider-v0.1.0/xiaohuanxiong-provider_0.1.0_darwin_amd64.zip",
+            "sha256": "378725318d3e0302a937af1e6c4d76fe570274d83c366a124868e9f950767261",
+            "size": 3088437
+          },
+          {
+            "goos": "linux",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/xiaohuanxiong-provider-v0.1.0/xiaohuanxiong-provider_0.1.0_linux_amd64.zip",
+            "sha256": "2552adeb43b29f86fbd7cf6280ac84e3dbb7cf3f08d54bcd66e1d8f30e8af1d0",
+            "size": 3241607
+          },
+          {
+            "goos": "linux",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/xiaohuanxiong-provider-v0.1.0/xiaohuanxiong-provider_0.1.0_linux_arm64.zip",
+            "sha256": "788d7ae95fa5a51058db7b00744244f16e7b958fbd38c12b10057295c2584ec5",
+            "size": 2945659
+          },
+          {
+            "goos": "windows",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/xiaohuanxiong-provider-v0.1.0/xiaohuanxiong-provider_0.1.0_windows_amd64.zip",
+            "sha256": "9769db141f8513c3ce48a25a8175fdffb4e6a99df49b33db78bf16d8904ece08",
+            "size": 3165401
+          },
+          {
+            "goos": "windows",
+            "goarch": "arm64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/xiaohuanxiong-provider-v0.1.0/xiaohuanxiong-provider_0.1.0_windows_arm64.zip",
+            "sha256": "3743cc0837ffb9e4259388f4fa5877a703b28a83fab4762a97f202fbe58b9066",
+            "size": 2929856
+          }
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "install": {
+            "type": "direct",
+            "artifacts": [
+              {
+                "goos": "darwin",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/xiaohuanxiong-provider-v0.1.0/xiaohuanxiong-provider_0.1.0_darwin_amd64.zip",
+                "sha256": "378725318d3e0302a937af1e6c4d76fe570274d83c366a124868e9f950767261",
+                "size": 3088437
+              },
+              {
+                "goos": "linux",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/xiaohuanxiong-provider-v0.1.0/xiaohuanxiong-provider_0.1.0_linux_amd64.zip",
+                "sha256": "2552adeb43b29f86fbd7cf6280ac84e3dbb7cf3f08d54bcd66e1d8f30e8af1d0",
+                "size": 3241607
+              },
+              {
+                "goos": "linux",
+                "goarch": "arm64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/xiaohuanxiong-provider-v0.1.0/xiaohuanxiong-provider_0.1.0_linux_arm64.zip",
+                "sha256": "788d7ae95fa5a51058db7b00744244f16e7b958fbd38c12b10057295c2584ec5",
+                "size": 2945659
+              },
+              {
+                "goos": "windows",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/xiaohuanxiong-provider-v0.1.0/xiaohuanxiong-provider_0.1.0_windows_amd64.zip",
+                "sha256": "9769db141f8513c3ce48a25a8175fdffb4e6a99df49b33db78bf16d8904ece08",
+                "size": 3165401
+              },
+              {
+                "goos": "windows",
+                "goarch": "arm64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/xiaohuanxiong-provider-v0.1.0/xiaohuanxiong-provider_0.1.0_windows_arm64.zip",
+                "sha256": "3743cc0837ffb9e4259388f4fa5877a703b28a83fab4762a97f202fbe58b9066",
+                "size": 2929856
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }
