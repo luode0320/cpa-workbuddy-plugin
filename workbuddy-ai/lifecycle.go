@@ -111,7 +111,7 @@ func reenableLegacyExhaustedAuth(authIndex, authID string, sa *storedAuth) error
 		return nil
 	}
 	note := displayNote(sa, nil, false)
-	name, path, legacyPath := resolveAuthFileTarget(sa, phys)
+	name, path, _ := resolveAuthFileTarget(sa, phys)
 	// 本机制标记必须原样搬运，否则白名单重建会把 failover_disable 抹掉，
 	// 禁用探活从此认不出这个号。
 	extra := putFailoverMarkersIntoExtra(map[string]any{}, phys.JSON)
@@ -122,7 +122,7 @@ func reenableLegacyExhaustedAuth(authIndex, authID string, sa *storedAuth) error
 	// Direct physical write — host.auth.save would force the record Active
 	// (fine here) but would ALSO reset the scheduler state via the persist
 	// hook; the watcher path keeps every top-level field intact.
-	if err := persistAuthDirect(name, path, legacyPath, raw); err != nil {
+	if err := failoverPersistWithMarker(name, path, authIndex, authID, raw); err != nil {
 		return err
 	}
 	rememberLifecycleState(authID, false, note)
@@ -396,8 +396,9 @@ func resolveAuthIndexAndID(authID string) (string, string) {
 		return "", ""
 	}
 	// Prefer O(list) name/id match before per-account host.auth.get (A-22).
-	// Multi-account files are workbuddy-<uid>.json; list Name/ID usually carry that.
-	wantName := "workbuddy-" + authID + ".json"
+	// Multi-account files are workbuddyai-<uid>.json（历史遗留的 workbuddy- 前缀
+	// 同样可能命中）；list Name/ID usually carry that.
+	wantName := authFilePrefix + authID + ".json"
 	for _, f := range files {
 		if f.AuthIndex == authID || f.ID == authID || f.Name == authID {
 			return f.AuthIndex, f.ID
@@ -484,7 +485,7 @@ func invalidateAccountCredits(authID, authUID string) {
 	if err != nil {
 		return
 	}
-	wantName := "workbuddy-" + authUID + ".json"
+	wantName := authFilePrefix + authUID + ".json"
 	matchedByName := false
 	for _, f := range files {
 		if f.AuthIndex == authID || f.ID == authID || f.Name == authID {
@@ -515,7 +516,13 @@ func invalidateAccountCredits(authID, authUID string) {
 }
 
 // listEntryMatchesUID reports whether host list metadata already encodes the UID
-// (workbuddy-<uid>.json naming). Pure helper for O(list) cache invalidation.
+// (workbuddyai-<uid>.json naming，历史遗留 workbuddy-<uid>.json 同样算命中).
+// Pure helper for O(list) cache invalidation.
+//
+// 为什么两种前缀都认：本插件新文件名统一是 workbuddyai- 前缀（与国内版
+// workbuddy- 严格区分），但磁盘上仍有旧版本留下的 workbuddy-<uid>.json。
+// 只比一种前缀会让另一种在列表匹配阶段必然落空，只能退到逐账号 host.auth.get
+// 慢路径——那条路径在 sweep 周期里同时打满 RPC 时会失败，表现为积分写不进去。
 func listEntryMatchesUID(f pluginapi.HostAuthFileEntry, uid, wantName string) bool {
 	if uid == "" {
 		return false
@@ -524,6 +531,9 @@ func listEntryMatchesUID(f pluginapi.HostAuthFileEntry, uid, wantName string) bo
 		return true
 	}
 	base := strings.TrimSuffix(f.Name, ".json")
+	if strings.EqualFold(base, authFilePrefix+uid) {
+		return true
+	}
 	return strings.EqualFold(base, "workbuddy-"+uid)
 }
 

@@ -1,5 +1,25 @@
 # WorkBuddy AI Plugin Changelog
 
+## 1.0.4 (2026-12-21)
+
+### Fix - 修复账号积分快照未持久化 / 被抹除，导致面板显示「暂无积分数据」
+
+- 现象: 生产面板中部分 workbuddy-ai 账号始终显示「暂无积分数据，点「刷新」获取」，而 sweep 日志报 `total=4 refreshed=4 failed=0`、auth 文件 mtime 也确被改写。
+- 根因: 积分快照曾成功写入磁盘，但随后被多条落盘路径抹掉，且写入失败被静默吞掉：
+  1. 宿主回存通道抹除 `credits_snapshot`：`handleParseAuth` 与 `handleAuthRefresh` 走 `carryFailoverKeysIntoMetadata` 只搬运 failover 三键；
+  2. 插件自身的「读盘 → 改键 → 整文件写回」路径（计数器 flush、keepalive 续期/会话失效、`reenableLegacyExhaustedAuth` 等）只补 failover 三键，不补积分快照；
+  3. `resolveAuthIndexAndID` 只认 `workbuddy-<uid>.json` 前缀，对真实文件名 `workbuddyai-<uid>.json` 永不命中，被迫走 `hostAuthGet` 慢路径，且 `flushCreditsSnapshots` 吞掉失败无日志；
+  4. 兜底文件名前缀写成 `workbuddy-`，与实际不符。
+- 改动:
+  - `failover_disable.go`: 新增 `restoreCreditsSnapshotIntoDoc` / `creditsSnapshotForPersistKey` / `failoverPersistWithMarker`，写盘前统一补齐 failover 标记与积分快照；`carryFailoverKeysIntoMetadata` 回传 `credits_snapshot`；
+  - `credits_persist.go`: `flushCreditsSnapshots` 失败新增 `credits snapshot persist failed` 日志；`persistCreditsSnapshot` 改走 `failoverPersistWithMarker`；兜底名改 `authFilePrefix`；注入点 `creditsPersistResolveFn` / `creditsPersistGetPhysFn`；
+  - `counter.go`: 计数器 flush 补写积分快照；兜底名改 `authFilePrefix`；
+  - `lifecycle.go`: `resolveAuthIndexAndID` / `invalidateAccountCredits` 的 `wantName` 改 `authFilePrefix`；`listEntryMatchesUID` 兼容 `workbuddyai-` 与 `workbuddy-`；`reenableLegacyExhaustedAuth` 改走 `failoverPersistWithMarker`；
+  - `keepalive.go`: `persistAuthTokens` 改走 `failoverPersistWithMarker`；`markSessionDead` 补写标记与快照；
+  - `credits_handler.go`: `handleImportAuth` 补注释说明快照搬运沿用 `putFailoverMarkersIntoExtra`。
+- 影响范围: 仅积分快照持久化与 auth 文件落盘路径；请求转发、模型发现、计费主链路零改动。
+- 验证: `python scripts/cgo-shim-build.py workbuddy-ai` build / vet / test 全绿（`all green (workbuddy-ai)`）；新增 `TestCarryFailoverKeysCarriesCreditsSnapshot`、`TestRestoreCreditsSnapshotIntoDocRefillsPendingSnapshot`、`TestCreditsSnapshotSurvivesCounterFold`、`TestPersistCreditsSnapshotSurvivesHostRebuild`；`scan_test_pollution.py --diff-only` PASS；`check_function_header.py` / `check_hardcode_constants.py` PASS；`gofmt -l` 无输出。
+
 ## 1.0.3 (2026-12-19)
 
 ### Feat - 补齐「每 8 小时自动续期 + 授权到期展示」，与国内版 workbuddy 对齐

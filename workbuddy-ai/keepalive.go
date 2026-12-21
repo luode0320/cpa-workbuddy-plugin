@@ -313,7 +313,7 @@ func persistAuthTokens(authIndex string, sa *storedAuth) error {
 	if err != nil {
 		return err
 	}
-	return persistAuthDirect(name, phys.Path, "", raw)
+	return failoverPersistWithMarker(name, phys.Path, authIndex, strings.TrimSpace(sa.Account.UID), raw)
 }
 
 // markSessionDead logs the session-dead condition but does NOT write
@@ -336,6 +336,10 @@ func markSessionDead(authIndex, authID string, sa *storedAuth) error {
 		return err
 	}
 	doc["note"] = "Session dead (12153): re-login required"
+	// 与其它落盘路径同一条红线：写盘前把 failover 标记与积分快照补回，
+	// 否则一次会话失效写盘就可能把刚持久化的积分抹掉。
+	restoreFailoverMarkersIntoDoc(doc, strings.TrimSpace(sa.Account.UID), failoverProbeModelFor(sa.Account.UID))
+	restoreCreditsSnapshotIntoDoc(doc, strings.TrimSpace(sa.Account.UID))
 	raw, err := json.Marshal(doc)
 	if err != nil {
 		return err
@@ -344,7 +348,7 @@ func markSessionDead(authIndex, authID string, sa *storedAuth) error {
 	if name == "" {
 		name = authFileNameFor(sa)
 	}
-	return persistAuthDirect(name, phys.Path, "", raw)
+	return failoverPersistFn(name, phys.Path, "", raw)
 }
 
 // keepaliveSummary is one row of the daily run, surfaced via the

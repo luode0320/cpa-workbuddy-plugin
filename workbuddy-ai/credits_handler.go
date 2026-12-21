@@ -42,6 +42,8 @@ func handleImportAuth(req pluginapi.ManagementRequest) map[string]any {
 	sa.Auth.Domain = "www.workbuddy.ai"
 	// 导入的凭据可能带着本机制标记（例如从本插件导出的禁用号再导回），
 	// 白名单重建不搬运就会把 failover_disable 抹掉，探活循环认不出该账号。
+	// putFailoverMarkersIntoExtra 同时搬运 credits_snapshot，避免白名单重建
+	// 顺带抹掉导入文档里的积分快照。
 	fileJSON, err := buildAuthFileJSON(sa, false, displayNote(sa, nil, false), putFailoverMarkersIntoExtra(nil, raw))
 	if err != nil {
 		return map[string]any{"success": false, "error": err.Error()}

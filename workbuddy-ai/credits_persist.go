@@ -19,6 +19,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +45,12 @@ var (
 	creditsPersistEntries = make(map[string]creditsPersistEntry)
 	// creditsPersistLoaded 标记该 UID 是否已从盘上播种过，保证幂等。
 	creditsPersistLoaded = make(map[string]bool)
+
+	// 宿主读写注入点，与 counter.go / failover_disable.go 同形态：生产走真实
+	// 实现，单测替换为内存假宿主。没有它，persistCreditsSnapshot 的整条落盘
+	// 链路（含标记补齐与写盘）在 cgo-shim 环境下无法覆盖，只能测纯函数。
+	creditsPersistResolveFn = resolveAuthIndexAndID
+	creditsPersistGetPhysFn = hostAuthGetPhysical
 )
 
 // tagCreditsPersist 在积分快照被刷新后打上「待落盘」标记。
@@ -203,6 +210,9 @@ func flushCreditsSnapshots() {
 
 	for _, it := range items {
 		if err := persistCreditsSnapshot(it.uid, it.cr); err != nil {
+			// 不能静默 continue：历史上这里吞掉全部错误，导致「sweep 每轮
+			// 都报 refreshed=N、盘上却始终没有 credits_snapshot」完全无迹可查。
+			log.Printf("[workbuddy-ai] credits snapshot persist failed: uid=%s err=%v", it.uid, err)
 			continue
 		}
 		creditsPersistMu.Lock()
@@ -215,11 +225,13 @@ func flushCreditsSnapshots() {
 
 // persistCreditsSnapshot 把一份积分快照写入账号物理 auth 文件。
 //
-// 走 persistAuthDirect（不是 host.auth.save）：后者会按宿主类型重建记录，
-// 丢掉它不认识的顶层键——与 test_failed / 计数器 / failover 标记同一条红线。
+// 走 failoverPersistWithMarker（底层 persistAuthDirect，不是 host.auth.save）：
+// 后者会按宿主类型重建记录，丢掉它不认识的顶层键——与 test_failed / 计数器 /
+// failover 标记同一条红线；前者在写盘前把 failover 标记与积分快照补回文档，
+// 避免这条落盘通道顺手抹掉别的顶层键。
 // [参数] uid：账号 UID；cr：待写入的积分快照。
 // [返回] 写盘失败时返回错误，供调用方保留待写状态。
-// 最近修改时间：2026-10-24；改动原因：新增积分持久化。
+// 最近修改时间：2026-12-21；改动原因：改用保留顶层键的落盘通道。
 func persistCreditsSnapshot(uid string, cr *creditsSummary) error {
 	uid = strings.TrimSpace(uid)
 	if uid == "" {
@@ -228,11 +240,11 @@ func persistCreditsSnapshot(uid string, cr *creditsSummary) error {
 	if cr == nil {
 		return fmt.Errorf("credits persist: nil snapshot for uid %s", uid)
 	}
-	authIndex, _ := resolveAuthIndexAndID(uid)
+	authIndex, _ := creditsPersistResolveFn(uid)
 	if authIndex == "" {
 		return fmt.Errorf("credits persist: no auth_index for uid %s", uid)
 	}
-	phys, err := hostAuthGetPhysical(authIndex)
+	phys, err := creditsPersistGetPhysFn(authIndex)
 	if err != nil {
 		return err
 	}
@@ -242,9 +254,9 @@ func persistCreditsSnapshot(uid string, cr *creditsSummary) error {
 	raw := foldCreditsSnapshotIntoDoc(phys.JSON, cr)
 	name := phys.Name
 	if name == "" {
-		name = "workbuddy-" + uid + ".json"
+		name = authFilePrefix + uid + ".json"
 	}
-	return persistAuthDirect(name, phys.Path, "", raw)
+	return failoverPersistWithMarker(name, phys.Path, authIndex, uid, raw)
 }
 
 // foldCreditsSnapshotIntoDoc 把积分快照并入顶层 auth JSON，保留其余所有键。

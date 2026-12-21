@@ -237,9 +237,19 @@ func persistCounterDelta(uid string, addSuccess, addFailed int64) error {
 	// 宿主每次请求结束都用内存 Metadata 重建 auth 文件，本机制的三个顶层键不在
 	// 白名单里会被抹掉；这里是唯一由插件自己驱动的周期性落盘，借它把标记补回去。
 	raw = restoreFailoverMarkersIntoJSON(raw, uid)
+	// 积分快照同样必须补回：计数器 flush 与积分 flush 是同一条落盘通道，
+	// 只折叠自己的键会把刚写进去的 credits_snapshot 顺手抹掉。
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) == nil && doc != nil {
+		if restoreCreditsSnapshotIntoDoc(doc, uid) {
+			if merged, err := json.Marshal(doc); err == nil {
+				raw = merged
+			}
+		}
+	}
 	name := phys.Name
 	if name == "" {
-		name = "workbuddy-" + uid + ".json"
+		name = authFilePrefix + uid + ".json"
 	}
 	return counterPersistFn(name, phys.Path, "", raw)
 }

@@ -396,3 +396,66 @@ func TestPutFailoverMarkersNilWhenNothingToCarry(t *testing.T) {
 		t.Fatalf("无可搬运键时应返回 nil, got %v", got)
 	}
 }
+
+// TestCarryFailoverKeysCarriesCreditsSnapshot 断言宿主回传 Metadata 时
+// credits_snapshot 必须一起交回。
+//
+// 为什么必须有这条：宿主吸收 auth 文件后会用 StorageJSON + Metadata 反向重建
+// 物理文档（auth_provider.go mergedStorageJSON）。Metadata 白名单只有
+// type/provider/logo/note/disabled，credits_snapshot 不在其中——不回传就会在
+// 宿主每次 persist 时被抹掉。生产实证：sweep 刚落盘，几秒后盘上又没了。
+func TestCarryFailoverKeysCarriesCreditsSnapshot(t *testing.T) {
+	raw := []byte(`{"disabled":true,"failover_disable":true,"failover_disable_model":"glm-4.6",
+		"credits_snapshot":{"total_remain":88,"total_used":12,"total_size":100}}`)
+	meta := map[string]any{"type": providerName}
+	carryFailoverKeysIntoMetadata(meta, raw)
+	if _, ok := meta[creditsSnapshotKey]; !ok {
+		t.Fatalf("回传 Metadata 时丢失 %s：宿主回存会把它抹掉", creditsSnapshotKey)
+	}
+	if _, ok := meta[failoverDisableKey]; !ok {
+		t.Fatalf("回传 Metadata 时丢失 %s", failoverDisableKey)
+	}
+	// 没快照的文档不得凭空造一个键。
+	meta2 := map[string]any{"type": providerName}
+	carryFailoverKeysIntoMetadata(meta2, []byte(`{"disabled":true,"failover_disable":true}`))
+	if _, ok := meta2[creditsSnapshotKey]; ok {
+		t.Fatalf("无快照的文档不应凭空写入 %s", creditsSnapshotKey)
+	}
+}
+
+// TestRestoreCreditsSnapshotIntoDocRefillsPendingSnapshot 断言落盘前补写通道：
+// 内存里已打标的快照，即使调用方文档（计数器 / 其它路径构造）里没有这个键，
+// 也要在写盘前补回去。
+func TestRestoreCreditsSnapshotIntoDocRefillsPendingSnapshot(t *testing.T) {
+	resetCreditsPersist(t)
+	tagCreditsPersist("uid-restore", &creditsSummary{TotalRemain: 42, TotalUsed: 8, TotalSize: 50})
+	doc := map[string]any{"disabled": false, "success_count": float64(3)}
+	if !restoreCreditsSnapshotIntoDoc(doc, "uid-restore") {
+		t.Fatal("待落盘快照应被补进文档")
+	}
+	if got, ok := doc[creditsSnapshotKey].(*creditsSummary); !ok || got.TotalRemain != 42 {
+		t.Fatalf("补写后的快照不对: %#v", doc[creditsSnapshotKey])
+	}
+	// 没有快照的账号不得凭空写入。
+	doc2 := map[string]any{"disabled": false}
+	if restoreCreditsSnapshotIntoDoc(doc2, "uid-none") {
+		t.Fatal("无快照账号不应被补写")
+	}
+}
+
+// TestCreditsSnapshotSurvivesCounterFold 断言计数落盘通道不会抹掉积分快照。
+// 两条 flush 共用「读盘 → 折叠自己的键 → 写回」这条路径，只折叠自己那个键
+// 会把另一个键顺手丢掉。
+func TestCreditsSnapshotSurvivesCounterFold(t *testing.T) {
+	resetCreditsPersist(t)
+	tagCreditsPersist("uid-fold", &creditsSummary{TotalRemain: 7, TotalUsed: 3, TotalSize: 10})
+	base := []byte(`{"disabled":false,"credits_snapshot":{"total_remain":7,"total_used":3,"total_size":10}}`)
+	raw := foldCounterIntoDoc(base, 1, 0)
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if _, ok := doc[creditsSnapshotKey]; !ok {
+		t.Fatalf("计数落盘后丢失 %s: %s", creditsSnapshotKey, raw)
+	}
+}

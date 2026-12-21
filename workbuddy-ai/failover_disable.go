@@ -217,6 +217,9 @@ func restoreFailoverMarkersIntoDoc(doc map[string]any, authID, model string) boo
 	doc[failoverDisableKey] = true
 	doc[failoverDisableModelKey] = strings.TrimSpace(model)
 	doc[failoverDisableAtKey] = at
+	// 同时把内存里尚未落盘的积分快照补回文档：宿主用内存 Metadata 重建文档时
+	// 不认 credits_snapshot，周期性落盘是它唯一能逃过白名单重建的通道。
+	restoreCreditsSnapshotIntoDoc(doc, authID)
 	return true
 }
 
@@ -354,6 +357,12 @@ func carryFailoverKeysIntoMetadata(meta map[string]any, source any) {
 	for key, value := range failoverMarkersFromMap(doc) {
 		meta[key] = value
 	}
+	// 积分快照也必须回传：宿主吸收 auth 文件后会用 StorageJSON + Metadata 反向
+	// 重建物理文档，Metadata 白名单里没有 credits_snapshot，不回传就会在每次
+	// 宿主 persist 时被抹掉——生产实测就是「扫描刚写完，几秒后盘上又没了」。
+	if snap, ok := doc[creditsSnapshotKey]; ok && snap != nil {
+		meta[creditsSnapshotKey] = snap
+	}
 }
 
 // failoverMarkersFromMap 从任意 map（盘上 JSON 解析结果、宿主回传的 Metadata）里
@@ -436,6 +445,85 @@ func creditsSnapshotRawFromJSON(raw []byte) any {
 		return nil
 	}
 	return doc[creditsSnapshotKey]
+}
+
+// restoreCreditsSnapshotIntoDoc 把内存里还没落盘的积分快照补进待写文档。
+//
+// 为什么需要：宿主每次请求结束都用内存 Metadata 重建 auth 文件，而 Metadata
+// 白名单里没有 credits_snapshot；插件自己的周期性落盘（计数器 / 积分 flush）
+// 若只折叠自己那个键，就会把别处刚写进去的顶层键顺手抹掉。这里在落盘前把
+// 内存快照补回，保证「刚写的积分」不会因为另一次落盘而消失。
+//
+// [参数] doc：待落盘的顶层键映射（原地修改）；key：账号标识（UID 或 authID）。
+// [返回] true 表示确实补写了快照。
+// 最近修改时间：2026-12-21；改动原因：新增，堵住落盘通道抹掉积分的缺口。
+func restoreCreditsSnapshotIntoDoc(doc map[string]any, key string) bool {
+	if doc == nil {
+		return false
+	}
+	cr := creditsSnapshotForPersistKey(key)
+	if cr == nil {
+		return false
+	}
+	doc[creditsSnapshotKey] = cr
+	return true
+}
+
+// creditsSnapshotForPersistKey 按账号标识查内存里最新的积分快照。
+//
+// 与 creditsSnapshotForAuthID 的区别：不读盘、不碰 accountCache，只看
+// creditsPersistEntries 这张「待落盘 / 最近一次取到」的内存表，避免在写盘
+// 路径上再触发一次 host.auth.get。
+//
+// [参数] key：账号标识（UID 或 authID）。
+// [返回] 内存快照；没有时返回 nil。
+// 最近修改时间：2026-12-21；改动原因：新增，供落盘前补写使用。
+func creditsSnapshotForPersistKey(key string) *creditsSummary {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return nil
+	}
+	creditsPersistMu.Lock()
+	defer creditsPersistMu.Unlock()
+	if e, ok := creditsPersistEntries[key]; ok && e.cr != nil {
+		return e.cr
+	}
+	// 调用方可能传 auth.ID（形如 workbuddyai-<uid>.json）或 UID：按归一化键再找一次。
+	if norm := normalizeFailoverKey(key); norm != "" && norm != key {
+		if e, ok := creditsPersistEntries[norm]; ok && e.cr != nil {
+			return e.cr
+		}
+	}
+	return nil
+}
+
+// failoverPersistWithMarker 写盘前补齐 failover 标记与积分快照，再直写物理文件。
+//
+// 为什么统一走这里：本插件有多条「读盘 → 改自己的顶层键 → 整文件写回」的
+// 落盘路径（积分 flush、计数器 flush、禁用/解禁）。宿主回存会抹掉非白名单键，
+// 因此每条落盘路径都必须顺手把别的键补回来，否则 A 路径刚写的键会被 B 路径
+// 抹掉，表现为「积分时有时无」。
+//
+// [参数] name/path：物理 auth 文件；authIndex：宿主 auth_index（用于文档锁）；
+// authID：账号标识（UID 或 authID，用于补标记与快照）；raw：待写入文档。
+// [返回] 写盘错误。
+// 最近修改时间：2026-12-21；改动原因：新增，收敛「落盘前补键」的重复逻辑。
+func failoverPersistWithMarker(name, path, authIndex, authID string, raw []byte) error {
+	if len(raw) > 0 && strings.TrimSpace(authIndex) != "" {
+		var doc map[string]any
+		if json.Unmarshal(raw, &doc) == nil && doc != nil {
+			changed := restoreFailoverMarkersIntoDoc(doc, authID, failoverProbeModelFor(authID))
+			if restoreCreditsSnapshotIntoDoc(doc, authID) {
+				changed = true
+			}
+			if changed {
+				if merged, err := json.Marshal(doc); err == nil {
+					raw = merged
+				}
+			}
+		}
+	}
+	return failoverPersistFn(name, path, "", raw)
 }
 
 // clearFailoverMarkersInDoc 从顶层键映射里删掉本机制的三个键。

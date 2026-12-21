@@ -869,6 +869,85 @@ func TestConcurrentDisableFromAliasIDsWritesOnce(t *testing.T) {
 	}
 }
 
+// TestPersistCreditsSnapshotSurvivesHostRebuild 端到端锁住本次修复的核心缺口：
+// 积分落盘通道（persistCreditsSnapshot）写盘后，failover 标记与积分快照都还在。
+//
+// 为什么用 failover 假宿主：宿主每次请求结束都用 StorageJSON + Metadata 重建
+// 物理文档，Metadata 白名单只有 type/provider/logo/note/disabled。persistCreditsSnapshot
+// 过去直接 persistAuthDirect，fold 时只带自己那份快照、不带 failover 三键，
+// 一次积分落盘就把禁用标记抹掉；反过来，宿主回存又把 credits_snapshot 抹掉。
+// 这条用例同时锁住两件事：写盘保留标记、回传保留快照。
+func TestPersistCreditsSnapshotSurvivesHostRebuild(t *testing.T) {
+	resetFailover(t)
+	h := newFailoverFakeHost(t)
+	uid := "wbai-credits-1"
+	h.addAccount(uid, "idx-credits", map[string]any{
+		"type":                  providerName,
+		"provider":              providerName,
+		"disabled":              true,
+		failoverDisableKey:      true,
+		failoverDisableModelKey: "glm-4.6",
+		failoverDisableAtKey:    "2026-10-25T00:00:00Z",
+		"credits_snapshot":      map[string]any{"total_remain": float64(88), "total_used": float64(12), "total_size": float64(100)},
+		"note":                  "Global · 已禁用",
+		"auth": map[string]any{
+			"accessToken":  "at",
+			"refreshToken": "rt",
+			"expiresAt":    9999999999,
+			"domain":       "",
+		},
+		"account": map[string]any{"uid": uid, "nickname": "n"},
+	})
+	// 模拟本进程写过禁用（restore 路径的前置条件）。
+	markFailoverDisabledLocalAt(uid, "idx-credits", "2026-10-25T00:00:00Z")
+
+	// 1. 模拟积分落盘：persistCreditsSnapshot 内部走 creditsPersist 注入点，
+	//    写盘走 failoverPersistWithMarker → failoverPersistFn（同一条缝）。
+	resetCreditsPersist(t)
+	origResolve := creditsPersistResolveFn
+	origGetPhysical := creditsPersistGetPhysFn
+	t.Cleanup(func() {
+		creditsPersistResolveFn = origResolve
+		creditsPersistGetPhysFn = origGetPhysical
+	})
+	creditsPersistResolveFn = failoverResolveIndexFn
+	creditsPersistGetPhysFn = failoverGetPhysicalFn
+	tagCreditsPersist(uid, &creditsSummary{TotalRemain: 88, TotalUsed: 12, TotalSize: 100})
+	flushCreditsSnapshots()
+	if n := countCreditsPersistPending(); n != 0 {
+		t.Fatalf("flush 后仍有 %d 条待落盘（写盘失败）", n)
+	}
+	doc := h.docOf("idx-credits")
+	if doc[failoverDisableKey] != true {
+		t.Fatalf("积分落盘后丢失 %s: %v", failoverDisableKey, doc)
+	}
+	if _, ok := doc[creditsSnapshotKey]; !ok {
+		t.Fatalf("积分落盘后丢失 %s: %v", creditsSnapshotKey, doc)
+	}
+
+	// 2. 模拟宿主回传：auth.parse 回传的 Metadata 必须带上 credits_snapshot。
+	raw, _ := json.Marshal(doc)
+	body, _ := json.Marshal(pluginapi.AuthParseRequest{
+		Provider: providerName,
+		FileName: "workbuddyai-" + uid + ".json",
+		RawJSON:  raw,
+	})
+	out, err := handleParseAuth(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := decodeParseAuth(t, out)
+	if !resp.Handled {
+		t.Fatal("本插件凭据必须被认领")
+	}
+	if _, ok := resp.Auth.Metadata[creditsSnapshotKey]; !ok {
+		t.Fatalf("回传 Metadata 丢失 %s：宿主回存会把它抹掉", creditsSnapshotKey)
+	}
+	if resp.Auth.Metadata[failoverDisableKey] != true {
+		t.Fatalf("回传 Metadata 丢失 %s", failoverDisableKey)
+	}
+}
+
 // TestParseAuthCarriesFailoverMarkersIntoMetadata 锁定端到端实测到的缺陷：
 // 宿主吸收 auth 文件后会用插件回传的 StorageJSON + Metadata 反向重建物理文档
 // （mergedStorageJSON）。插件的 Metadata 白名单里没有本机制的键，宿主每次回存
