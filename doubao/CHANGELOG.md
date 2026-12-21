@@ -1,3 +1,28 @@
+## 1.5.7 (2026-12-21)
+
+### 新增
+
+- **支持图片输入（多模态）**：参考开源实现 `wangchuxiaoji-oss/doubao2api` 接入豆包网页端图片上传两步流，`/chat/completions` 请求里带 `image_url` / `input_image` / Anthropic `image` 片段时先上传再换 CDN 地址，最后以 `block_type=10052` 附件块排在文本块之前发送：
+  - 图片提取：支持 OpenAI `image_url`（对象与字符串）、Responses `input_image`、Anthropic `image`+`source`（base64 与 url）；支持 data URL 与 http(s) 下载；sha256 去重（保留最后一次）；上限 8 张、单张 10MB、合计 20MB；用标准库解码真实宽高（失败回落 64）。
+  - 两步上传：`POST /samantha/pages/upload_image`（multipart：`data` + `file_type`，带 `x-tt-passport-csrf-token`）→ `POST /alice/message/get_file_url`（`{uris,type:"image",format,expire_second:3600}`）换 CDN 地址；复用账号闸门与 Cookie Jar；按「账号|摘要」缓存 45 分钟（上限 256 条），换账号不串缓存。
+  - 请求组装：附件块 `block_type=10052`（`is_finish=true`、`patch_type=2`、`image_ori{url,width,height,format,url_formats}`）排在文本块之前；纯文本请求形状不变。
+  - 通道与兜底：带图片请求强制排除 samantha 通道；视频模型带图直接报错（不静默丢图）；仅图片无文本时使用兜底提问「请看图片内容。」。
+
+### 涉及文件
+
+- 新增：`doubao/image_input.go`、`test/doubao/image_input_test.go`
+- 修改：`doubao/completion.go`、`doubao/convert.go`、`doubao/executor.go`、`doubao/executor_failover.go`、`doubao/executor_stream.go`、`doubao/executor_test.go`、`doubao/protocol.go`、`doubao/request_stage.go`、`doubao/samantha_test.go`、`doubao/VERSION`、`doubao/main.go`
+
+### 验证
+
+- `python scripts/cgo-shim-build.py doubao`：`go build ./...` / `go vet ./...` 通过，单测全绿（含新增 9 个图片输入用例）。
+- 测试污染扫描 `POLLUTION: PASS`；`code_rules_gate.py --diff-only` PASS；`STYLE: PASS`。
+
+### 已知限制
+
+- 视频模型不支持图片输入，带图请求直接报错。
+- 上游 `upload_image` / `get_file_url` 与工作模式下 10052 附件块的真机行为尚未在生产环境验证（本地无豆包凭据，仅 httptest 覆盖）。
+
 ## 1.5.6 (2026-12-15)
 
 ### 修复
