@@ -37,7 +37,7 @@ func importAuths(entries []exportEntry) ([]importOutcome, error) {
 //
 // [参数] entry 导入条目。
 // [返回] importOutcome 导入结果。
-// 最近修改时间：2026-12-21 01:50:00；改动原因：新增 Loomy 单账号导入。
+// 最近修改时间：2026-12-21 06:10:00；改动原因：导入前按需刷新账号池。
 func importOne(entry exportEntry) importOutcome {
 	res := importOutcome{Name: entry.Name}
 	sa, err := parseStored([]byte(entry.JSON))
@@ -50,6 +50,7 @@ func importOne(entry exportEntry) importOutcome {
 		name = authFileName(sa.UserID)
 	}
 	res.Name = name
+	ensurePool()
 	existing := pool.find(name)
 	if existing != nil && existing.Auth != nil && degradesAuth(existing.Auth, sa) {
 		res.Skipped = true

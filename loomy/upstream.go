@@ -88,30 +88,85 @@ func gatewayGet(path, session string, timeout time.Duration, limit int64) ([]byt
 
 // appErr 识别网关「HTTP 200 + 业务错误码」的响应。
 //
+// 同时识别顶层 error 字段：部分上游在 HTTP 200 下用 OpenAI 惯例的
+// {"error":...} 错误帧或错误体拒绝请求，只认顶层 code 会把它当正常响应放行。
+// code 优先；code 缺失或为成功码时再看 error 字段。
+//
 // [参数] raw 响应体。
 // [返回] string 业务错误码，空串表示无业务错误；string 错误描述。
-// 最近修改时间：2026-12-20 22:10:00；改动原因：新增 Loomy 业务错误识别。
+// 最近修改时间：2026-12-21 06:00:00；改动原因：补充顶层 error 字段识别。
 func appErr(raw []byte) (string, string) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return "", ""
 	}
 	var probe struct {
-		Code json.RawMessage `json:"code"`
-		Desc string          `json:"desc"`
-		Msg  string          `json:"message"`
+		Code  json.RawMessage `json:"code"`
+		Desc  string          `json:"desc"`
+		Msg   string          `json:"message"`
+		Error json.RawMessage `json:"error"`
 	}
-	if err := json.Unmarshal(trimmed, &probe); err != nil || len(probe.Code) == 0 {
+	if err := json.Unmarshal(trimmed, &probe); err != nil {
 		return "", ""
 	}
-	code := strings.Trim(string(probe.Code), `"`)
-	switch code {
-	case "", "0", "000000", "200", "null":
+	if len(probe.Code) > 0 {
+		code := strings.Trim(string(probe.Code), `"`)
+		switch code {
+		case "", "0", "000000", "200", "null":
+		default:
+			desc := probe.Desc
+			if desc == "" {
+				desc = probe.Msg
+			}
+			return code, desc
+		}
+	}
+	if len(probe.Error) > 0 {
+		if code, desc := errorFieldErr(probe.Error); code != "" {
+			return code, desc
+		}
+	}
+	return "", ""
+}
+
+// errorFieldErr 解析顶层 error 字段（字符串或 {code,type,message} 对象）。
+//
+// [参数] raw error 字段原始 JSON。
+// [返回] string 业务错误码，空串表示不是错误；string 错误描述。
+// 最近修改时间：2026-12-21 06:00:00；改动原因：新增顶层 error 字段解析。
+func errorFieldErr(raw json.RawMessage) (string, string) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" || string(trimmed) == "false" {
 		return "", ""
 	}
-	desc := probe.Desc
-	if desc == "" {
-		desc = probe.Msg
+	if trimmed[0] == '"' {
+		var text string
+		if json.Unmarshal(trimmed, &text) != nil || strings.TrimSpace(text) == "" {
+			return "", ""
+		}
+		return "upstream_error", text
+	}
+	if trimmed[0] != '{' {
+		return "", ""
+	}
+	var obj struct {
+		Code    string `json:"code"`
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(trimmed, &obj) != nil {
+		return "", ""
+	}
+	code := strings.TrimSpace(obj.Code)
+	if code == "" {
+		code = strings.TrimSpace(obj.Type)
+	}
+	if code == "" {
+		code = "upstream_error"
+	}
+	desc := strings.TrimSpace(obj.Message)
+	if desc == "" && code == "upstream_error" && strings.TrimSpace(obj.Type) == "" {
+		return "", ""
 	}
 	return code, desc
 }

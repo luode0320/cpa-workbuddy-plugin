@@ -43,8 +43,9 @@ type failoverOutcome struct {
 //
 // [参数] preferredAuthID 宿主指定的账号；model 上游模型名。
 // [返回] []accountRecord 候选账号列表。
-// 最近修改时间：2026-12-20 22:40:00；改动原因：新增 Loomy 换号候选筛选。
+// 最近修改时间：2026-12-21 06:10:00；改动原因：换号候选读取前按需刷新账号池。
 func failoverCandidates(preferredAuthID, model string) []accountRecord {
+	ensurePool()
 	records := pool.snapshot()
 	out := make([]accountRecord, 0, len(records))
 	seen := map[string]bool{}

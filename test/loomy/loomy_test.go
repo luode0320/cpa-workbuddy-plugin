@@ -1476,6 +1476,21 @@ func TestPanelNineSectionsAndScriptSyntax(t *testing.T) {
 	if !strings.Contains(script, "function api(") || !strings.Contains(script, "function showTab(") {
 		t.Fatal("panel.html script missing core api/showTab helpers")
 	}
+	// 0.1.5：账号卡片直接带签到 / 领任务 / 填邀请码 / 测试四个按钮（对齐 workbuddy 卡片）。
+	for _, act := range []string{"checkin", "tasks", "invite", "test"} {
+		if !strings.Contains(script, "data-act=\""+act+"\"") {
+			t.Fatalf("panel.html missing account card action %q", act)
+		}
+	}
+	if !strings.Contains(html, "id=\"acc-rows\"") || !strings.Contains(html, "class=\"acc-card\"") {
+		t.Fatal("panel.html accounts must render as cards (#acc-rows grid + .acc-card)")
+	}
+	if !strings.Contains(html, "data-theme=white") || !strings.Contains(html, "data-theme=dark") {
+		t.Fatal("panel.html must define white/dark theme tokens like workbuddy")
+	}
+	if !strings.Contains(html, "loomy.theme") {
+		t.Fatal("panel.html must keep loomy.theme compatibility")
+	}
 }
 
 // TestSelfTestStreamFirstFrame 验证一键自测走流式且首帧即返回。

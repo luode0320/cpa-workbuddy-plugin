@@ -10,16 +10,17 @@ import (
 
 // handleMethod 把一次宿主 RPC 分派到对应处理器。
 //
-// 当前接通注册、标识、模型注册、认证解析与刷新、登录、执行器、配额与管理八类方法，
+// 当前接通注册、标识、模型注册、认证解析与刷新、登录、执行器、配额、管理与调度九类方法，
 // 其余方法返回明确的未实现错误，待对应周期落地后逐个接入。
 //
 // [参数] method 方法名；request 请求字节。
 // [返回] []byte 回包字节；error 处理失败原因。
-// 最近修改时间：2026-12-21 04:10:00；改动原因：新增 auth.parse 与 auth.refresh 分派。
+// 最近修改时间：2026-12-21 05:40:00；改动原因：接入 scheduler.pick 分派。
 func handleMethod(method string, request []byte) ([]byte, error) {
 	switch method {
 	case pluginabi.MethodPluginRegister, pluginabi.MethodPluginReconfigure:
 		loadConfig(registrationConfigYAML(request))
+		ensureScheduler()
 		return okEnvelope(pluginRegistration())
 
 	case pluginabi.MethodPluginQuiesce, pluginabi.MethodPluginShutdown:
@@ -59,6 +60,9 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 		return okEnvelope(managementRegistration())
 	case pluginabi.MethodManagementHandle:
 		return handleManagement(request)
+
+	case pluginabi.MethodSchedulerPick:
+		return handleSchedulerPick(request)
 
 	default:
 		return errorEnvelope("unknown_method", "unknown method: "+method), nil

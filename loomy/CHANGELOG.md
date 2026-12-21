@@ -1,3 +1,20 @@
+## 0.1.5 (2026-12-21)
+
+### 新增
+
+- **定时自动签到与新手任务领取**：新增 `loomy/scheduler_loop.go`，参照 workbuddy 调度原语实现 `ensureScheduler` / `schedulerLoop` / `nextCheckinTime` / `nextCheckinFireTime` / `runScheduledCheckin`。每 4 小时槽位（北京时间 00/04/08/12/16/20）叠加 [0, 5m) 抖动触发；挂点在 `handleMethod` 的 `plugin.register` / `plugin.reconfigure` 分支，调用 `ensureScheduler()` 幂等启动；tick 先 `ensurePool()` 再 `checkinAll("", true)` 与 `claimTasks("")`。`checkinAll` 的 `auto` 参数不再丢弃（自动路径记录日志，手动语义不变）。新手任务每账号只自动完成一次由上游 `tasks_done` 判重保证（失败不入 Done，下一槽位重试），不新增本地标记。
+- **面板对齐 workbuddy 样式**：`loomy/panel.html` 引入三套主题令牌（`:root` / `[data-theme=white]` / `[data-theme=dark]`）与 `<head>` 早期主题同步脚本（兼容 `loomy.theme` 旧值）；账号区由表格改为三列卡片网格（`.acc-card`），每张卡片底部直接提供「签到 / 领任务 / 填邀请码 / 测试」四个按钮（分别 POST `/checkin`、`/tasks/claim`、`/invite/bind`、`/selftest`）；活动页保留全部签到 / 领取全部任务批量入口并更新定时文案。
+
+### 修复
+
+- 并入 0.1.5 后端修复：`scheduler.pick` 500（`loomy/scheduler.go` 新增处理器与轮转选号）、探活/自测首帧即返回（思考模型 `reasoning_content` 也算有效输出）与 HTTP 200 `event: error` 拦截、`/guard/settings` 回包补风控状态字段（`paused` / `pause_reason` / `paused_left`）、热重载后 `ensurePool` 按需补齐账号池。
+
+### 涉及文件
+
+- `loomy/scheduler_loop.go`（新增）
+- `loomy/registration.go`、`loomy/activities.go`、`loomy/panel.html`
+- `test/loomy/scheduler_loop_015_test.go`（新增）、`test/loomy/scheduler_015_test.go`、`test/loomy/loomy_test.go`
+
 ## 0.1.4 (2026-12-21)
 
 ### 修复

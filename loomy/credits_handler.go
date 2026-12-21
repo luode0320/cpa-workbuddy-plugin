@@ -142,7 +142,7 @@ func handleBindInviteRequest(body []byte) map[string]any {
 //
 // [参数] body 请求正文，空表示读取。
 // [返回] map[string]any 回包对象。
-// 最近修改时间：2026-12-21 01:50:00；改动原因：新增 Loomy 护栏开关处理器。
+// 最近修改时间：2026-12-21 06:10:00；改动原因：回包补风控熔断状态字段供面板横幅展示。
 func handleGuardSettingsRequest(body []byte) map[string]any {
 	if len(body) > 0 {
 		var payload struct {
@@ -165,7 +165,15 @@ func handleGuardSettingsRequest(body []byte) map[string]any {
 		}
 	}
 	s := currentGuardSettings()
-	return map[string]any{"daily_only": s.DailyOnly, "prefer_daily": s.PreferDaily, "daily_floor": s.DailyFloor}
+	reason, left := riskStatus()
+	return map[string]any{
+		"daily_only":    s.DailyOnly,
+		"prefer_daily":  s.PreferDaily,
+		"daily_floor":   s.DailyFloor,
+		"paused":        left > 0,
+		"pause_reason":  reason,
+		"paused_left":   left,
+	}
 }
 
 // handleRiskReleaseRequest 处理风控熔断解除请求。

@@ -103,6 +103,65 @@ func isDoneEvent(ev []byte) bool {
 	return false
 }
 
+// sseEventName 取出一帧 SSE 的 event 名。
+//
+// [参数] ev 一帧 SSE 文本。
+// [返回] string 事件名（已去空白）；没有 event 行时返回空串。
+// 最近修改时间：2026-12-21 06:05:00；改动原因：新增 Loomy SSE 事件名提取。
+func sseEventName(ev []byte) string {
+	for _, line := range strings.Split(string(ev), "\n") {
+		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		if strings.HasPrefix(line, "event:") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+		}
+	}
+	return ""
+}
+
+// sseFrameErr 判定一帧 SSE 是否为业务错误帧并提取错误码与描述。
+//
+// 覆盖两种形态：data 载荷里的业务错误（顶层 code 或 error 字段），以及
+// event: error 错误事件（部分上游 HTTP 200 下用它拒绝请求，只检查 HTTP
+// 状态码会把死号误判成活跃成功）。event: error 的载荷没有业务码时用
+// event_error 兜底，描述取 message/desc/error 文本。
+//
+// [参数] ev 一帧 SSE 文本。
+// [返回] string 业务错误码，空串表示不是错误帧；string 错误描述。
+// 最近修改时间：2026-12-21 06:05:00；改动原因：新增 event: error 与业务错误帧统一识别。
+func sseFrameErr(ev []byte) (string, string) {
+	data := sseData(ev)
+	if code, desc := appErr(data); code != "" {
+		return code, desc
+	}
+	if !strings.EqualFold(sseEventName(ev), "error") {
+		return "", ""
+	}
+	trimmed := bytes.TrimSpace(data)
+	var probe struct {
+		Code    string `json:"code"`
+		Desc    string `json:"desc"`
+		Msg     string `json:"message"`
+		Message string `json:"msg"`
+	}
+	desc := ""
+	if len(trimmed) > 0 && json.Unmarshal(trimmed, &probe) == nil {
+		desc = probe.Desc
+		if desc == "" {
+			desc = probe.Msg
+		}
+		if desc == "" {
+			desc = probe.Message
+		}
+		if strings.TrimSpace(probe.Code) != "" && strings.TrimSpace(probe.Code) != "0" {
+			return strings.TrimSpace(probe.Code), desc
+		}
+	}
+	if desc == "" {
+		desc = string(trimmed)
+	}
+	return "event_error", desc
+}
+
 // readSSEEvent 读取一个以空行结尾的 SSE 事件，容忍 \r\n。
 //
 // [参数] r 带缓冲的上游读取器。
@@ -190,7 +249,7 @@ func scanSSE(ctx context.Context, reader io.Reader, emit func([]byte) error) (in
 		}
 		ev, err := readSSEEvent(br)
 		if len(bytes.TrimSpace(ev)) > 0 {
-			if code, desc := appErr(sseData(ev)); code != "" {
+			if code, desc := sseFrameErr(ev); code != "" {
 				return emitted, &streamBusinessError{code: code, desc: desc}
 			}
 			if errEmit := emit(ev); errEmit != nil {

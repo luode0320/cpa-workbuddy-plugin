@@ -2700,7 +2700,7 @@
       "name": "Loomy Provider",
       "description": "Loomy desktop client provider for CLIProxyAPI: multi-account pool, dynamic model discovery with loomy/ prefix, SSE streaming executor, tiered account failover cooldown, points/check-in/tasks/invite activities with guardrails and risk-circuit release, export/import, one-click selftest and a management panel.",
       "author": "luode0320",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
       "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/loomy",
       "license": "MIT",

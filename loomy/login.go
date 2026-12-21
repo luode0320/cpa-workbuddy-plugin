@@ -631,12 +631,13 @@ func pruneExpiredLoginSessionsLocked() {
 //
 // [参数] authID 账号标识（凭据文件名）。
 // [返回] pluginapi.AuthData 宿主认证数据。
-// 最近修改时间：2026-12-21 04:10:00；改动原因：统一 AuthData 构造，补齐落盘字段。
+// 最近修改时间：2026-12-21 06:10:00；改动原因：登录回传构造前按需刷新账号池。
 func authDataForLogin(authID string) pluginapi.AuthData {
 	fileName := strings.TrimSpace(authID)
 	if !strings.HasSuffix(fileName, ".json") {
 		fileName += ".json"
 	}
+	ensurePool()
 	record := pool.find(fileName)
 	var sa *StoredAuth
 	disabled := false

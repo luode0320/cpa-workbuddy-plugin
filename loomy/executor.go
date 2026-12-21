@@ -382,7 +382,7 @@ func (f *firstEventReader) peekFirst(ctx context.Context) error {
 			}
 			return errUpstreamEmptyStream
 		}
-		if code, desc := appErr(sseData(res.ev)); code != "" {
+		if code, desc := sseFrameErr(res.ev); code != "" {
 			return &streamBusinessError{code: code, desc: desc}
 		}
 		f.first = res.ev

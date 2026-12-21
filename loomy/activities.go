@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -187,8 +188,9 @@ func verificationHint() string {
 //
 // [参数] authID 指定账号文件名，空串表示全部；auto 是否自动触发。
 // [返回] []checkinResult 各账号结果。
-// 最近修改时间：2026-12-20 23:50:00；改动原因：新增 Loomy 批量签到。
+// 最近修改时间：2026-12-21 06:10:00；改动原因：批量签到前按需刷新账号池。
 func checkinAll(authID string, auto bool) []checkinResult {
+	ensurePool()
 	records := pool.snapshot()
 	out := make([]checkinResult, 0, len(records))
 	for _, rec := range records {
@@ -201,7 +203,13 @@ func checkinAll(authID string, auto bool) []checkinResult {
 		}
 		out = append(out, checkinAccount(rec))
 	}
-	_ = auto
+	if auto {
+		for _, r := range out {
+			if r.OK && !r.Already {
+				log.Printf("loomy auto checkin: auth=%s points=%.0f", r.AuthID, r.Quota)
+			}
+		}
+	}
 	return out
 }
 
@@ -265,8 +273,9 @@ func loadActivity(rec accountRecord, force bool) activityRow {
 //
 // [参数] force 是否强制回源。
 // [返回] activityOverviewView 活动概览。
-// 最近修改时间：2026-12-20 23:50:00；改动原因：新增 Loomy 活动概览汇总。
+// 最近修改时间：2026-12-21 06:10:00；改动原因：活动概览读取前按需刷新账号池。
 func activityOverview(force bool) activityOverviewView {
+	ensurePool()
 	records := pool.snapshot()
 	out := activityOverviewView{
 		Items: make([]activityRow, 0, len(records)),
@@ -292,9 +301,10 @@ func activityOverview(force bool) activityOverviewView {
 //
 // [参数] authID 账号文件名，空串表示全部启用账号。
 // [返回] taskClaimResult 领取汇总。
-// 最近修改时间：2026-12-20 23:50:00；改动原因：新增 Loomy 新手任务领取。
+// 最近修改时间：2026-12-21 06:10:00；改动原因：任务领取前按需刷新账号池。
 func claimTasks(authID string) taskClaimResult {
 	out := taskClaimResult{Items: []taskClaimRow{}}
+	ensurePool()
 	records := pool.snapshot()
 	for _, rec := range records {
 		if authID != "" && rec.Name != authID {

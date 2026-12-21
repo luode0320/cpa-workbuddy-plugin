@@ -78,7 +78,7 @@ func selectSelfTestTargets(authID string, records []accountRecord) []accountReco
 //
 // [参数] body 请求正文，可含 auth_id / model。
 // [返回] map[string]any 汇总回包。
-// 最近修改时间：2026-12-21 02:30:00；改动原因：新增 Loomy 一键测试处理器。
+// 最近修改时间：2026-12-21 06:10:00；改动原因：一键测试前按需刷新账号池。
 func handleSelfTest(body []byte) map[string]any {
 	var payload struct {
 		AuthID string `json:"auth_id"`
@@ -89,6 +89,7 @@ func handleSelfTest(body []byte) map[string]any {
 	if model == "" {
 		model = selfTestDefaultModel
 	}
+	ensurePool()
 	targets := selectSelfTestTargets(payload.AuthID, pool.snapshot())
 	resp := selfTestResponse{Model: modelPrefix + model, Items: make([]selfTestResult, 0, len(targets))}
 	if len(targets) == 0 {
@@ -192,14 +193,13 @@ func readFirstOutput(body io.Reader) (string, error) {
 	for {
 		ev, err := readSSEEvent(br)
 		if len(strings.TrimSpace(string(ev))) > 0 {
-			data := sseData(ev)
-			if code, desc := appErr(data); code != "" {
+			if code, desc := sseFrameErr(ev); code != "" {
 				return "", &streamBusinessError{code: code, desc: desc}
 			}
 			if isDoneEvent(ev) {
 				return "", nil
 			}
-			if text := sseOutputText(data); text != "" {
+			if text := sseOutputText(sseData(ev)); text != "" {
 				return text, nil
 			}
 		}

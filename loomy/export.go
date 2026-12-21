@@ -64,8 +64,9 @@ func exportZip() ([]byte, error) {
 //
 // [参数] 无。
 // [返回] exportBundle 导出包；error 失败原因。
-// 最近修改时间：2026-12-21 01:50:00；改动原因：新增 Loomy 导出条目收集。
+// 最近修改时间：2026-12-21 06:10:00；改动原因：导出前按需刷新账号池。
 func collectExport() (exportBundle, error) {
+	ensurePool()
 	records := pool.snapshot()
 	out := exportBundle{Version: 1, Plugin: providerName, Entries: make([]exportEntry, 0, len(records))}
 	for _, rec := range records {

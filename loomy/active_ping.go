@@ -80,34 +80,47 @@ func newSSEReader(body io.Reader) *bufio.Reader {
 
 // sseOutputText 从一帧 SSE 数据里提取首个输出文本。
 //
-// 只把 content / delta.content 算作有效输出；reasoning_content 不算，
-// 否则思考模型会在只吐思维链时被当成已成功。
+// 正文 content 与思考内容 reasoning_content 都算有效输出：思考模型在
+// max_tokens:1 下只吐思维链，若只认 content 会把可用账号误判成没有输出。
+// 正文优先于思考内容；排队帧（isQueued:true）不算输出，避免把排队当成功。
 //
 // [参数] data 帧数据。
 // [返回] string 输出文本；没有则返回空串。
-// 最近修改时间：2026-12-21 02:30:00；改动原因：新增 Loomy 探活输出文本提取。
+// 最近修改时间：2026-12-21 05:50:00；改动原因：探活判据兼容 reasoning_content 并排除排队帧。
 func sseOutputText(data []byte) string {
 	trimmed := strings.TrimSpace(string(data))
 	if trimmed == "" || trimmed == "[DONE]" {
 		return ""
 	}
 	var frame struct {
-		Choices []struct {
+		IsQueued bool `json:"isQueued"`
+		Choices  []struct {
 			Message struct {
-				Content string `json:"content"`
+				Content          string `json:"content"`
+				ReasoningContent string `json:"reasoning_content"`
 			} `json:"message"`
 			Delta struct {
-				Content string `json:"content"`
+				Content          string `json:"content"`
+				ReasoningContent string `json:"reasoning_content"`
 			} `json:"delta"`
 		} `json:"choices"`
 	}
-	if err := json.Unmarshal([]byte(trimmed), &frame); err != nil || len(frame.Choices) == 0 {
+	if err := json.Unmarshal([]byte(trimmed), &frame); err != nil || len(frame.Choices) == 0 || frame.IsQueued {
 		return ""
 	}
-	if text := frame.Choices[0].Message.Content; text != "" {
-		return text
+	msg := frame.Choices[0].Message
+	delta := frame.Choices[0].Delta
+	for _, text := range []string{msg.Content, delta.Content} {
+		if strings.TrimSpace(text) != "" {
+			return text
+		}
 	}
-	return frame.Choices[0].Delta.Content
+	for _, text := range []string{msg.ReasoningContent, delta.ReasoningContent} {
+		if strings.TrimSpace(text) != "" {
+			return text
+		}
+	}
+	return ""
 }
 
 // probeSessionPing 用流式请求探测一个会话是否可用。
@@ -162,7 +175,7 @@ func activePingIntervalOf() time.Duration { return activePingInterval }
 //
 // [参数] body 请求正文，可含 session 或 auth_id / model。
 // [返回] map[string]any 探活结果。
-// 最近修改时间：2026-12-21 02:30:00；改动原因：新增 Loomy 探活管理处理器。
+// 最近修改时间：2026-12-21 05:55:00；改动原因：探活前按需刷新账号池。
 func handlePingRequest(body []byte) map[string]any {
 	var payload struct {
 		Session string `json:"session"`
@@ -177,6 +190,7 @@ func handlePingRequest(body []byte) map[string]any {
 	session := strings.TrimSpace(payload.Session)
 	authID := strings.TrimSpace(payload.AuthID)
 	if session == "" && authID != "" {
+		ensurePool()
 		if rec := pool.find(authID); rec != nil && rec.Auth != nil {
 			session = rec.Auth.Session
 		}

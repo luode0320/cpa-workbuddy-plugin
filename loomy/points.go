@@ -74,8 +74,9 @@ type pointsInfo struct {
 //
 // [参数] force 是否强制回源。
 // [返回] pointsOverview 概览结果。
-// 最近修改时间：2026-12-20 23:00:00；改动原因：新增 Loomy 积分概览。
+// 最近修改时间：2026-12-21 06:10:00；改动原因：积分概览读取前按需刷新账号池。
 func overview(force bool) pointsOverview {
+	ensurePool()
 	records := pool.snapshot()
 	out := pointsOverview{Accounts: make([]pointsAccountRow, 0, len(records))}
 	for _, rec := range records {

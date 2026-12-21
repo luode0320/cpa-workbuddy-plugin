@@ -214,8 +214,9 @@ func usageForAccount(rec accountRecord, force bool) usageAccount {
 //
 // [参数] force 是否强制回源。
 // [返回] usageSnapshot 用量汇总。
-// 最近修改时间：2026-12-20 23:20:00；改动原因：新增 Loomy 用量汇总。
+// 最近修改时间：2026-12-21 06:10:00；改动原因：用量汇总读取前按需刷新账号池。
 func usageOverview(force bool) usageSnapshot {
+	ensurePool()
 	records := pool.snapshot()
 	out := usageSnapshot{Items: make([]usageAccount, 0, len(records)), Week: make([]ledgerDay, usageDays)}
 	for _, rec := range records {

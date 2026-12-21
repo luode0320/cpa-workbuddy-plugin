@@ -110,8 +110,9 @@ func handleManagement(raw []byte) ([]byte, error) {
 //
 // [参数] 无。
 // [返回] map[string]any 账号列表对象。
-// 最近修改时间：2026-12-21 01:50:00；改动原因：新增 Loomy 账号列表响应。
+// 最近修改时间：2026-12-21 06:10:00；改动原因：账号列表读取前按需刷新账号池。
 func accountsResponse() map[string]any {
+	ensurePool()
 	records := pool.snapshot()
 	items := make([]map[string]any, 0, len(records))
 	for _, rec := range records {

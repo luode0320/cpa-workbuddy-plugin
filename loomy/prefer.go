@@ -87,8 +87,9 @@ var (
 //
 // [参数] 无。
 // [返回] []poolMember 成员列表。
-// 最近修改时间：2026-12-21 01:00:00；改动原因：新增 Loomy 偏好成员构造。
+// 最近修改时间：2026-12-21 06:10:00；改动原因：偏好成员读取前按需刷新账号池。
 func preferMembers() []poolMember {
+	ensurePool()
 	records := pool.snapshot()
 	out := make([]poolMember, 0, len(records))
 	for _, rec := range records {

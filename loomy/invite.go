@@ -52,12 +52,13 @@ func parseInviteCodes(d map[string]any) (string, int, int) {
 //
 // [参数] authID 账号文件名；code 6 位邀请码。
 // [返回] bool 是否绑定成功；error 失败原因。
-// 最近修改时间：2026-12-21 00:05:00；改动原因：新增 Loomy 邀请码绑定。
+// 最近修改时间：2026-12-21 06:10:00；改动原因：邀请码绑定前按需刷新账号池。
 func bindInviteCode(authID, code string) (bool, error) {
 	trimmed := strings.TrimSpace(code)
 	if strings.TrimSpace(authID) == "" || !inviteCodePattern.MatchString(trimmed) {
 		return false, errInviteInput
 	}
+	ensurePool()
 	rec := pool.find(authID)
 	if rec == nil {
 		return false, errors.New("account not found")
