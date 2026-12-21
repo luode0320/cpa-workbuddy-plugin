@@ -128,12 +128,16 @@ jobs:
       - name: Sync mirrored tests
         # 根 test/<dir>/ 是 *_test.go 的正式落点（pre-commit 门禁只放行 test/ 下的
         # 新增/修改 *_test.go），本地验证由 scripts/cgo-shim-build.py 复制镜像测试后
-        # 同包编译；CI 若不先复制，插件目录里引用镜像测试共享辅助的用例会编译失败。
+        # 同包编译。CI 这里只在插件目录自身编译失败时补复制一次镜像测试：
+        # 无条件复制会让 loomy 等镜像测试里的 ../../<dir> 相对路径失效。
         working-directory: .
         run: |
-          if [ -d "test/${{ matrix.dir }}" ]; then
-            cp -n test/${{ matrix.dir }}/*_test.go ${{ matrix.dir }}/ 2>/dev/null || true
+          set +e
+          (cd "${{ matrix.dir }}" && go vet ./... >/dev/null 2>&1)
+          if [ $? -ne 0 ] && [ -d "test/${{ matrix.dir }}" ]; then
+            cp -n test/${{ matrix.dir }}/*_test.go "${{ matrix.dir }}/" 2>/dev/null || true
           fi
+          exit 0
       - name: Test
         run: go test ./...
       - name: Test (race)
