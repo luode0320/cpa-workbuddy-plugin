@@ -125,6 +125,15 @@ jobs:
       - name: Validate registry.json
         working-directory: .
         run: python3 scripts/validate-registry.py registry.json
+      - name: Sync mirrored tests
+        # 根 test/<dir>/ 是 *_test.go 的正式落点（pre-commit 门禁只放行 test/ 下的
+        # 新增/修改 *_test.go），本地验证由 scripts/cgo-shim-build.py 复制镜像测试后
+        # 同包编译；CI 若不先复制，插件目录里引用镜像测试共享辅助的用例会编译失败。
+        working-directory: .
+        run: |
+          if [ -d "test/${{ matrix.dir }}" ]; then
+            cp -n test/${{ matrix.dir }}/*_test.go ${{ matrix.dir }}/ 2>/dev/null || true
+          fi
       - name: Test
         run: go test ./...
       - name: Test (race)
