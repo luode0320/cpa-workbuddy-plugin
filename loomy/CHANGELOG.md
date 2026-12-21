@@ -1,3 +1,19 @@
+## 0.1.8 (2026-12-21)
+
+### 修复
+
+- **严格均匀随机路由修正生效**：0.1.7 首次构建（`671588d`）在 17:53 已热重载上线，但其调度取号仍是「轮转游标 + 随机偏移取模」的带偏置版本；`e9dd5d1` 把 `schedulerPickIndex` 改为每次独立 `rand.Intn(n)` 严格 1/n 均匀随机、`failoverCandidates` 保留首选置首并打散备选，但同版本 `overwritten=true` 的 `plugin-store install` 宿主只覆盖落盘文件、不重新 `dlopen`，18:13 重建的 0.1.7 构建从未被进程加载。本版以新版本号 0.1.8 交付，使严格均匀随机修正真正生效。
+
+### 涉及文件
+
+- 修改：`loomy/VERSION`、`loomy/config.go`、`loomy/panel.html`、`loomy/CHANGELOG.md`
+
+### 验证
+
+- `python scripts/cgo-shim-build.py loomy`：go build / vet / test 全绿
+- `code_rules_gate.py --root . --diff-only`：PASS；`scan_test_pollution.py --diff-only`：POLLUTION: PASS
+- 生产 install 后以 `docker logs cli-proxy-api | grep "hot reloaded"` 确认 `active_version=0.1.8`，并核对落盘 `.so` sha256 与 release zip 内 `.so` 一致
+
 ## 0.1.7 (2026-12-21)
 
 ### 新增
