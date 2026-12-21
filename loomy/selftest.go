@@ -85,7 +85,7 @@ func handleSelfTest(body []byte) map[string]any {
 		Model  string `json:"model"`
 	}
 	_ = json.Unmarshal(body, &payload)
-	model := strings.TrimSpace(payload.Model)
+	model := stripModelPrefix(payload.Model)
 	if model == "" {
 		model = selfTestDefaultModel
 	}

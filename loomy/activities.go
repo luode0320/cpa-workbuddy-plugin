@@ -271,11 +271,19 @@ func loadActivity(rec accountRecord, force bool) activityRow {
 
 // activityOverview 汇总账号池的活动状态。
 //
+// 非强制模式下优先返回已落盘快照，不触发任何上游调用；快照缺失或
+// 强制模式才回源，并在回源后把结果写入 sidecar 供下次直接读取。
+//
 // [参数] force 是否强制回源。
 // [返回] activityOverviewView 活动概览。
-// 最近修改时间：2026-12-21 06:10:00；改动原因：活动概览读取前按需刷新账号池。
+// 最近修改时间：2026-12-21 07:10:00；改动原因：活动概览接入落盘快照。
 func activityOverview(force bool) activityOverviewView {
 	ensurePool()
+	if !force {
+		if snap := currentPanelSnapshot(); snap.Activities != nil {
+			return *snap.Activities
+		}
+	}
 	records := pool.snapshot()
 	out := activityOverviewView{
 		Items: make([]activityRow, 0, len(records)),
@@ -294,6 +302,7 @@ func activityOverview(force bool) activityOverviewView {
 		checkinMu.Unlock()
 		out.Items = append(out.Items, row)
 	}
+	recordPanelSnapshot(nil, &out)
 	return out
 }
 

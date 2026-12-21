@@ -87,6 +87,17 @@ button.danger{background:var(--err-soft);color:var(--err);border:1px solid var(-
 .toast .t{font-weight:600;margin-bottom:3px}
 .toast .d{color:var(--mut);font-size:12px;line-height:1.45}
 .loading{color:var(--mut);text-align:center;padding:40px}
+.model-list{display:flex;flex-direction:column;gap:6px;max-height:280px;overflow:auto;border:1px dashed var(--border);border-radius:8px;padding:6px}
+.model-item{display:block;width:100%;text-align:left;background:var(--btn-sec);color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:9px 12px;font-size:13px;font-family:ui-monospace,monospace;cursor:pointer;word-break:break-all}
+.model-item:hover{background:var(--btn-sec-hover);border-color:var(--acc)}
+.model-item:disabled{opacity:.5;cursor:default}
+.import-result{margin-top:12px;border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:12px;max-height:160px;overflow:auto;display:none}
+.import-result.show{display:block}
+.import-result .r-hd{font-weight:600;margin-bottom:6px}
+.import-result .r-hd.ok{color:var(--ok)}.import-result .r-hd.err{color:var(--err)}
+.import-result .r-item{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-top:1px dashed var(--border)}
+.import-result .r-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.import-result .r-err{color:var(--err);flex:none;max-width:55%;text-align:right;word-break:break-all}
 .modal-mask{position:fixed;inset:0;background:var(--scrim);display:none;align-items:center;justify-content:center;z-index:9000;padding:16px;backdrop-filter:blur(2px)}
 .modal-mask.show{display:flex}
 .modal{background:var(--card);color:var(--fg);border:1px solid var(--border);border-radius:var(--radius-lg);width:min(560px,100%);max-height:min(90vh,640px);display:flex;flex-direction:column;box-shadow:var(--modal-shadow)}
@@ -149,16 +160,16 @@ footer{display:flex;justify-content:space-between;color:var(--mut);font-size:11p
 </div>
 
 <div id="app" class="hide">
-  <div class="sub">积分余额 · 每日签到（00/04/08/12/16/20）· 新手任务每账号一次</div>
+  <div class="sub">积分余额 · 每日签到（00/04/08/12/16/20）· 耗尽自动关</div>
   <div id="risk-banner" class="banner hide"><span class="dot bad"></span><span id="risk-text"></span><span style="flex:1"></span><button class="sec" id="risk-release">立即解除</button></div>
 
   <div class="bar">
     <button class="sec" id="import-open" title="导入账号凭证 JSON">导入账号</button>
-    <button class="sec" id="export-json">导出凭证</button>
-    <button class="sec" id="export-zip">导出 ZIP</button>
+    <button class="sec" id="export-json" title="导出全部账号凭证为单个 JSON 汇总文件，可直接再导入">导出凭证</button>
+    <button class="sec" id="export-zip" title="导出为 zip，每个账号一个独立 JSON 文件，便于按账号分发或迁移">导出 ZIP</button>
     <button class="sec" id="ci-all">全部签到</button>
     <button class="sec" id="tk-all">领取全部任务</button>
-    <button class="sec" id="acc-refresh">刷新积分</button>
+    <button class="sec" id="acc-refresh" title="回源刷新全部账号积分">刷新积分</button>
     <span class="sp"></span>
     <span class="toggle small" id="updated"></span>
   </div>
@@ -170,35 +181,7 @@ footer{display:flex;justify-content:space-between;color:var(--mut);font-size:11p
   </div>
 
   <div class="summary card hide" id="summaryBox"></div>
-  <div class="grid-hd small dim"><span>账号管理</span><span class="sp"></span><span>用量看板见上方汇总</span></div>
   <div id="acc-rows" class="grid"><div class="loading">加载中…</div></div>
-
-  <div class="panel">
-    <h3>每日签到</h3>
-    <div class="small dim">自动定时：每 4 小时槽位 00/04/08/12/16/20（北京时间）+ 5 分钟抖动；业务日 00:05 切日，当日已签不会重复给分。</div>
-    <div class="bar" style="margin-top:10px"><span id="ci-state"></span><span class="sp"></span><span class="small dim">签到结果见账号卡片状态</span></div>
-  </div>
-
-  <div class="panel">
-    <h3>新手任务 · 邀请码</h3>
-    <div class="small dim">新手任务每个账号只自动完成一次（上游 tasks_done 判重，失败下一槽位重试）；邀请码每个账号只能绑定一次。</div>
-    <div class="bar" style="margin-top:10px"><span id="tk-state"></span><span class="sp"></span><span class="small dim">任务进度见账号卡片</span></div>
-  </div>
-
-  <div class="panel" id="guard-panel">
-    <h3>积分护栏与风控</h3>
-    <div class="small dim" style="margin-bottom:10px">开启后账号今日积分降到底线时，付费模型在本地返回 429，不再扣永久积分；免费模型不受限。10 分钟内有 2 个以上账号被上游风控拒绝时，账号池暂停派发，避免一起被封。</div>
-    <div class="bar"><span id="risk-state"></span><span class="sp"></span><button class="sec" id="risk-release2">解除熔断</button></div>
-    <div class="bar"><span id="guard-state"></span><span class="sp"></span><button class="sec" id="guard-toggle">切换</button></div>
-    <div class="bar"><label class="sw"><input type="checkbox" id="prefer-daily"> 优先使用快到期积分</label></div>
-    <div class="inl small"><span class="dim">今日积分底线</span><input type="number" id="guard-floor" min="0" max="100000" step="50"><button class="sec" id="guard-save">保存</button></div>
-  </div>
-
-  <div class="panel">
-    <h3>客户端接入</h3>
-    <pre class="code" id="snippet"></pre>
-    <div class="bar" style="margin:10px 0 0"><button class="sec" id="copy-snippet">复制</button><span class="small dim">API key 用 CPA 的 access key（不是管理密钥）。</span></div>
-  </div>
 
   <footer><span>Loomy 账号池 · 本地控制台</span><span>凭据保留在你的 CPA 实例</span></footer>
 </div>
@@ -236,6 +219,23 @@ footer{display:flex;justify-content:space-between;color:var(--mut);font-size:11p
     <div class="modal-ft">
       <button type="button" class="sec" id="inviteCancel">取消</button>
       <button type="button" id="inviteOk">绑定</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="testModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="testModalTitle">
+    <div class="modal-hd">
+      <h2 id="testModalTitle">测试模型</h2>
+      <button type="button" class="modal-x" id="testClose" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-bd">
+      <p class="hint" id="testModalHint">选择要测试的模型</p>
+      <div class="model-list" id="testModelList"><div class="loading">加载模型中…</div></div>
+      <div class="import-result" id="testResult"></div>
+    </div>
+    <div class="modal-ft">
+      <button type="button" class="sec" id="testCancel">关闭</button>
     </div>
   </div>
 </div>
@@ -428,27 +428,23 @@ function progressHTML(c, a){
 function card(a){
   const c = creditOf(a);
   const act = activityFor(a.auth_id);
-  // acc-card 类名保留给既有面板回归断言（卡片流样式与 workbuddy 对齐）。
   const ci = act && act.checkin ? act.checkin : {};
   const checked = !!(ci.ok || ci.already);
   const ciClass = checked ? 'done' : '';
   const ciText = checked ? '已签到' : '签到';
   const ciDisabled = checked ? ' disabled="disabled"' : '';
-  const tkDone = act && act.tasks_done ? Object.keys(act.tasks_done).length : 0;
-  const tkTotal = (state.activities && state.activities.tasks ? state.activities.tasks.length : 8) || 8;
-  const days = a.days_left == null ? '—' : (a.days_left < 0 ? '已过期' : a.days_left.toFixed(1) + ' 天');
   const id = esc(a.auth_id);
-  return '<div class="acc-card" data-auth="' + id + '" data-filter="' + (isAccountUnavailable(a) ? 'unavailable' : 'available') + '">' +
-    '<h2>' + esc(a.account) + accountBadge(a) + '</h2>' +
+  return '<div class="card" data-auth="' + id + '" data-filter="' + (isAccountUnavailable(a) ? 'unavailable' : 'available') + '">' +
+    '<h2>' + esc(a.account) + '<span style="display:flex;gap:6px;align-items:center">' + accountBadge(a) + '</span></h2>' +
     '<div class="uid" title="' + id + '">' + id + '</div>' +
+    (a.expires_at ? '<div class="uid">授权到期 ' + esc(fmtCST(a.expires_at)) + '</div>' : '') +
     progressHTML(c, act) +
-    '<div class="row"><span class="k">会话剩余</span><span class="v">' + esc(days) + '</span></div>' +
-    '<div class="row"><span class="k">新手任务</span><span class="v">' + tkDone + ' / ' + tkTotal + '</span></div>' +
     '<div class="actions">' +
+      '<button class="sec" data-act="refresh" data-i="' + id + '" title="刷新积分">刷新</button>' +
       '<button class="' + (ciClass || 'sec') + '" data-act="checkin" data-i="' + id + '"' + ciDisabled + '>' + ciText + '</button>' +
       '<button class="sec" data-act="tasks" data-i="' + id + '">领任务</button>' +
       '<button class="sec" data-act="invite" data-i="' + id + '">填邀请码</button>' +
-      '<button class="sec" data-act="test" data-i="' + id + '">测试</button>' +
+      '<button class="sec" data-act="test" data-i="' + id + '" title="测试账号活跃并发送一次推理请求">测试</button>' +
     '</div>' +
   '</div>';
 }
@@ -464,7 +460,6 @@ function renderSummary(accounts){
     else { availableN++; avail += c.available; used += c.used; total += c.total; }
   });
   const pct = total > 0 ? Math.round(used / total * 100) : 0;
-  let barColor = 'var(--ok)'; if (pct > 60) barColor = 'var(--warn)'; if (pct > 85) barColor = 'var(--err)';
   box.classList.remove('hide');
   box.innerHTML = '<div class="summary-hd"><div class="summary-title">运行概览 · 用量汇总 · 全部账号</div>' +
     '<div class="summary-meta">' + all.length + ' 个账号 · 可用 ' + availableN + ' · 不可用 ' + unavailableN + '</div></div>' +
@@ -474,10 +469,7 @@ function renderSummary(accounts){
       '<div class="summary-item"><div class="k">已用(消耗)</div><div class="v">' + fmt(used) + '</div></div>' +
       '<div class="summary-item"><div class="k">额度池</div><div class="v">' + (total ? fmt(total) : '-') + '</div></div>' +
       '<div class="summary-item"><div class="k">消耗占比</div><div class="v ' + (pct > 85 ? 'err' : (pct > 60 ? 'warn' : 'ok')) + '">' + (total ? pct + '%' : '-') + '</div></div>' +
-    '</div>' +
-    '<div class="pb"><div class="pb-label"><span>消耗进度（已用/额度池）</span><span>' + (total ? pct + '%' : '-') + '</span></div>' +
-    '<div class="pb-track"><div class="pb-bar" style="width:' + (total ? pct : 0) + '%;background:' + barColor + '"></div></div>' +
-    '<div class="pb-meta">可用 ' + fmt(avail) + ' · 已用 ' + fmt(used) + ' · 池 ' + fmt(total) + '（签到加包会抬高池和可用，不等于没消耗）</div></div>';
+    '</div>';
 }
 function updateFilterCounts(accounts){
   const all = accounts || [];
@@ -507,33 +499,22 @@ function applyFilter(){
 }
 // showTab 保留名：单页卡片流没有标签页，切到「账号」等价于应用当前筛选。
 function showTab(){ applyFilter(); }
-function renderSnippet(accs){
-  const base = location.origin + '/v1';
-  const ex = accs.length ? 'loomy/<模型>' : 'loomy/<模型>';
-  const el = $('#snippet');
-  if (el) el.textContent = 'base_url: ' + base + '\napi_key:  <CPA access key>\nmodel:    ' + ex + '\n\ncurl ' + base + '/chat/completions \\\n  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \\\n  -d \'{"model":"' + ex + '","stream":true,"messages":[{"role":"user","content":"你好"}]}\'';
-}
-
+// loadData 只读后端落盘快照渲染，不触发任何上游调用（问题 5）。
 async function loadData(){
   if (state.busy) return;
   state.busy = true;
   const reloadBtn = $('#reload');
   if (reloadBtn) reloadBtn.disabled = true;
   try {
-    const [pts, accs, acts, us] = await Promise.all([
+    const [pts, accs, acts] = await Promise.all([
       api('GET', '/points'),
       api('GET', '/accounts'),
-      api('GET', '/activities'),
-      api('GET', '/usage')
+      api('GET', '/activities')
     ]);
     state.points = pts;
     state.accounts = (accs.items || []);
     state.activities = acts;
-    state.usage = us;
     renderAccounts();
-    renderSummary(state.accounts);
-    renderActivitiesSummary();
-    renderSnippet(state.accounts);
     updateUpdatedAt();
   } catch (e) {
     if (e.message !== 'unauthorized') toast('加载失败：' + e.message, 'bad');
@@ -549,19 +530,8 @@ async function loadAccounts(){
     state.accounts = (accs.items || []);
     state.activities = acts;
     renderAccounts();
-    renderActivitiesSummary();
     updateUpdatedAt();
   } catch (e) { if (e.message !== 'unauthorized') toast('加载失败：' + e.message, 'bad'); }
-}
-function renderActivitiesSummary(){
-  const d = state.activities || {};
-  const items = d.items || [];
-  const ci = items.filter(x => x.checkin && x.checkin.ok).length;
-  const tk = items.reduce((n, x) => n + (x.tasks_earned || 0), 0);
-  const ciEl = $('#ci-state');
-  if (ciEl) ciEl.innerHTML = '<span class="dot ok"></span>已签到 ' + ci + ' / ' + items.length;
-  const tkEl = $('#tk-state');
-  if (tkEl) tkEl.innerHTML = '<span class="dot ok"></span>已领 ' + fmt(tk) + ' 积分';
 }
 
 // ---- card actions ----
@@ -577,7 +547,13 @@ $('#acc-rows').onclick = e => {
     finally { busy(b, false); }
   };
   const act = b.dataset.act;
-  if (act === 'test') run(() => api('POST', '/selftest', { auth_id: a.auth_id }), '测试完成');
+  if (act === 'test') openTestModal(a);
+  else if (act === 'refresh') run(async () => {
+    const r = await api('GET', '/points?refresh=1');
+    state.points = r;
+    renderAccounts();
+    updateUpdatedAt();
+  }, '积分已刷新');
   else if (act === 'checkin') run(async () => {
     const r = await api('POST', '/checkin', { auth_id: a.auth_id });
     const it = r.items && r.items[0];
@@ -650,7 +626,7 @@ function download(name, url){
   }).catch(e => toast('导出失败：' + e.message, 'bad'));
 }
 $('#reload').onclick = () => { loadGuard(); loadData(); };
-$('#acc-refresh').onclick = () => loadAccounts();
+$('#acc-refresh').onclick = () => { loadAccounts(); };
 $('#filterBar').onclick = e => {
   const b = e.target.closest('.ftag');
   if (!b) return;
@@ -672,56 +648,86 @@ $('#tk-all').onclick = async e => {
   finally { busy(btn, false); }
 };
 
-// ---- guard / risk ----
+// ---- guard / risk（仅保留风控熔断横幅与解除入口）----
 function mmss(sec){ sec = Math.max(0, sec | 0); return Math.floor(sec / 60) + ' 分 ' + pad(sec % 60) + ' 秒'; }
 function renderGuard(g){
   state.guard = g; state.guardAt = Date.now();
   const banner = $('#risk-banner');
+  if (!banner) return;
   banner.classList.toggle('hide', !g.paused);
   if (g.paused) $('#risk-text').innerHTML = '<b>风控熔断中</b>：' + esc(g.pause_reason || '多个账号被上游拒绝') + '，剩余 <span id="risk-left">' + mmss(g.paused_left || 0) + '</span>';
-  const rs = $('#risk-state'); if (rs) rs.innerHTML = g.paused ? '<span class="dot bad"></span>熔断中' : '<span class="dot ok"></span>守护中';
-  const gs = $('#guard-state'); if (gs) gs.innerHTML = g.daily_only ? '<span class="dot ok"></span>只用每日额度（底线 ' + fmt(g.daily_floor) + '）' : '<span class="dot off"></span>未开启：每日池用完会扣永久积分';
-  const gt = $('#guard-toggle'); if (gt) gt.textContent = g.daily_only ? '关闭护栏' : '开启护栏';
-  const gf = $('#guard-floor'); if (gf && document.activeElement !== gf) gf.value = g.daily_floor || 0;
-  const pd = $('#prefer-daily'); if (pd) pd.checked = !!g.prefer_daily;
 }
 async function loadGuard(){ try { renderGuard(await api('POST', '/guard/settings', {})); } catch (e) {} }
 function releaseRisk(){ api('POST', '/risk/release', {}).then(() => { toast('已解除熔断', 'ok'); loadGuard(); }).catch(e => toast(e.message, 'bad')); }
 $('#risk-release').onclick = releaseRisk;
-$('#risk-release2').onclick = releaseRisk;
-$('#guard-toggle').onclick = async e => {
-  const btn = e.currentTarget;
-  busy(btn, true);
-  try { const on = !(state.guard && state.guard.daily_only); await api('POST', '/guard/settings', { daily_only: on }); toast(on ? '已开启积分护栏' : '已关闭积分护栏', 'ok'); await loadGuard(); }
-  catch (err) { toast(err.message, 'bad'); }
-  finally { busy(btn, false); }
+
+// ---- 测试弹窗：先选模型再测试（对齐 workbuddy 交互）----
+let pendingTestAuthId = "";
+function openTestModal(a){
+  pendingTestAuthId = a.auth_id;
+  const hint = $('#testModalHint');
+  if (hint) hint.innerHTML = '选择要测试的模型：<b>' + esc(a.account || a.auth_id) + '</b>';
+  const res = $('#testResult');
+  if (res) { res.classList.remove('show'); res.innerHTML = ''; }
+  const list = $('#testModelList');
+  if (list) list.innerHTML = '<div class="loading">加载模型中…</div>';
+  $('#testModal').classList.add('show');
+  loadTestModels(a.auth_id);
+}
+function closeTestModal(){
+  pendingTestAuthId = "";
+  $('#testModal').classList.remove('show');
+}
+async function loadTestModels(authId){
+  const list = $('#testModelList');
+  if (!list) return;
+  try {
+    const d = await api('GET', '/models?auth_id=' + encodeURIComponent(authId));
+    if (pendingTestAuthId !== authId) return;
+    if (d && d.error) { list.innerHTML = '<div class="hint" style="color:var(--err)">' + esc(d.error) + '</div>'; return; }
+    const models = (d && Array.isArray(d.models))
+      ? d.models.map(m => (m && typeof m === 'object') ? String(m.id || m.ID || m.name || '') : String(m || '')).map(s => s.trim()).filter(Boolean)
+      : [];
+    if (!models.length) { list.innerHTML = '<div class="hint">暂无可用模型</div>'; return; }
+    list.innerHTML = models.map(m => '<button type="button" class="model-item" data-model="' + esc(m) + '">' + esc(m) + '</button>').join('');
+  } catch (e) {
+    list.innerHTML = '<div class="hint" style="color:var(--err)">' + esc(e.message || String(e)) + '</div>';
+  }
+}
+async function runTestModel(btn){
+  const authId = pendingTestAuthId;
+  const model = btn && btn.dataset ? btn.dataset.model : '';
+  if (!authId || !model) return;
+  const list = $('#testModelList');
+  const buttons = list ? list.querySelectorAll('button.model-item') : [];
+  buttons.forEach(b => { b.disabled = true; });
+  const res = $('#testResult');
+  if (res) { res.className = 'import-result show'; res.innerHTML = '<div class="r-hd">测试中…</div>'; }
+  try {
+    const d = await api('POST', '/selftest', { auth_id: authId, model: model });
+    const item = (d && d.items && d.items[0]) || {};
+    const ok = !(d && d.error) && (d.pass > 0 || item.ok);
+    if (res) {
+      res.className = 'import-result show';
+      res.innerHTML = '<div class="r-hd ' + (ok ? 'ok' : 'err') + '">' + (ok ? '测试成功' : '测试失败') + '</div>' +
+        '<div class="r-item"><span class="r-name">' + esc(model) + '</span><span class="' + (ok ? '' : 'r-err') + '">' + esc(ok ? (item.reply || '活跃成功') : (d.error || item.error || '未知错误')) + '</span></div>';
+    }
+    if (ok) toast('测试成功', 'ok', item.ms ? (model + ' · ' + item.ms + 'ms') : model);
+    else toast('测试失败', 'bad', (d && d.error) || item.error || '未知错误');
+  } catch (e) {
+    if (res) { res.className = 'import-result show'; res.innerHTML = '<div class="r-hd err">测试失败</div><div class="r-item"><span class="r-name">' + esc(model) + '</span><span class="r-err">' + esc(e.message || String(e)) + '</span></div>'; }
+    toast('测试失败', 'bad', e.message || String(e));
+  } finally {
+    buttons.forEach(b => { b.disabled = false; });
+  }
+}
+$('#testModelList').onclick = e => {
+  const b = e.target.closest('button.model-item');
+  if (b) runTestModel(b);
 };
-$('#prefer-daily').onchange = async e => {
-  const on = e.target.checked;
-  e.target.disabled = true;
-  try { await api('POST', '/guard/settings', { prefer_daily: on }); toast(on ? '已开启：优先使用快到期积分' : '已关闭：优先使用快到期积分', 'ok'); await loadGuard(); }
-  catch (err) { e.target.checked = !on; toast(err.message, 'bad'); }
-  finally { e.target.disabled = false; }
-};
-$('#guard-save').onclick = async e => {
-  const btn = e.currentTarget;
-  busy(btn, true);
-  try { const v = Math.round(+$('#guard-floor').value); if (!(v >= 0 && v <= 100000)) throw new Error('请输入 0 到 100000'); await api('POST', '/guard/settings', { daily_floor: v }); toast('底线已设为 ' + v, 'ok'); await loadGuard(); }
-  catch (err) { toast(err.message, 'bad'); }
-  finally { busy(btn, false); }
-};
-$('#copy-snippet').onclick = () => {
-  const t = $('#snippet').textContent;
-  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('已复制', 'ok'), () => {
-    const ta = document.createElement('textarea');
-    ta.value = t;
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    ta.remove();
-    toast('已复制', 'ok');
-  });
-};
+$('#testClose').onclick = closeTestModal;
+$('#testCancel').onclick = closeTestModal;
+$('#testModal').onclick = e => { if (e.target === $('#testModal')) closeTestModal(); };
 
 // ---- boot ----
 function start(){

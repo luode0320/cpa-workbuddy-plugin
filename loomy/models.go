@@ -206,3 +206,34 @@ func handleModelsForAuth(raw []byte) ([]byte, error) {
 		Models:   toModelInfos(modelsForAuth(context.Background(), sa)),
 	})
 }
+
+// handleModelsForPanel 返回面板测试弹窗需要的账号级模型清单。
+//
+// 与宿主注册的 handleModelsForAuth 不同，这里接收面板传入的 auth_id，
+// 复用 modelsForAuth 的凭据级缓存与最宽缓存回落；auth_id 为空或账号
+// 级发现失败时回落到 staticCatalog，保证测试弹窗仍有可选项。
+//
+// [参数] authID 账号文件名（可带或不带 .json）。
+// [返回] map[string]any 回包对象，models 为带路由前缀的模型 id 列表。
+// 最近修改时间：2026-12-21 07:10:00；改动原因：新增面板测试弹窗模型清单接口。
+func handleModelsForPanel(authID string) map[string]any {
+	ensurePool()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var list []gatewayModel
+	if rec := pool.find(strings.TrimSpace(authID)); rec != nil {
+		list = modelsForAuth(ctx, rec.Auth)
+	}
+	if len(list) == 0 {
+		list = staticCatalog(ctx)
+	}
+	models := make([]string, 0, len(list))
+	for _, m := range list {
+		full := modelID(m.ID)
+		if full == "" || modelExcluded(full) {
+			continue
+		}
+		models = append(models, full)
+	}
+	return map[string]any{"models": models, "count": len(models)}
+}

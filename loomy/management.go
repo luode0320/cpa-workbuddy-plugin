@@ -29,6 +29,7 @@ func managementRegistration() pluginapi.ManagementRegistrationResponse {
 			{Method: http.MethodPost, Path: base + "/import", Description: "从导出的 JSON 导入账号。"},
 			{Method: http.MethodPost, Path: base + "/guard/settings", Description: "读写护栏开关（daily_only / prefer_daily / daily_floor）。"},
 			{Method: http.MethodPost, Path: base + "/risk/release", Description: "解除风控熔断。"},
+			{Method: http.MethodGet, Path: base + "/models", Description: "按账号拉取可用模型清单（?auth_id= 指定账号）。"},
 			{Method: http.MethodPost, Path: base + "/selftest", Description: "一键自测：对指定或全部账号发流式探活。"},
 			{Method: http.MethodPost, Path: base + "/ping", Description: "探活单个会话，首个输出帧即返回。"},
 		},
@@ -97,6 +98,8 @@ func handleManagement(raw []byte) ([]byte, error) {
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleGuardSettingsRequest(req.Body)))
 	case req.Method == http.MethodPost && path == base+"/risk/release":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleRiskReleaseRequest(req.Body)))
+	case req.Method == http.MethodGet && path == base+"/models":
+		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleModelsForPanel(req.Query.Get("auth_id"))))
 	case req.Method == http.MethodPost && path == base+"/selftest":
 		return okEnvelope(mgmtJSONResponse(http.StatusOK, handleSelfTest(req.Body)))
 	case req.Method == http.MethodPost && path == base+"/ping":

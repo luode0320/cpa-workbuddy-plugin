@@ -72,11 +72,19 @@ type pointsInfo struct {
 
 // overview 返回所有账号的积分概览与总积分。
 //
+// 非强制模式下优先返回已落盘快照，不触发任何上游调用；快照缺失或
+// 强制模式才回源，并在回源成功后把结果写入 sidecar 供下次直接读取。
+//
 // [参数] force 是否强制回源。
 // [返回] pointsOverview 概览结果。
-// 最近修改时间：2026-12-21 06:10:00；改动原因：积分概览读取前按需刷新账号池。
+// 最近修改时间：2026-12-21 07:10:00；改动原因：积分概览接入落盘快照。
 func overview(force bool) pointsOverview {
 	ensurePool()
+	if !force {
+		if snap := currentPanelSnapshot(); snap.Points != nil {
+			return *snap.Points
+		}
+	}
 	records := pool.snapshot()
 	out := pointsOverview{Accounts: make([]pointsAccountRow, 0, len(records))}
 	for _, rec := range records {
@@ -97,6 +105,7 @@ func overview(force bool) pointsOverview {
 		out.Accounts = append(out.Accounts, row)
 	}
 	out.At = nowRFC3339()
+	recordPanelSnapshot(&out, nil)
 	return out
 }
 

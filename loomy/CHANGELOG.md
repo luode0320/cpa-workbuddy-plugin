@@ -1,3 +1,28 @@
+## 0.1.6 (2026-12-21)
+
+### 新增
+
+- **面板数据落盘快照（sidecar）**：新增 `loomy/panel_snapshot.go`，把积分概览与活动概览写入 `<CLIProxyAPI root>/data/loomy-panel-snapshot.json`（版本 1，原子重命名替换）；面板进入页面时 `/points` 与 `/activities`（非强制模式）优先返回快照，不触发任何上游调用，只有 `refresh=1` 才回源并在成功后更新快照。
+- **面板测试选模型弹窗**：新增 `GET /v0/management/plugins/loomy-provider/models?auth_id=...`（`loomy/models.go` 的 `handleModelsForPanel`），按账号拉取可用模型并回落 `staticCatalog`；`loomy/panel.html` 的账号卡片「测试」改为先选模型再调 `POST /selftest`（带 `model`）。
+- **面板精简与卡片「刷新」按钮**：删除签到说明、新手任务·邀请码、积分护栏与风控、客户端接入、消耗进度条与同步刷新等区块，保留汇总、筛选标签、账号卡片（刷新 / 签到 / 领任务 / 填邀请码 / 测试）与顶部操作栏。
+
+### 修复
+
+- **冷却短路**：首选账号处于冷却时跳过并把冷却原因回传调用方；全池冷却时本地直接返回 429 信封（`all_accounts_cooling` / `account_cooling`），流式路径补 `streamCooldownBlock` 与换号记账。
+- **自测/探活模型前缀**：`handleSelfTest` 与 `handlePingRequest` 接收面板传来的带 `loomy/` 路由前缀的完整模型 id 时，先 `stripModelPrefix` 再发给上游；响应 `model` 仍回显带前缀的展示 id。
+
+### 涉及文件
+
+- 新增：`loomy/panel_snapshot.go`
+- 修改：`loomy/activities.go`、`loomy/active_ping.go`、`loomy/management.go`、`loomy/models.go`、`loomy/panel.html`、`loomy/points.go`、`loomy/selftest.go`、`loomy/config.go`、`loomy/VERSION`
+- 测试：`test/loomy/loomy_test.go`、`test/loomy/loomy_short_test.go`
+
+### 验证
+
+- `python scripts/cgo-shim-build.py loomy`：go build / vet / test 全绿（哨兵 `t.Fatal` 证实新断言真实执行）
+- `code_rules_gate.py --root . --diff-only`：全 PASS；`scan_test_pollution.py --diff-only`：POLLUTION: PASS
+- panel.html 两个内联脚本 node `new Function()` 语法校验通过
+
 ## 0.1.5 (2026-12-21)
 
 ### 新增

@@ -1419,40 +1419,60 @@ func marshalManagementRequest(t *testing.T, method, path string, body []byte) []
 	return raw
 }
 
-// TestPanelNineSectionsAndScriptSyntax 验证面板包含九项可操作要点且脚本语法可用。
+// TestPanelCardFlowAndTestModal 验证面板是 workbuddy 风格卡片流且测试走选模型弹窗。
 //
-// 判据：panel.html 内联脚本可被 node --check 通过（由外部校验），
-// 页面必须包含九项要点：概览、账号、签到、新手任务、邀请码、用量、
-// 导入导出、积分护栏、风控熔断；且每项都有对应接口路径。
-// 最近修改时间：2026-12-21 02:40:00；新增 TASK-13 面板要点测试
-func TestPanelNineSectionsAndScriptSyntax(t *testing.T) {
+// 2026-12-21 用户裁定：面板与 workbuddy 对齐，删掉截图里的多余区块
+// （每日签到说明、新手任务·邀请码、积分护栏与风控、客户端接入、
+// 「消耗进度（已用/额度池）」条与「同步刷新」细节），只保留汇总、
+// 筛选标签、账号卡片与顶部操作栏；账号「测试」改为先选模型再测。
+// 最近修改时间：2026-12-21 07:10:00；改动原因：适配面板精简与选模型测试。
+func TestPanelCardFlowAndTestModal(t *testing.T) {
 	html := string(panelHTML)
 	required := []string{
 		"运行概览",
-		"账号管理",
-		"每日签到",
-		"新手任务",
-		"邀请码",
-		"用量看板",
+		"全部 <span",
+		"可用 <span",
 		"导入账号",
-		"积分护栏",
-		"风控熔断",
+		"导出凭证",
+		"导出 ZIP",
+		"全部签到",
+		"领取全部任务",
+		"刷新积分",
+		"class=\"card\"",
+		"id=\"testModal\"",
+		"id=\"testModelList\"",
 	}
 	for _, key := range required {
 		if !strings.Contains(html, key) {
 			t.Fatalf("panel.html missing required section %q", key)
 		}
 	}
+	// 截图里的多余区块必须已删除。
+	removed := []string{
+		"积分护栏与风控",
+		"客户端接入",
+		"消耗进度（已用/额度池）",
+		"新手任务 · 邀请码",
+		"id=\"guard-panel\"",
+		"id=\"snippet\"",
+		"id=\"guard-toggle\"",
+	}
+	for _, key := range removed {
+		if strings.Contains(html, key) {
+			t.Fatalf("panel.html still contains removed section %q", key)
+		}
+	}
 	paths := []string{
 		"/accounts",
 		"/points",
-		"/usage",
 		"/activities",
 		"/checkin",
 		"/tasks/claim",
 		"/invite/bind",
 		"/export",
 		"/import",
+		"/selftest",
+		"/models?auth_id=",
 		"/guard/settings",
 		"/risk/release",
 	}
@@ -1476,14 +1496,20 @@ func TestPanelNineSectionsAndScriptSyntax(t *testing.T) {
 	if !strings.Contains(script, "function api(") || !strings.Contains(script, "function showTab(") {
 		t.Fatal("panel.html script missing core api/showTab helpers")
 	}
-	// 0.1.5：账号卡片直接带签到 / 领任务 / 填邀请码 / 测试四个按钮（对齐 workbuddy 卡片）。
-	for _, act := range []string{"checkin", "tasks", "invite", "test"} {
+	// 账号卡片带签到 / 领任务 / 填邀请码 / 测试 / 刷新五个按钮。
+	for _, act := range []string{"checkin", "tasks", "invite", "test", "refresh"} {
 		if !strings.Contains(script, "data-act=\""+act+"\"") {
 			t.Fatalf("panel.html missing account card action %q", act)
 		}
 	}
-	if !strings.Contains(html, "id=\"acc-rows\"") || !strings.Contains(html, "class=\"acc-card\"") {
-		t.Fatal("panel.html accounts must render as cards (#acc-rows grid + .acc-card)")
+	if !strings.Contains(script, "function openTestModal(") || !strings.Contains(script, "function runTestModel(") {
+		t.Fatal("panel.html test button must open model picker modal like workbuddy")
+	}
+	if !strings.Contains(script, "api('POST', '/selftest', { auth_id: authId, model: model })") {
+		t.Fatal("panel.html selftest must send picked model")
+	}
+	if !strings.Contains(html, "id=\"acc-rows\"") {
+		t.Fatal("panel.html accounts must render in #acc-rows grid")
 	}
 	if !strings.Contains(html, "data-theme=white") || !strings.Contains(html, "data-theme=dark") {
 		t.Fatal("panel.html must define white/dark theme tokens like workbuddy")
@@ -1572,9 +1598,6 @@ func TestSelfTestDoneAndBusinessError(t *testing.T) {
 // 最近修改时间：2026-12-21 02:40:00；新增 TASK-14 管理路由测试
 func TestSelfTestHandlerAndPingRoute(t *testing.T) {
 	prevProbe := selfTestProbe
-	selfTestProbe = func(ctx context.Context, session, model string) pingOutcome {
-		return pingOutcome{OK: true, Status: 200, MS: 12, Reply: "OK"}
-	}
 	defer func() { selfTestProbe = prevProbe }()
 
 	prev := pool.snapshot()
@@ -1584,9 +1607,30 @@ func TestSelfTestHandlerAndPingRoute(t *testing.T) {
 	})
 	defer pool.replace(prev)
 
-	out := handleSelfTest([]byte("{}"))
-	if out["pass"] != 1 || out["fail"] != 0 || out["skipped"] != 1 {
-		t.Fatalf("handleSelfTest summary = %+v; want pass 1 fail 0 skipped 1", out)
+	// 面板选模型后传的是带 loomy/ 路由前缀的完整 id，上游只认裸模型名。
+	var probedModels []string
+	selfTestProbe = func(ctx context.Context, session, model string) pingOutcome {
+		probedModels = append(probedModels, model)
+		return pingOutcome{OK: true, Status: 200, MS: 12, Reply: "OK"}
+	}
+	out := handleSelfTest([]byte(`{"auth_id":"a.json","model":"loomy/spark-x2.6"}`))
+	if out["pass"] != 1 || out["fail"] != 0 || out["skipped"] != 0 {
+		t.Fatalf("handleSelfTest summary = %+v; want pass 1 fail 0 skipped 0 for single auth_id", out)
+	}
+	all := handleSelfTest([]byte("{}"))
+	if all["pass"] != 1 || all["fail"] != 0 || all["skipped"] != 1 {
+		t.Fatalf("handleSelfTest all summary = %+v; want pass 1 fail 0 skipped 1", all)
+	}
+	if len(probedModels) == 0 {
+		t.Fatal("selftest did not invoke probe")
+	}
+	if out["model"] != "loomy/spark-x2.6" {
+		t.Fatalf("selftest response model = %v; want prefixed display id", out["model"])
+	}
+	for _, got := range probedModels {
+		if got != "spark-x2.6" {
+			t.Fatalf("selftest upstream model = %q; want stripped spark-x2.6", got)
+		}
 	}
 
 	ping := handlePingRequest([]byte("{}"))
