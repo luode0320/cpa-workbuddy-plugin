@@ -11,36 +11,27 @@ import (
 )
 
 var (
-	// schedulerIndex 是候选集内轮转取号的游标。
-	schedulerIndex int
-	// schedulerMu 保护 schedulerIndex。
-	schedulerMu sync.Mutex
-	// schedulerRand 是路由打散用的随机源；每次取号都从随机源取偏移，
-	// 避免并发请求和重试撞在同一个账号上。
+	// schedulerRand 是路由均匀随机取号的随机源。
 	schedulerRand = rand.New(rand.NewSource(time.Now().UnixNano()))
 	// schedulerRandMu 保护 schedulerRand（math/rand 非并发安全）。
 	schedulerRandMu sync.Mutex
 )
 
-// schedulerPickIndex 在候选集内取一个打散后的下标。
+// schedulerPickIndex 在候选集内取一个随机下标。
 //
-// 取「轮转游标 + 随机偏移」再取模：即保证长期每个候选被选中的次数均等，
-// 又让相邻请求不落在同一条固定顺序上；候选只有一个时恒返回 0。
+// 每次调用独立均匀地从 [0, n) 取样：任意账号被选中的概率都是 1/n，
+// 长期频次趋于均等，且相邻请求不落在同一条固定顺序上；候选只有一个时恒返回 0。
 //
 // [参数] n 候选数量。
 // [返回] int 候选下标，范围 [0, n)。
-// 最近修改时间：2026-12-21 17:45:00；改动原因：路由改为随机打散分配，均匀覆盖全部账号。
+// 最近修改时间：2026-12-21 17:55:00；改动原因：改为直接均匀随机取号，保证严格平均分配。
 func schedulerPickIndex(n int) int {
 	if n <= 1 {
 		return 0
 	}
 	schedulerRandMu.Lock()
-	offset := schedulerRand.Intn(n)
+	idx := schedulerRand.Intn(n)
 	schedulerRandMu.Unlock()
-	schedulerMu.Lock()
-	idx := (schedulerIndex + offset) % n
-	schedulerIndex++
-	schedulerMu.Unlock()
 	return idx
 }
 

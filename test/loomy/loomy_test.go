@@ -922,13 +922,13 @@ func TestFailoverDoesNotRotateOn400(t *testing.T) {
 	}
 }
 
-// TestFailoverCandidatesRandomized 验证换号候选按随机顺序打散且不丢账号。
+// TestFailoverCandidatesRandomized 验证换号候选首选置首、备选随机打散且不丢账号。
 //
-// 判据：候选集合必须包含全部未冷却账号（首选账号也参与），多次调用至少出现
-// 两种不同顺序，证明顺序不是固定池序；冷却中的账号仍被剔除。
-// 最近修改时间：2026-12-21 17:45:00；改动原因：新增随机路由打散回归测试。
+// 判据：候选集合必须包含全部未冷却账号；宿主指定的首选账号恒排第一位；
+// 备选账号在多次调用中出现的顺序不是固定顺序；冷却中的账号仍被剔除。
+// 最近修改时间：2026-12-21 17:55:00；改动原因：备选随机打散且保留首选置首语义。
 func TestFailoverCandidatesRandomized(t *testing.T) {
-	names := []string{"loomy-r1.json", "loomy-r2.json", "loomy-r3.json"}
+	names := []string{"loomy-r1.json", "loomy-r2.json", "loomy-r3.json", "loomy-r4.json"}
 	records := make([]accountRecord, 0, len(names))
 	for i, name := range names {
 		records = append(records, accountRecord{Name: name, Auth: &StoredAuth{Type: providerName, Session: "sess-r" + string(rune('1'+i))}})
@@ -938,33 +938,30 @@ func TestFailoverCandidatesRandomized(t *testing.T) {
 	pool.replace(records)
 	defer pool.replace(nil)
 
-	cooling := "loomy-r3.json"
+	cooling := "loomy-r4.json"
 	if !recordFailureScoped(cooling, "model-r", failureScopeAuth) {
 		t.Fatal("recordFailureScoped = false; want true")
 	}
 
-	firstOrder := ""
 	orders := map[string]int{}
-	for i := 0; i < 40; i++ {
+	for i := 0; i < 60; i++ {
 		got := failoverCandidates("loomy-r1.json", "model-r")
-		if len(got) != 2 {
-			t.Fatalf("candidates len = %d; want 2 (cooling excluded)", len(got))
+		if len(got) != 3 {
+			t.Fatalf("candidates len = %d; want 3 (cooling excluded)", len(got))
+		}
+		if got[0].Name != "loomy-r1.json" {
+			t.Fatalf("candidates[0] = %q; want preferred loomy-r1.json first", got[0].Name)
 		}
 		for _, rec := range got {
 			if rec.Name == cooling {
 				t.Fatalf("cooling account %q must be excluded", cooling)
 			}
 		}
-		key := got[0].Name + "|" + got[1].Name
-		if firstOrder == "" {
-			firstOrder = key
-		}
-		orders[key]++
+		orders[got[1].Name+"|"+got[2].Name]++
 	}
 	if len(orders) < 2 {
-		t.Fatalf("candidate order never changed across 40 picks (orders=%v); want randomized order", orders)
+		t.Fatalf("backup candidate order never changed across 60 picks (orders=%v); want randomized order", orders)
 	}
-	_ = firstOrder
 }
 
 // TestFailureClassification 验证失败分类与换号判据。

@@ -14,7 +14,7 @@ import (
 var (
 	// schedulerStop 是调度循环的停止信号，非 nil 表示调度器已启动（幂等标记）。
 	schedulerStop chan struct{}
-	// schedulerStopMu 保护 schedulerStop，与 scheduler.go 的 schedulerMu 分开。
+	// schedulerStopMu 保护 schedulerStop，与 scheduler.go 的 schedulerRandMu 分开。
 	schedulerStopMu sync.Mutex
 	// schedulerRunFn 是单轮 tick 的执行体，测试注入桩以验证幂等与失败不入库。
 	schedulerRunFn = runScheduledCheckin

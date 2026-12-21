@@ -4,7 +4,7 @@
 
 - **停用账号也可测试**：`loomy/selftest.go` 的 `runSelfTest` 删除 `rec.Disabled` 跳过分支，停用只影响调度与定时任务；用户点「测试」即对停用账号发起真实探测，结果按 `pass`/`fail` 计数，不再记 `skipped`。
 - **测试耗时展示**：`loomy/panel.html` 新增 `costText(ms)`（`>=1000` 显示 `x.xx s`，否则 `Nms`），`runTestModel` 结果头与成功/失败 toast 统一展示「耗时 <cost>」。
-- **路由随机打散均匀分配**：`loomy/scheduler.go` 新增 `schedulerPickIndex`（轮转游标 + 随机偏移取模，长期每个候选被选次数均等、相邻请求不落固定顺序）；`loomy/failover.go` 的 `failoverCandidates` 候选改为随机洗牌，换号起点不再固定压在同一条备选上。
+- **路由随机打散均匀分配**：`loomy/scheduler.go` 新增 `schedulerPickIndex`（每次在候选集内均匀随机取号，每账号被选概率 1/n）；`loomy/failover.go` 的 `failoverCandidates` 保留宿主首选账号置首，其余备选随机打散，换号起点不再固定压在同一条备选上。
 
 ### 修复
 

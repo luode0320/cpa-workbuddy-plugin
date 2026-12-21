@@ -43,13 +43,10 @@ func decodeSchedulerPick(t *testing.T, raw []byte) pluginapi.SchedulerPickRespon
 // TestSchedulerPickSelectsEligibleCandidate 验证 scheduler.pick 只在合格候选内取号。
 //
 // 判据：其他 provider、disabled 状态、冷却中的候选都被跳过；命中本 provider
-// 可用候选时返回 Handled:true 且 AuthID 逐字等于宿主候选 ID；连续调用轮转。
-// 最近修改时间：2026-12-21 06:30:00；改动原因：新增 scheduler.pick 选号回归。
+// 可用候选时返回 Handled:true 且 AuthID 逐字等于宿主候选 ID；随机取号时两个
+// 合格候选都会被选到。
+// 最近修改时间：2026-12-21 17:55:00；改动原因：调度改为均匀随机取号，调整断言。
 func TestSchedulerPickSelectsEligibleCandidate(t *testing.T) {
-	prevIdx := schedulerIndex
-	schedulerIndex = 0
-	defer func() { schedulerIndex = prevIdx }()
-
 	coolingID := "loomy-cool.json"
 	clearFailures(coolingID)
 	defer clearFailures(coolingID)
