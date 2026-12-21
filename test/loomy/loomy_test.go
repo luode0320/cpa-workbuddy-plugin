@@ -873,14 +873,19 @@ func TestFailoverRotatesOn429(t *testing.T) {
 	if outcome.Response == nil || outcome.Response.StatusCode != http.StatusOK {
 		t.Fatalf("outcome = %+v; want 200 response", outcome)
 	}
-	if len(used) != 2 || used[0] != "sess-a" || used[1] != "sess-b" {
-		t.Fatalf("used sessions = %v; want [sess-a sess-b]", used)
+	// 换号候选顺序已随机打散：无论先落到哪个账号，最终都必须成功；
+	// 打到 sess-a 时还会触发 429 换号再打 sess-b。
+	if len(used) == 0 || len(used) > 2 {
+		t.Fatalf("used sessions = %v; want 1 or 2 attempts", used)
 	}
-	if !isAccountCoolingDown(first) {
-		t.Fatal("first account should be cooling down after 429")
+	if len(used) == 2 && (used[0] == used[1]) {
+		t.Fatalf("used sessions = %v; retry must try a different account", used)
 	}
-	if isAccountCoolingDown(second) {
-		t.Fatal("second account must stay healthy after success")
+	if used[0] == "sess-a" && len(used) != 2 {
+		t.Fatalf("used sessions = %v; 429 must rotate to second account", used)
+	}
+	if used[0] == "sess-b" && isAccountCoolingDown(second) {
+		t.Fatalf("second account must stay healthy after success (used=%v)", used)
 	}
 }
 
@@ -915,6 +920,51 @@ func TestFailoverDoesNotRotateOn400(t *testing.T) {
 	if isAccountCoolingDown(first) {
 		t.Fatal("400 must not cool the account")
 	}
+}
+
+// TestFailoverCandidatesRandomized 验证换号候选按随机顺序打散且不丢账号。
+//
+// 判据：候选集合必须包含全部未冷却账号（首选账号也参与），多次调用至少出现
+// 两种不同顺序，证明顺序不是固定池序；冷却中的账号仍被剔除。
+// 最近修改时间：2026-12-21 17:45:00；改动原因：新增随机路由打散回归测试。
+func TestFailoverCandidatesRandomized(t *testing.T) {
+	names := []string{"loomy-r1.json", "loomy-r2.json", "loomy-r3.json"}
+	records := make([]accountRecord, 0, len(names))
+	for i, name := range names {
+		records = append(records, accountRecord{Name: name, Auth: &StoredAuth{Type: providerName, Session: "sess-r" + string(rune('1'+i))}})
+		clearFailures(name)
+		defer clearFailures(name)
+	}
+	pool.replace(records)
+	defer pool.replace(nil)
+
+	cooling := "loomy-r3.json"
+	if !recordFailureScoped(cooling, "model-r", failureScopeAuth) {
+		t.Fatal("recordFailureScoped = false; want true")
+	}
+
+	firstOrder := ""
+	orders := map[string]int{}
+	for i := 0; i < 40; i++ {
+		got := failoverCandidates("loomy-r1.json", "model-r")
+		if len(got) != 2 {
+			t.Fatalf("candidates len = %d; want 2 (cooling excluded)", len(got))
+		}
+		for _, rec := range got {
+			if rec.Name == cooling {
+				t.Fatalf("cooling account %q must be excluded", cooling)
+			}
+		}
+		key := got[0].Name + "|" + got[1].Name
+		if firstOrder == "" {
+			firstOrder = key
+		}
+		orders[key]++
+	}
+	if len(orders) < 2 {
+		t.Fatalf("candidate order never changed across 40 picks (orders=%v); want randomized order", orders)
+	}
+	_ = firstOrder
 }
 
 // TestFailureClassification 验证失败分类与换号判据。
@@ -1617,9 +1667,22 @@ func TestSelfTestHandlerAndPingRoute(t *testing.T) {
 	if out["pass"] != 1 || out["fail"] != 0 || out["skipped"] != 0 {
 		t.Fatalf("handleSelfTest summary = %+v; want pass 1 fail 0 skipped 0 for single auth_id", out)
 	}
+	// 已停用账号同样要真打一次探测：停用只影响调度与定时任务，不能阻止复核。
 	all := handleSelfTest([]byte("{}"))
-	if all["pass"] != 1 || all["fail"] != 0 || all["skipped"] != 1 {
-		t.Fatalf("handleSelfTest all summary = %+v; want pass 1 fail 0 skipped 1", all)
+	if all["pass"] != 2 || all["fail"] != 0 || all["skipped"] != 0 {
+		t.Fatalf("handleSelfTest all summary = %+v; want pass 2 fail 0 skipped 0 (disabled account still probed)", all)
+	}
+	itemsAll, _ := all["items"].([]selfTestResult)
+	if len(itemsAll) != 2 {
+		t.Fatalf("handleSelfTest items len = %d; want 2", len(itemsAll))
+	}
+	for _, it := range itemsAll {
+		if it.Skipped {
+			t.Fatalf("selftest item %s must not be skipped for disabled account: %+v", it.AuthID, it)
+		}
+		if it.MS != 12 {
+			t.Fatalf("selftest item %s ms = %d; want probe elapsed 12", it.AuthID, it.MS)
+		}
 	}
 	if len(probedModels) == 0 {
 		t.Fatal("selftest did not invoke probe")

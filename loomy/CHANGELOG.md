@@ -1,3 +1,26 @@
+## 0.1.7 (2026-12-21)
+
+### 新增
+
+- **停用账号也可测试**：`loomy/selftest.go` 的 `runSelfTest` 删除 `rec.Disabled` 跳过分支，停用只影响调度与定时任务；用户点「测试」即对停用账号发起真实探测，结果按 `pass`/`fail` 计数，不再记 `skipped`。
+- **测试耗时展示**：`loomy/panel.html` 新增 `costText(ms)`（`>=1000` 显示 `x.xx s`，否则 `Nms`），`runTestModel` 结果头与成功/失败 toast 统一展示「耗时 <cost>」。
+- **路由随机打散均匀分配**：`loomy/scheduler.go` 新增 `schedulerPickIndex`（轮转游标 + 随机偏移取模，长期每个候选被选次数均等、相邻请求不落固定顺序）；`loomy/failover.go` 的 `failoverCandidates` 候选改为随机洗牌，换号起点不再固定压在同一条备选上。
+
+### 修复
+
+- **面板版本号滞后**：`loomy/panel.html` 底部版本显示由 `v0.1.5` 改为与 `VERSION` / `pluginVersion` 对齐。
+
+### 涉及文件
+
+- 修改：`loomy/selftest.go`、`loomy/panel.html`、`loomy/scheduler.go`、`loomy/failover.go`、`loomy/config.go`、`loomy/VERSION`、`loomy/CHANGELOG.md`
+- 测试：`test/loomy/loomy_test.go`、`test/loomy/scheduler_015_test.go`
+
+### 验证
+
+- `python scripts/cgo-shim-build.py loomy`：go build / vet / test 全绿（连续 10 轮运行稳定；哨兵 `t.Fatal` 证实新断言真实执行）
+- `code_rules_gate.py --root . --diff-only`：PASS；`scan_test_pollution.py --diff-only`：POLLUTION: PASS
+- panel.html 两个内联脚本 node `new Function()` 语法校验通过
+
 ## 0.1.6 (2026-12-21)
 
 ### 新增

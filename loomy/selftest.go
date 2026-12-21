@@ -118,20 +118,18 @@ func handleSelfTest(body []byte) map[string]any {
 
 // runSelfTest 并发执行多个账号的探活。
 //
+// 已停用的账号同样发起真实探测：停用只影响调度与定时任务，用户点「测试」
+// 就是要确认这个账号的会话现在还能不能打通，跳过会让停用账号永远无法复核。
+//
 // [参数] targets 目标账号；model 上游模型 id。
 // [返回] []selfTestResult 与 targets 等长的结果列表。
-// 最近修改时间：2026-12-21 02:30:00；改动原因：新增 Loomy 一键测试并发执行。
+// 最近修改时间：2026-12-21 18:05:00；改动原因：放行已停用账号参与测试。
 func runSelfTest(targets []accountRecord, model string) []selfTestResult {
 	results := make([]selfTestResult, len(targets))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, selfTestConcurrency)
 	for i, rec := range targets {
 		results[i] = selfTestResult{AuthID: rec.Name, Account: accountLabel(rec.Auth), Model: model}
-		if rec.Disabled {
-			results[i].Skipped = true
-			results[i].Error = skipDisabledMessage
-			continue
-		}
 		if rec.Auth == nil || strings.TrimSpace(rec.Auth.Session) == "" {
 			results[i].Status = http.StatusUnauthorized
 			results[i].Error = "没有 session"

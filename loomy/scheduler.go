@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"math/rand"
 	"strings"
 	"sync"
 	"time"
@@ -14,7 +15,34 @@ var (
 	schedulerIndex int
 	// schedulerMu 保护 schedulerIndex。
 	schedulerMu sync.Mutex
+	// schedulerRand 是路由打散用的随机源；每次取号都从随机源取偏移，
+	// 避免并发请求和重试撞在同一个账号上。
+	schedulerRand = rand.New(rand.NewSource(time.Now().UnixNano()))
+	// schedulerRandMu 保护 schedulerRand（math/rand 非并发安全）。
+	schedulerRandMu sync.Mutex
 )
+
+// schedulerPickIndex 在候选集内取一个打散后的下标。
+//
+// 取「轮转游标 + 随机偏移」再取模：即保证长期每个候选被选中的次数均等，
+// 又让相邻请求不落在同一条固定顺序上；候选只有一个时恒返回 0。
+//
+// [参数] n 候选数量。
+// [返回] int 候选下标，范围 [0, n)。
+// 最近修改时间：2026-12-21 17:45:00；改动原因：路由改为随机打散分配，均匀覆盖全部账号。
+func schedulerPickIndex(n int) int {
+	if n <= 1 {
+		return 0
+	}
+	schedulerRandMu.Lock()
+	offset := schedulerRand.Intn(n)
+	schedulerRandMu.Unlock()
+	schedulerMu.Lock()
+	idx := (schedulerIndex + offset) % n
+	schedulerIndex++
+	schedulerMu.Unlock()
+	return idx
+}
 
 // candidateDisabled 判断宿主下发的候选是否已被宿主标记为禁用。
 //
@@ -105,11 +133,8 @@ func handleSchedulerPick(raw []byte) ([]byte, error) {
 		return okEnvelope(pluginapi.SchedulerPickResponse{Handled: false})
 	}
 
-	// 4. 在候选集内轮转取号，原样回显宿主候选 ID。
-	schedulerMu.Lock()
-	idx := schedulerIndex % len(candidates)
-	schedulerIndex++
-	schedulerMu.Unlock()
+	// 4. 在候选集内随机打散取号，原样回显宿主候选 ID。
+	idx := schedulerPickIndex(len(candidates))
 
 	return okEnvelope(pluginapi.SchedulerPickResponse{
 		Handled: true,

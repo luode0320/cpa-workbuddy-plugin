@@ -38,23 +38,20 @@ type failoverOutcome struct {
 	Attempts int
 }
 
-// failoverCandidates 返回本次请求可用的账号候选，按当前池顺序。
+// failoverCandidates 返回本次请求可用的账号候选，按随机打散后的顺序。
 //
 // 排除处于冷却中的账号：账号级冷却在任何模型上让位，账号乘模型冷却只让位给
-// 同一个模型。首个候选始终是宿主指定的账号，保证「首选账号」语义不丢。
+// 同一个模型。候选顺序不是固定池序：首选账号仍参与候选（不丢「宿主指定」语义），
+// 但其后的换号顺序随机打散，避免所有失败请求都挤到同一条备选上。
 //
 // [参数] preferredAuthID 宿主指定的账号；model 上游模型名。
 // [返回] []accountRecord 候选账号列表。
-// 最近修改时间：2026-12-21 06:10:00；改动原因：换号候选读取前按需刷新账号池。
+// 最近修改时间：2026-12-21 17:45:00；改动原因：换号候选随机打散，均匀覆盖全部账号。
 func failoverCandidates(preferredAuthID, model string) []accountRecord {
 	ensurePool()
 	records := pool.snapshot()
 	out := make([]accountRecord, 0, len(records))
 	seen := map[string]bool{}
-	if preferred := pool.find(preferredAuthID); preferred != nil && preferred.Auth != nil && preferred.Auth.Session != "" && !isModelCoolingDown(preferred.Name, model) {
-		out = append(out, *preferred)
-		seen[preferred.Name] = true
-	}
 	for _, rec := range records {
 		if rec.Auth == nil || strings.TrimSpace(rec.Auth.Session) == "" {
 			continue
@@ -68,6 +65,14 @@ func failoverCandidates(preferredAuthID, model string) []accountRecord {
 		seen[rec.Name] = true
 		out = append(out, rec)
 	}
+	if len(out) < 2 {
+		return out
+	}
+	// 洗牌：宿主指定的账号不强制置首，换号起点也随机，
+	// 让重试流量同样摊到各个健康账号，而不是永远压在同一条备选上。
+	schedulerRandMu.Lock()
+	schedulerRand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
+	schedulerRandMu.Unlock()
 	return out
 }
 

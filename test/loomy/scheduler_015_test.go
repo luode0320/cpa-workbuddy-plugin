@@ -70,16 +70,20 @@ func TestSchedulerPickSelectsEligibleCandidate(t *testing.T) {
 	}
 	rawReq, _ := json.Marshal(req)
 
-	first := decodeSchedulerPick(t, mustHandle(t, pluginabi.MethodSchedulerPick, rawReq))
-	if !first.Handled {
-		t.Fatalf("Handled = false; want true")
+	// 路由已改为随机打散：多次取号必须都落在合格候选内，且两个账号都要被选到。
+	picked := map[string]int{}
+	for i := 0; i < 60; i++ {
+		out := decodeSchedulerPick(t, mustHandle(t, pluginabi.MethodSchedulerPick, rawReq))
+		if !out.Handled {
+			t.Fatalf("Handled = false; want true (call %d)", i)
+		}
+		if out.AuthID != "loomy-a.json" && out.AuthID != "loomy-b.json" {
+			t.Fatalf("AuthID = %q; want one of the two eligible candidates", out.AuthID)
+		}
+		picked[out.AuthID]++
 	}
-	if first.AuthID != "loomy-a.json" && first.AuthID != "loomy-b.json" {
-		t.Fatalf("AuthID = %q; want one of the two eligible candidates", first.AuthID)
-	}
-	second := decodeSchedulerPick(t, mustHandle(t, pluginabi.MethodSchedulerPick, rawReq))
-	if !second.Handled || second.AuthID == first.AuthID {
-		t.Fatalf("second pick = %+v; want rotation to the other candidate", second)
+	if picked["loomy-a.json"] == 0 || picked["loomy-b.json"] == 0 {
+		t.Fatalf("picks = %v; want both eligible candidates selected across randomized picks", picked)
 	}
 }
 
