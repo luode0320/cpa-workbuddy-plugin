@@ -72,6 +72,10 @@ button.sec:hover{background:var(--btn-sec-hover)}
 .hint.ok{color:var(--ok)}
 .hint.warn{color:var(--warn)}
 .hint.err{color:var(--err)}
+/* 验证码挂载点与隐藏触发按钮：SDK 弹出式验证码渲染在挂载点内，触发按钮只作程序化触发入口 */
+.captcha-mount{position:fixed;inset:0;z-index:40;pointer-events:none}
+.captcha-mount>*{pointer-events:auto}
+.captcha-trigger{position:fixed;left:50%;top:50%;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none}
 .empty-card{grid-column:1/-1;color:var(--mut)}
 /* 模型测试弹窗样式：遮罩与阴影取主题变量，不写死色值 */
 .modal-mask{position:fixed;inset:0;background:var(--scrim);display:none;align-items:center;justify-content:center;padding:20px;z-index:20}
@@ -335,6 +339,149 @@ async function panelApi(path, opts){
   return body;
 }
 
+/* 阿里云验证码 2.0 配置：与 shangtang 网页端、桌面端同一 SceneId 与 prefix（均来自上游客户端代码）。
+   面板不伪造验证码，只加载官方 SDK 无感产出一份真实 captcha_param 再随 /checkin 提交。 */
+const CAPTCHA_SCENE_ID = "1pkmy0x3";
+const CAPTCHA_PREFIX = "hk1r5l";
+const CAPTCHA_SDK_URL = "https://o.alicdn.com/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js";
+const CAPTCHA_MOUNT_ID = "xhxCaptchaMount";
+const CAPTCHA_TRIGGER_ID = "xhxCaptchaTrigger";
+const CAPTCHA_TIMEOUT_MS = 15000;
+const CAPTCHA_RETRIGGER_GAP_MS = 400;
+const CAPTCHA_RETRY_INTERVAL_MS = 900;
+const CHECKIN_CAPTCHA_ATTEMPTS = 2;
+
+let captchaSdkPromise = null;
+let captchaInitPromise = null;
+let captchaPending = null;
+let captchaLastVerifiedAt = 0;
+
+/* 加载验证码 SDK：首次调用设置 AliyunCaptchaConfig 并注入脚本，后续复用同一个 Promise。 */
+function ensureCaptchaSdk(){
+  if(typeof window.initAliyunCaptcha === "function") return Promise.resolve();
+  if(captchaSdkPromise) return captchaSdkPromise;
+  window.AliyunCaptchaConfig = {region: "cn", prefix: CAPTCHA_PREFIX};
+  captchaSdkPromise = new Promise(function(resolve, reject){
+    const script = document.createElement("script");
+    script.src = CAPTCHA_SDK_URL;
+    script.async = true;
+    script.onload = function(){ resolve(); };
+    script.onerror = function(){ captchaSdkPromise = null; reject(new Error("验证码 SDK 加载失败")); };
+    document.head.appendChild(script);
+  });
+  return captchaSdkPromise;
+}
+
+/* 初始化验证码实例：创建挂载点与隐藏触发按钮后调用 initAliyunCaptcha，实例初始化结果全局复用。 */
+function ensureCaptchaInstance(){
+  if(captchaInitPromise) return captchaInitPromise;
+  captchaInitPromise = ensureCaptchaSdk().then(function(){
+    let mount = document.getElementById(CAPTCHA_MOUNT_ID);
+    if(!mount){
+      mount = document.createElement("div");
+      mount.id = CAPTCHA_MOUNT_ID;
+      mount.className = "captcha-mount";
+      document.body.appendChild(mount);
+    }
+    let trigger = document.getElementById(CAPTCHA_TRIGGER_ID);
+    if(!trigger){
+      trigger = document.createElement("button");
+      trigger.type = "button";
+      trigger.id = CAPTCHA_TRIGGER_ID;
+      trigger.className = "captcha-trigger";
+      trigger.textContent = "获取验证码";
+      document.body.appendChild(trigger);
+    }
+    return window.initAliyunCaptcha({
+      SceneId: CAPTCHA_SCENE_ID,
+      prefix: CAPTCHA_PREFIX,
+      mode: "popup",
+      element: "#" + CAPTCHA_MOUNT_ID,
+      button: "#" + CAPTCHA_TRIGGER_ID,
+      language: "cn",
+      slideStyle: {width: 320, height: 40},
+      captchaVerifyCallback: function(param){
+        const pending = captchaPending;
+        captchaPending = null;
+        captchaLastVerifiedAt = Date.now();
+        if(pending) pending.resolve(param);
+        return Promise.resolve({captchaResult: true, bizResult: true});
+      },
+      onBizResultCallback: function(){},
+      onError: function(err){
+        const pending = captchaPending;
+        captchaPending = null;
+        if(pending) pending.reject(new Error("验证码初始化失败：" + (err && err.message ? err.message : err)));
+      }
+    });
+  }).catch(function(err){
+    captchaInitPromise = null;
+    throw err;
+  });
+  return captchaInitPromise;
+}
+
+/* 取一份真实验证码：初始化 SDK 后触发隐藏按钮，等待 captchaVerifyCallback 回传 captcha_param。
+   SDK 在成功回调后的极短时间内会忽略连续触发，因此距上次成功回调至少间隔 CAPTCHA_RETRIGGER_GAP_MS 再触发，无回调则循环重试直到总超时。 */
+function obtainCaptchaParam(){
+  return ensureCaptchaInstance().then(function(){
+    return new Promise(function(resolve, reject){
+      const deadline = Date.now() + CAPTCHA_TIMEOUT_MS;
+      let settled = false;
+      function finish(err, param){
+        if(settled) return;
+        settled = true;
+        captchaPending = null;
+        if(err) reject(err); else resolve(param);
+      }
+      captchaPending = {
+        resolve: function(param){ finish(null, param); },
+        reject: function(err){ finish(err); },
+      };
+      function triggerOnce(){
+        if(settled) return;
+        if(Date.now() >= deadline){ finish(new Error("获取验证码超时")); return; }
+        const trigger = document.getElementById(CAPTCHA_TRIGGER_ID);
+        if(!trigger){ finish(new Error("验证码触发按钮缺失")); return; }
+        trigger.click();
+        setTimeout(triggerOnce, CAPTCHA_RETRY_INTERVAL_MS);
+      }
+      function scheduleTrigger(){
+        if(settled) return;
+        if(Date.now() >= deadline){ finish(new Error("获取验证码超时")); return; }
+        const wait = Math.max(0, captchaLastVerifiedAt + CAPTCHA_RETRIGGER_GAP_MS - Date.now());
+        if(wait > 0){ setTimeout(scheduleTrigger, wait); return; }
+        triggerOnce();
+      }
+      scheduleTrigger();
+    });
+  });
+}
+
+/* 账号签到：面板内 SDK 产出真实验证码后随 /checkin 提交；验证码无效时重取验证码重试。 */
+async function runCheckinWithCaptcha(authIndex){
+  let last = null;
+  for(let attempt = 0; attempt < CHECKIN_CAPTCHA_ATTEMPTS; attempt++){
+    let captchaParam = "";
+    try{
+      captchaParam = await obtainCaptchaParam();
+    }catch(err){
+      return {auth_index: authIndex, status: "failed", error: "获取验证码失败：" + (err.message || err)};
+    }
+    if(!captchaParam){
+      return {auth_index: authIndex, status: "failed", error: "验证码 SDK 未返回 captcha_param"};
+    }
+    last = await panelApi("/checkin", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({auth_index: authIndex, captcha_param: captchaParam}),
+    });
+    const code = last && last.code ? String(last.code) : "";
+    if(code !== "captcha_invalid") return last;
+  }
+  return last;
+}
+
 /* 渲染积分汇总卡：展示总积分、未知积分计数与更新时间。 */
 function renderCreditsSummary(data){
   const mount = document.getElementById("summaryMount");
@@ -392,7 +539,7 @@ function renderAccounts(list){
   }).join("");
 }
 
-/* 显示账号签到反馈：响应含 captcha_required 时提示到客户端完成每日领取，不伪造验证码。 */
+/* 显示账号签到反馈：面板已内置验证码 SDK，captcha_required 只作 SDK 未产出验证码时的兜底提示。 */
 function showCheckinFeedback(authIndex, data){
   const status = data && data.status ? String(data.status) : "";
   const code = data && data.code ? String(data.code) : "";
@@ -401,7 +548,10 @@ function showCheckinFeedback(authIndex, data){
   let text = "";
   if(status === "captcha_required" || code === "captcha_required"){
     kind = "warn";
-    text = "需要验证码：请到 shangtang 客户端完成每日领取，面板不伪造 captcha_param";
+    text = "未取得验证码：请再点一次「账号签到」，或到 shangtang 客户端完成每日领取";
+  } else if(code === "captcha_invalid"){
+    kind = "warn";
+    text = "验证码校验未通过：请再点一次「账号签到」重试";
   } else if(status === "done"){
     text = "签到成功，获得 " + (data && data.granted_points ? data.granted_points : 0) + " 积分";
   } else if(status === "already_claimed"){
@@ -676,11 +826,12 @@ async function handlePanelAction(action, payload){
     }
     case "checkin-account": {
       const authIndex = options.authIndex || "";
-      const data = await panelApi("/checkin", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({auth_index: authIndex}),
-      });
+      let data = null;
+      try{
+        data = await runCheckinWithCaptcha(authIndex);
+      }catch(err){
+        data = {auth_index: authIndex, status: "failed", error: err && err.message ? err.message : String(err)};
+      }
       showCheckinFeedback(authIndex, data);
       return data;
     }

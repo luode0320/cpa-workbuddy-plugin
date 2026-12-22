@@ -72,13 +72,26 @@ check(accountsBody.includes("items"), "renderAccounts 函数体缺少 items");
 const actionBody = functionBody(appScript, "handlePanelAction");
 check(actionBody.length > 0, "缺少 handlePanelAction 函数");
 check(/panelApi\("\/credits"/.test(actionBody), "refresh-credits 动作未向 API 拼接 /credits 发 GET");
-check(/panelApi\("\/checkin"/.test(actionBody), "checkin-account 动作未向 API 拼接 /checkin 发 POST");
-check(actionBody.includes('method: "POST"'), "checkin-account 动作缺少 POST 方法");
-check(actionBody.includes("auth_index"), "checkin-account 动作请求体缺少 auth_index 键");
+check(actionBody.includes("runCheckinWithCaptcha"), "checkin-account 动作未走 runCheckinWithCaptcha 签到流程");
+const checkinBody = functionBody(appScript, "runCheckinWithCaptcha");
+check(checkinBody.length > 0, "缺少 runCheckinWithCaptcha 函数");
+check(/panelApi\("\/checkin"/.test(checkinBody), "签到流程未向 API 拼接 /checkin 发 POST");
+check(checkinBody.includes('method: "POST"'), "签到流程缺少 POST 方法");
+check(checkinBody.includes("auth_index"), "签到流程请求体缺少 auth_index 键");
+check(checkinBody.includes("captcha_param"), "签到流程请求体缺少 captcha_param 键");
 
-// 4. captcha_required 反馈存在，并提示到客户端完成每日领取。
+// 4. 面板内置阿里云验证码 SDK：加载官方脚本、用上游同一 SceneId 与 prefix 产出真实 captcha_param。
 check(appScript.includes("captcha_required"), "缺少 captcha_required 反馈处理");
-check(appScript.includes("每日领取"), "缺少到客户端完成每日领取的提示文案");
+check(appScript.includes("initAliyunCaptcha"), "缺少阿里云验证码 SDK 初始化");
+check(appScript.includes("aliyunCaptcha/AliyunCaptcha.js"), "缺少验证码 SDK 脚本地址");
+check(appScript.includes('CAPTCHA_SCENE_ID = "1pkmy0x3"'), "验证码 SceneId 与上游不一致");
+check(appScript.includes('CAPTCHA_PREFIX = "hk1r5l"'), "验证码 prefix 与上游不一致");
+check(appScript.includes("obtainCaptchaParam"), "缺少取真实验证码的 obtainCaptchaParam");
+const captchaBody = functionBody(appScript, "obtainCaptchaParam");
+check(captchaBody.includes("CAPTCHA_RETRY_INTERVAL_MS"), "取验证码缺少失败重试间隔逻辑");
+check(appScript.includes("CAPTCHA_RETRIGGER_GAP_MS"), "缺少成功后重触发间隔常量");
+check(appScript.includes("captcha_param"), "缺少 captcha_param 透传");
+check(appScript.includes("每日领取"), "缺少到客户端完成每日领取的兜底提示文案");
 
 // 5. 面板管理 API 请求必须携带从 CPA 主面板解析的 management key（否则浏览器端 401、账号区空白）。
 check(appScript.includes('const PANEL_STORE = "cli-proxy-auth"'), "缺少 CPA 主面板 localStorage 密钥来源");

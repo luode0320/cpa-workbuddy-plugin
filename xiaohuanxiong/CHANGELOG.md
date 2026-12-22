@@ -1,3 +1,20 @@
+## 0.1.6 (2026-12-23)
+
+### 修复
+
+- **面板「账号签到」提示需要验证码**：插件在缺少 `captcha_param` 时返回 `captcha_required` 与上游真实行为一致（空/缺字段上游返回 400/100000），并非拦截逻辑错误；桌面端「无需验证码」是因为客户端内嵌阿里云验证码 2.0 SDK 无感产出 `captcha_param`。现面板内置同一套官方阿里云验证码 SDK（SceneId `1pkmy0x3`、prefix `hk1r5l`、popup 模式），点击「账号签到」时先由 SDK 产出一份真实 `captcha_param` 再随 `/checkin` 透传给上游，不伪造验证码（符合 DEC-10）；验证码被上游判为 `captcha_invalid` 时自动重取并重试一次；SDK 在成功回调后的极短窗口内会忽略连续触发，重触发间隔至少 400ms 并在总超时 15s 内循环重试。`captcha_required` 仅保留为 SDK 未产出验证码时的兜底提示。
+
+### 涉及文件
+
+- 修改：`xiaohuanxiong/panel.html`、`xiaohuanxiong/main.go`、`xiaohuanxiong/VERSION`、`xiaohuanxiong/CHANGELOG.md`、`README.md`
+- 修改：`test/xiaohuanxiong/registration_test.go`、`test/xiaohuanxiong/panel_accounts_repro.mjs`
+
+### 验证
+
+- `python scripts/cgo-shim-build.py xiaohuanxiong`：go build / vet / test 全绿
+- 面板行为校验脚本 `panel_login_repro.mjs`、`panel_theme_repro.mjs`、`panel_accounts_repro.mjs`、`panel_test_model_repro.mjs` PASS
+- 真实浏览器端到端（本地 mock 管理 API + 官方 SDK）：独立页与 iframe 嵌入两种场景均取得真实 `captcha_param`（JSON 含 certifyId/deviceToken/data/sceneId）并签到成功；`captcha_invalid` 场景自动重取验证码重试成功
+
 ## 0.1.5 (2026-12-23)
 
 ### 修复
