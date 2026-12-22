@@ -255,6 +255,15 @@ func managementRegistration() managementRegistrationResponse {
 			return panelResourceResponse(req), nil
 		}),
 	})
+	// 10. 登录桥接页资源条目：宿主「账号登录」弹窗打开的引导页，无需管理密钥。
+	managementResources = append(managementResources, resourceRoute{
+		Path:        loginBridgePath,
+		Description: "小浣熊登录引导页：承接官方授权页回调并提交授权码。",
+		Type:        "text/html; charset=utf-8",
+		Handler: managementRouteFunc(func(req pluginapi.ManagementRequest) (pluginapi.ManagementResponse, error) {
+			return handleLoginBridge(req), nil
+		}),
+	})
 	routes := make([]managementRoute, 0, len(managementRoutes))
 	for _, spec := range managementRoutes {
 		routes = append(routes, spec.route)
@@ -284,6 +293,10 @@ func handleManagement(raw []byte) ([]byte, error) {
 	// 3. 面板资源请求：仅 GET 可达，经响应捕获适配器返回宿主可解码的 ManagementResponse。
 	if req.Method == http.MethodGet && path == resourceBase+panelResourcePath {
 		return okEnvelope(panelResourceResponse(req))
+	}
+	// 3b. 登录桥接页：无需管理密钥的资源路由，承接宿主 OAuth 回调。
+	if req.Method == http.MethodGet && path == loginBridgeFullPath {
+		return okEnvelope(handleLoginBridge(req))
 	}
 	// 4. 面板脚本按完整管理前缀调用时归一化回路由表前缀，使面板接口可达。
 	if path == panelAPIBase {
@@ -548,7 +561,8 @@ func handleLoginStartManagement(req pluginapi.ManagementRequest) map[string]any 
 	return map[string]any{
 		"status":                "started",
 		"provider":              start.Provider,
-		"url":                   start.URL,
+		// 面板直接给出官方授权页地址，用户可复制到任意浏览器；宿主弹窗才走桥接页。
+		"url":                   authorizeURL(),
 		"state":                 start.State,
 		"expires_at":            start.ExpiresAt.UTC().Format(time.RFC3339),
 		"poll_interval_seconds": loginPollIntervalSeconds(start.Metadata),
@@ -569,6 +583,18 @@ func handleLoginPollManagement(req pluginapi.ManagementRequest) map[string]any {
 	}
 	state := queryValue(mgmtQueryState)
 	code := firstNonEmptyString(queryValue(mgmtQueryCode), queryValue(mgmtQueryInput))
+	// 面板弹窗没有宿主回调文件通道：用户未粘贴授权码时由插件按 state 自取宿主回调文件。
+	// 仅对存在待授权会话的 state 读取，避免误消费其它流程遗留的回调文件。
+	if code == "" && state != "" {
+		if _, ok := pendingLoginStore.get(state); ok {
+			if callback, errCallback := readOAuthCallbackFile(currentAuthDir(), state); errCallback == nil {
+				if msg := strings.TrimSpace(callback.Error); msg != "" {
+					return map[string]any{"status": "error", "message": truncateAuthText(msg, authMsgMaxRunes)}
+				}
+				code = strings.TrimSpace(callback.Code)
+			}
+		}
+	}
 	if state == "" || code == "" {
 		var body struct {
 			State string `json:"state"`

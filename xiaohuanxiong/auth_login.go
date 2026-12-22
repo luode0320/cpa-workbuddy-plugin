@@ -214,6 +214,14 @@ func newLoginState() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
+// loginBridgeURLForState 返回宿主登录流程使用的桥接引导页相对地址。
+// [参数] state：登录会话 state。
+// [返回] string：相对路径（宿主管理页按同源解析）。
+// 最近修改时间：2026-12-22；改动原因：官方授权页只唤起客户端，宿主弹窗需改为打开引导页承接回调。
+func loginBridgeURLForState(state string) string {
+	return loginBridgeFullPath + "?state=" + url.QueryEscape(strings.TrimSpace(state))
+}
+
 // authorizeURL 返回官方桌面授权页地址。
 // [参数] 无。
 // [返回] string：授权页完整 URL。
@@ -300,9 +308,11 @@ func handleLoginStart(raw []byte) ([]byte, error) {
 	expires := now.Add(loginTTL)
 	pendingLoginStore.prune(now)
 	pendingLoginStore.put(state, now, expires)
+	// 宿主管理端「账号登录」弹窗打开这里返回的 URL：指向桥接引导页，
+	// 由引导页承接官方授权页只唤起客户端、不回传网页回调的问题。
 	return okEnvelope(pluginapi.AuthLoginStartResponse{
 		Provider:  providerName,
-		URL:       authorizeURL(),
+		URL:       loginBridgeURLForState(state),
 		State:     state,
 		ExpiresAt: expires.UTC(),
 		Metadata: map[string]any{
@@ -310,6 +320,9 @@ func handleLoginStart(raw []byte) ([]byte, error) {
 			"login_source":          "desktop",
 			"appname":               authorizeAppName,
 			"flow":                  "authorization_code",
+			"logo":                  pluginLogoURL,
+			"bridge_url":            loginBridgeURLForState(state),
+			"authorize_url":         authorizeURL(),
 		},
 	})
 }
@@ -342,6 +355,21 @@ func handleLoginPoll(raw []byte) ([]byte, error) {
 		})
 	}
 	codeInput := extractLoginCode(req.Metadata)
+	if codeInput == "" {
+		// 宿主把回调文件写在 AuthDir 下，这里按 state 读取并一次性消费：
+		// 桥接页提交或宿主 PostOAuthCallback 落盘后，轮询即能兑换令牌。
+		callback, errCallback := readOAuthCallbackFile(req.Host.AuthDir, state)
+		if errCallback == nil {
+			if msg := strings.TrimSpace(callback.Error); msg != "" {
+				pendingLoginStore.remove(state)
+				return okEnvelope(pluginapi.AuthLoginPollResponse{
+					Status:  pluginapi.AuthLoginStatusError,
+					Message: truncateAuthText(msg, authMsgMaxRunes),
+				})
+			}
+			codeInput = strings.TrimSpace(callback.Code)
+		}
+	}
 	if codeInput == "" {
 		return okEnvelope(pluginapi.AuthLoginPollResponse{
 			Status:  pluginapi.AuthLoginStatusPending,

@@ -1,3 +1,23 @@
+## 0.1.2 (2026-12-22)
+
+### 修复
+
+- **授权登录补齐回调闭环**：官方授权页在 `login_source=desktop` 下只会唤起小浣熊客户端（`office-raccoon://auth/callback?code=...`），不回传网页回调；宿主 `PollLogin` 的 metadata 也不携带授权码，导致登录轮询恒为 pending。现由插件新增宿主登录入口桥接页 `/v0/resource/plugins/shangtang-provider/login/bridge?state=`：`auth.login.start` 返回的 URL 指向该引导页，页内给出官方授权页链接与回调地址粘贴框，提交后由插件写入宿主格式回调文件 `.oauth-shangtang-provider-<state>.oauth`，`auth.login.poll` 轮询时读取并一次性消费（读后即删、state 常量时间校验），宿主随即将轮询判为成功并落盘凭据。
+- **面板登录兼容**：面板弹窗说明官方授权页会唤起客户端，并允许直接粘贴 `office-raccoon://auth/callback?code=...` 完整地址；`/login/poll` 在未提交授权码时按 state 自取宿主回调文件，与宿主回调入口共用同一份消费逻辑，且只对存在待授权会话的 state 读取，避免误消费遗留回调文件。
+- **插件图标**：`plugin.register` 的 `metadata.logo` 指向仓库自托管图标 `assets/icons/Shangtang.png`，`registry.json` 条目同步补 `logo` 字段，管理界面不再缺图标。
+
+### 涉及文件
+
+- 新增：`xiaohuanxiong/oauth_bridge.go`、`test/xiaohuanxiong/oauth_bridge_test.go`、`assets/icons/Shangtang.png`
+- 修改：`xiaohuanxiong/auth_login.go`、`xiaohuanxiong/management.go`、`xiaohuanxiong/main.go`、`xiaohuanxiong/panel.html`、`xiaohuanxiong/VERSION`、`xiaohuanxiong/CHANGELOG.md`
+- 修改：`test/xiaohuanxiong/auth_test.go`、`test/xiaohuanxiong/registration_test.go`
+- 修改：`registry.json`
+
+### 验证
+
+- `python scripts/cgo-shim-build.py xiaohuanxiong`：go build / vet / test 全绿
+- 面板行为校验脚本 `panel_login_repro.mjs`、`panel_theme_repro.mjs` PASS
+
 ## 0.1.1 (2026-12-22)
 
 ### 修复

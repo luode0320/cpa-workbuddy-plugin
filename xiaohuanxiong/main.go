@@ -69,9 +69,11 @@ const (
 	// pluginDisplayName 是注册元数据中展示给运维人员的中文名称。
 	pluginDisplayName = "小浣熊"
 	// pluginVersion 与同目录 VERSION 文件保持同一版本号。
-	pluginVersion = "0.1.1"
+	pluginVersion = "0.1.2"
 	// pluginRepositoryURL 是插件源码仓库地址，写入注册元数据。
 	pluginRepositoryURL = "https://github.com/luode0320/cpa-workbuddy-plugin"
+	// pluginLogoURL 是插件在 CPA 管理中心展示的图标地址，走仓库自托管 assets/icons。
+	pluginLogoURL = "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/Shangtang.png"
 )
 
 // pluginConfig 是宿主经 config_yaml 下发的插件级配置。
@@ -307,6 +309,7 @@ func xhxRegistration() registration {
 			Version:          pluginVersion,
 			Author:           "luode0320",
 			GitHubRepository: pluginRepositoryURL,
+			Logo:             pluginLogoURL,
 			ConfigFields: []pluginapi.ConfigField{
 				{Name: "client_name", Type: pluginapi.ConfigFieldTypeString, Description: "上游请求头 x-client-name 的取值（客户端名称）。"},
 				{Name: "client_version", Type: pluginapi.ConfigFieldTypeString, Description: "上游请求头 x-client-version 的取值（客户端版本号）。"},

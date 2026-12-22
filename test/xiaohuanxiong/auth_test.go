@@ -640,15 +640,23 @@ func TestLoginPollPendingThenSuccess(t *testing.T) {
 	startEnv := xhxCallEnvelope(t, pluginabi.MethodAuthLoginStart, []byte(`{}`))
 	var startRes pluginapi.AuthLoginStartResponse
 	xhxDecodeResult(t, startEnv, &startRes)
-	wantURL := upstreamBaseURL + authorizePagePath + "?login_source=desktop&appname=" + url.QueryEscape(authorizeAppName)
+	// 宿主登录入口 URL 指向桥接引导页（相对资源路径），并把官方授权页挂在元数据里。
+	wantURL := loginBridgeFullPath + "?state=" + url.QueryEscape(startRes.State)
 	if startRes.Provider != providerName || startRes.State == "" || startRes.URL != wantURL {
 		t.Fatalf("登录开始响应不符合预期: %+v（期望 URL %s）", startRes, wantURL)
+	}
+	wantAuthURL := upstreamBaseURL + authorizePagePath + "?login_source=desktop&appname=" + url.QueryEscape(authorizeAppName)
+	if got, _ := startRes.Metadata["authorize_url"].(string); got != wantAuthURL {
+		t.Fatalf("登录开始元数据 authorize_url 期望 %s，实际 %q", wantAuthURL, got)
 	}
 	if startRes.ExpiresAt.Before(time.Now()) {
 		t.Fatalf("登录会话过期时间早于当前时间: %v", startRes.ExpiresAt)
 	}
 	if got, ok := startRes.Metadata["poll_interval_seconds"].(float64); !ok || got != 5 {
 		t.Fatalf("轮询间隔元数据期望 5，实际 %#v", startRes.Metadata["poll_interval_seconds"])
+	}
+	if got, _ := startRes.Metadata["logo"].(string); got != pluginLogoURL {
+		t.Fatalf("登录开始元数据 logo 期望 %s，实际 %q", pluginLogoURL, got)
 	}
 	// 2. 未提交授权码时轮询返回 pending 且不请求上游。
 	pendingRaw := xhxMustJSON(t, pluginapi.AuthLoginPollRequest{
