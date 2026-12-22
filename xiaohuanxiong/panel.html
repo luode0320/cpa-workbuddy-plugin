@@ -176,10 +176,10 @@ textarea{background:var(--input-bg);color:var(--fg);border:1px solid var(--borde
       <label for="loginUrl">授权地址</label>
       <input id="loginUrl" readonly>
     </div>
-    <div class="hint" style="margin-top:8px">官方授权页登录后会唤起 shangtang 客户端，这是正常现象；若浏览器地址栏出现 office-raccoon://auth/callback?code=... 开头的地址，请复制完整地址粘贴到下方输入框再点「提交并查询结果」。</div>
+    <div class="hint" style="margin-top:8px">官方授权页登录并确认授权后会跳转到本机回环地址 http://127.0.0.1:&lt;端口&gt;/auth/callback?code=...（浏览器提示无法访问此网站属正常现象）；请复制地址栏里的完整地址粘贴到下方输入框再点「提交并查询结果」。</div>
     <div class="modal-row">
       <label for="loginCodeInput">回调地址或授权码</label>
-      <input id="loginCodeInput" placeholder="粘贴 office-raccoon://auth/callback?code=... 或授权码">
+      <input id="loginCodeInput" placeholder="粘贴 http://127.0.0.1:&lt;端口&gt;/auth/callback?code=... 或授权码">
     </div>
     <div class="actions">
       <button type="button" onclick="startLogin()">发起登录</button>

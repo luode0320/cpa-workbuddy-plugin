@@ -1,3 +1,21 @@
+## 0.1.4 (2026-12-22)
+
+### 修复
+
+- **授权页登录拿不到授权码**：官方授权页在 `login_source=desktop` 下默认只回调客户端深链 `office-raccoon://auth/callback?code=...`，浏览器地址栏不会出现可复制的回调地址，导致桥接页与面板拿不到授权码、登录无法完成。现改用官方支持的 `desktop_callback=loopback` 模式：登录 state 改为 64 位小写十六进制（满足 `^[a-f0-9]{64}$`），授权页 URL 追加 `desktop_callback=loopback`、`redirect=http://127.0.0.1:<端口>/auth/callback` 与 `state`，端口由 state 确定性派生（49152–65535，本机无需监听）；授权页点击「确认授权」后浏览器跳转到该回环地址并提示无法访问，地址栏保留含 `code` 的完整地址，用户复制粘贴回桥接页或面板即可完成登录。旧 `office-raccoon://` 深链与裸授权码仍兼容提取。
+- **桥接页与面板文案同步**：提示用户点击「确认授权」并复制地址栏完整回调地址，placeholder 更新为 `http://127.0.0.1:<端口>/auth/callback?code=...&state=...`。
+
+### 涉及文件
+
+- 修改：`xiaohuanxiong/auth_login.go`、`xiaohuanxiong/oauth_bridge.go`、`xiaohuanxiong/management.go`、`xiaohuanxiong/panel.html`、`xiaohuanxiong/main.go`、`xiaohuanxiong/VERSION`、`xiaohuanxiong/CHANGELOG.md`
+- 修改：`test/xiaohuanxiong/auth_test.go`、`test/xiaohuanxiong/oauth_bridge_test.go`
+
+### 验证
+
+- `python scripts/cgo-shim-build.py xiaohuanxiong`：go build / vet / test 全绿
+- 哨兵测试证实新增 loopback 断言进入编译（shim 输出 FAIL）后已恢复并重跑全绿
+- 面板行为校验脚本 `panel_login_repro.mjs`、`panel_theme_repro.mjs`、`panel_accounts_repro.mjs`、`panel_test_model_repro.mjs` PASS
+
 ## 0.1.3 (2026-12-22)
 
 ### 修复

@@ -78,7 +78,7 @@ func TestOAuthCallbackFileOneShot(t *testing.T) {
 // 最近修改时间：2026-12-22；改动原因：覆盖宿主登录入口桥接页与授权码提交闭环。
 func TestLoginBridgePageAndSubmit(t *testing.T) {
 	dir := xhxUseTestAuthDir(t)
-	state := "state-bridge-page-1"
+	state := strings.Repeat("b", 64)
 	pendingLoginStore.put(state, time.Now(), time.Now().Add(loginTTL))
 	t.Cleanup(func() { pendingLoginStore.remove(state) })
 
@@ -92,7 +92,7 @@ func TestLoginBridgePageAndSubmit(t *testing.T) {
 		t.Fatalf("桥接页 Content-Type 期望 text/html，实际 %q", got)
 	}
 	page := string(resp.Body)
-	if !strings.Contains(page, loginBridgePageTitle) || !strings.Contains(page, htmlEscape(authorizeURL())) {
+	if !strings.Contains(page, loginBridgePageTitle) || !strings.Contains(page, htmlEscape(authorizeURL(state))) {
 		t.Fatalf("桥接页应包含标题与官方授权链接，实际正文: %s", page)
 	}
 	if !strings.Contains(page, htmlEscape(loginBridgePastePlaceholder)) || !strings.Contains(page, "完成登录") {
@@ -135,6 +135,27 @@ func TestLoginBridgePageAndSubmit(t *testing.T) {
 	}
 	if payload.Code != "code-from-bridge" || payload.State != state {
 		t.Fatalf("回调文件内容不符合预期: %+v", payload)
+	}
+	// 3.1 提交 loopback 回调地址（授权页新回调形态）：同样写入宿主格式回调文件。
+	loopbackURL := loopbackRedirectURL(state) + "?code=code-from-loopback&state=" + state
+	loopbackEnv := xhxManagementCall(t, http.MethodGet, loginBridgeFullPath, map[string][]string{
+		"state": {state},
+		"url":   {loopbackURL},
+	}, nil)
+	loopbackPage := string(xhxDecodeManagementResponse(t, loopbackEnv).Body)
+	if !strings.Contains(loopbackPage, "授权码已提交") {
+		t.Fatalf("提交 loopback 回调地址应显示已提交提示，实际正文: %s", loopbackPage)
+	}
+	rawLoopback, errLoopback := os.ReadFile(oauthCallbackFilePath(dir, state))
+	if errLoopback != nil {
+		t.Fatalf("提交 loopback 回调地址后应生成回调文件: %v", errLoopback)
+	}
+	var payloadLoopback oauthCallbackFilePayload
+	if err := json.Unmarshal(rawLoopback, &payloadLoopback); err != nil {
+		t.Fatalf("loopback 回调文件不是合法 JSON: %v，原文: %s", err, string(rawLoopback))
+	}
+	if payloadLoopback.Code != "code-from-loopback" || payloadLoopback.State != state {
+		t.Fatalf("loopback 回调文件内容不符合预期: %+v", payloadLoopback)
 	}
 	// 4. 未知 state 与缺少 state：提示会话不存在/缺少参数，不写文件。
 	unknownEnv := xhxManagementCall(t, http.MethodGet, loginBridgeFullPath, map[string][]string{

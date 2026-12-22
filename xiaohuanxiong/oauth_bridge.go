@@ -1,9 +1,11 @@
 // oauth_bridge.go 为宿主管理端「账号登录」OAuth 流程提供桥接引导页与回调文件消费。
 //
-// 官方授权页在 login_source=desktop 下只会把授权码交给客户端深链
-// office-raccoon://auth/callback?code=...，宿主通用粘贴通道拿到该深链后
-// 只能落盘一个 .oauth-<provider>-<state>.oauth 回调文件，而宿主 PollLogin
-// 的 metadata 永远不带授权码，插件若不自取就会一直 pending。
+// 官方授权页在 login_source=desktop 下默认只会把授权码交给客户端深链
+// office-raccoon://auth/callback?code=...（浏览器地址栏不会出现可复制的回调地址）；
+// 本插件改用官方支持的 desktop_callback=loopback 模式：授权页会把授权码回调到
+// http://127.0.0.1:<端口>/auth/callback?code=...&state=...，浏览器地址栏保留完整地址。
+// 用户复制该地址粘贴到桥接页后，插件落盘 .oauth-<provider>-<state>.oauth 回调文件，
+// 宿主 PollLogin 的 metadata 不带授权码时由插件自取消费，避免一直 pending。
 //
 // 本文件补齐两件事：
 //  1. 插件把宿主登录入口（auth.login.start）的 URL 指向桥接页
@@ -45,11 +47,11 @@ const (
 	// oauthCallbackFileSuffix 是宿主回调文件的文件名后缀。
 	oauthCallbackFileSuffix = ".oauth"
 	// loginBridgePrompt 是引导页顶部提示文案。
-	loginBridgePrompt = "请在打开的官方授权页完成登录；页面会尝试唤起 shangtang 客户端，这是正常现象。登录后若浏览器地址栏出现 office-raccoon://auth/callback?code=... 开头的地址，请复制完整地址粘贴到下方输入框并点击「完成登录」。"
+	loginBridgePrompt = "请在打开的官方授权页完成登录并点击「确认授权」；页面会跳转到本机回环地址 http://127.0.0.1:<端口>/auth/callback?code=...&state=... 并提示「无法访问此网站」，这是正常现象（本机无需运行任何服务）。请复制浏览器地址栏里的完整地址（包含 code 参数）粘贴到下方输入框并点击「完成登录」。"
 	// loginBridgeAuthLinkText 是打开官方授权页按钮文案。
 	loginBridgeAuthLinkText = "打开 shangtang 授权页"
 	// loginBridgePastePlaceholder 是回调地址输入框占位文案。
-	loginBridgePastePlaceholder = "office-raccoon://auth/callback?code=...&state=..."
+	loginBridgePastePlaceholder = "http://127.0.0.1:<端口>/auth/callback?code=...&state=..."
 )
 
 // errOAuthCallbackFileMissing 表示宿主回调文件不存在（尚未提交回调）。
@@ -151,14 +153,14 @@ func handleLoginBridge(req pluginapi.ManagementRequest) pluginapi.ManagementResp
 	if code != "" {
 		authDir := currentAuthDir()
 		if err := writeOAuthCallbackFile(authDir, state, code); err != nil {
-			return loginBridgePage(state, authorizeURL(), "", "提交授权码失败："+redactErrorMessage(err.Error()), false)
+			return loginBridgePage(state, authorizeURL(state), "", "提交授权码失败："+redactErrorMessage(err.Error()), false)
 		}
-		return loginBridgePage(state, authorizeURL(), "", "", true)
+		return loginBridgePage(state, authorizeURL(state), "", "", true)
 	}
 	if pastedURL != "" {
-		return loginBridgePage(state, authorizeURL(), pastedURL, "未能从粘贴的地址中解析出授权码：请确认复制的是登录后跳转的完整地址（需包含 code 参数）。", false)
+		return loginBridgePage(state, authorizeURL(state), pastedURL, "未能从粘贴的地址中解析出授权码：请确认复制的是登录后跳转的完整地址（需包含 code 参数）。", false)
 	}
-	return loginBridgePage(state, authorizeURL(), "", "", false)
+	return loginBridgePage(state, authorizeURL(state), "", "", false)
 }
 
 // loginBridgePage 渲染桥接页 HTML。

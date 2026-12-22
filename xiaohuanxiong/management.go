@@ -561,8 +561,8 @@ func handleLoginStartManagement(req pluginapi.ManagementRequest) map[string]any 
 	return map[string]any{
 		"status":                "started",
 		"provider":              start.Provider,
-		// 面板直接给出官方授权页地址，用户可复制到任意浏览器；宿主弹窗才走桥接页。
-		"url":                   authorizeURL(),
+		// 面板直接给出带 loopback 回调参数的官方授权页地址，用户可复制到任意浏览器；宿主弹窗才走桥接页。
+		"url":                   authorizeURL(start.State),
 		"state":                 start.State,
 		"expires_at":            start.ExpiresAt.UTC().Format(time.RFC3339),
 		"poll_interval_seconds": loginPollIntervalSeconds(start.Metadata),

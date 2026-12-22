@@ -645,9 +645,16 @@ func TestLoginPollPendingThenSuccess(t *testing.T) {
 	if startRes.Provider != providerName || startRes.State == "" || startRes.URL != wantURL {
 		t.Fatalf("登录开始响应不符合预期: %+v（期望 URL %s）", startRes, wantURL)
 	}
-	wantAuthURL := upstreamBaseURL + authorizePagePath + "?login_source=desktop&appname=" + url.QueryEscape(authorizeAppName)
+	// state 必须是 64 位小写十六进制，满足官方授权页 loopback 校验 ^[a-f0-9]{64}$。
+	if len(startRes.State) != 64 || !isLowerHex64(startRes.State) {
+		t.Fatalf("登录 state 期望 64 位小写十六进制，实际 %q", startRes.State)
+	}
+	wantAuthURL := authorizeURL(startRes.State)
 	if got, _ := startRes.Metadata["authorize_url"].(string); got != wantAuthURL {
 		t.Fatalf("登录开始元数据 authorize_url 期望 %s，实际 %q", wantAuthURL, got)
+	}
+	if !strings.Contains(wantAuthURL, "desktop_callback=loopback") || !strings.Contains(wantAuthURL, "state="+startRes.State) {
+		t.Fatalf("授权页地址应带 desktop_callback=loopback 与 state: %s", wantAuthURL)
 	}
 	if startRes.ExpiresAt.Before(time.Now()) {
 		t.Fatalf("登录会话过期时间早于当前时间: %v", startRes.ExpiresAt)
@@ -885,8 +892,50 @@ func TestAuthLoginHelpers(t *testing.T) {
 	if !isTeam("team-abc") || isTeam("personal") || isTeam("") {
 		t.Fatalf("isTeam 判定不符合预期")
 	}
-	wantAuthURL := upstreamBaseURL + "/code/authorize?login_source=desktop&appname=" + url.QueryEscape("办公小浣熊客户端")
-	if got := authorizeURL(); got != wantAuthURL {
-		t.Fatalf("authorizeURL 期望 %s，实际 %s", wantAuthURL, got)
+	// loopback 授权地址：保留官方固定 appname，追加 desktop_callback=loopback、redirect 与 state。
+	state := strings.Repeat("a", 64)
+	gotAuthURL := authorizeURL(state)
+	parsed, errParse := url.Parse(gotAuthURL)
+	if errParse != nil {
+		t.Fatalf("authorizeURL 不是合法 URL: %v", errParse)
 	}
+	q := parsed.Query()
+	if parsed.Path != authorizePagePath || q.Get("login_source") != "desktop" || q.Get("appname") != "办公小浣熊客户端" || q.Get("desktop_callback") != "loopback" || q.Get("state") != state {
+		t.Fatalf("authorizeURL 参数不符合预期: %s", gotAuthURL)
+	}
+	redirect := q.Get("redirect")
+	if !strings.HasPrefix(redirect, "http://127.0.0.1:") || !strings.HasSuffix(redirect, "/auth/callback") {
+		t.Fatalf("authorizeURL redirect 期望本机 loopback 回调地址，实际 %q", redirect)
+	}
+	if port := loopbackCallbackPort(state); port < 1024 || port > 65535 {
+		t.Fatalf("loopback 回调端口超出合法范围: %d", port)
+	}
+	// 同一 state 必须派生同一端口，保证授权页 redirect 与桥接页提示一致。
+	if loopbackRedirectURL(state) != redirect || loopbackCallbackPort(state) != loopbackCallbackPort(strings.TrimSpace(state)) {
+		t.Fatalf("loopback 回调地址未按 state 确定性派生: %s vs %s", loopbackRedirectURL(state), redirect)
+	}
+	// 仍兼容旧客户端深链与 loopback 回调地址的授权码提取。
+	if got := extractAuthorizationCode("http://127.0.0.1:49152/auth/callback?code=loopback-code-1&state=" + state); got != "loopback-code-1" {
+		t.Fatalf("extractAuthorizationCode 应能从 loopback 回调地址提取授权码，实际 %q", got)
+	}
+	if got := extractAuthorizationCode("office-raccoon://auth/callback?code=deep-link-code-1&state=" + state); got != "deep-link-code-1" {
+		t.Fatalf("extractAuthorizationCode 应继续兼容旧深链，实际 %q", got)
+	}
+}
+
+// isLowerHex64 判断字符串是否为 64 位小写十六进制（官方授权页 loopback state 校验格式）。
+// [参数] s：待校验字符串。
+// [返回] bool：满足 ^[a-f0-9]{64}$ 时为 true。
+// 最近修改时间：2026-12-22；改动原因：新增 loopback 授权模式测试断言。
+func isLowerHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }

@@ -40,8 +40,14 @@ const (
 	loginCodeExpiredCode = 200035
 	// iamConfirmRequiredCode 是 IAM 需要一次性确认的业务码。
 	iamConfirmRequiredCode = 200901
-	// loginStateBytes 是登录 state 的随机字节数。
-	loginStateBytes = 16
+	// loginStateBytes 是登录 state 的随机字节数（32 字节 → 64 位小写十六进制，满足官方授权页 loopback 校验）。
+	loginStateBytes = 32
+	// loopbackCallbackPath 是官方授权页 loopback 模式的回调路径（校验要求固定 /auth/callback）。
+	loopbackCallbackPath = "/auth/callback"
+	// loopbackPortBase 是派生本机回调端口的起始值（IANA 动态端口区间下界）。
+	loopbackPortBase = 49152
+	// loopbackPortSpan 是派生本机回调端口的取值个数（49152-65535 共 16384 个）。
+	loopbackPortSpan = 16384
 	// headerAuthorization 是鉴权请求头名。
 	headerAuthorization = "Authorization"
 	// headerOrgCode 是团队号组织标识请求头名。
@@ -222,13 +228,38 @@ func loginBridgeURLForState(state string) string {
 	return loginBridgeFullPath + "?state=" + url.QueryEscape(strings.TrimSpace(state))
 }
 
-// authorizeURL 返回官方桌面授权页地址。
-// [参数] 无。
+// authorizeURL 返回带 state 的官方桌面授权页地址（desktop_callback=loopback 模式）。
+// 官方授权页在 loopback 模式下会把授权码回调到本机 127.0.0.1:<端口>/auth/callback，
+// 浏览器地址栏会保留含 code 的完整地址供用户复制，替代原先只唤起客户端深链、不回传网页的方式。
+// [参数] state：登录会话 state（需为 64 位小写十六进制）。
 // [返回] string：授权页完整 URL。
-// 最近修改时间：2026-12-21；改动原因：TASK-03 对齐 EXT-01 的 AuthorizeURL 形态。
-func authorizeURL() string {
+// 最近修改时间：2026-12-22；改动原因：改用官方支持的 loopback 回调模式解决授权成功后无深链可复制的问题。
+func authorizeURL(state string) string {
+	state = strings.TrimSpace(state)
 	return strings.TrimRight(upstreamBaseURL, "/") + authorizePagePath +
-		"?login_source=desktop&appname=" + url.QueryEscape(authorizeAppName)
+		"?login_source=desktop&appname=" + url.QueryEscape(authorizeAppName) +
+		"&desktop_callback=loopback&redirect=" + url.QueryEscape(loopbackRedirectURL(state)) +
+		"&state=" + url.QueryEscape(state)
+}
+
+// loopbackCallbackPort 由 state 确定性派生一个 49152-65535 的本机回调端口。
+// 官方授权页要求 loopback 回调地址为 http://127.0.0.1:<port>/auth/callback 且端口在 1024-65535；
+// 本机无需监听该端口，浏览器会停在无法访问提示页但地址栏保留含 code 的完整回调地址。
+// [参数] state：登录会话 state。
+// [返回] int：派生的端口号。
+// 最近修改时间：2026-12-22；改动原因：loopback 模式需要合法的本机回调地址，按 state 确定性派生避免额外存储。
+func loopbackCallbackPort(state string) int {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(state)))
+	n := uint32(sum[0])<<24 | uint32(sum[1])<<16 | uint32(sum[2])<<8 | uint32(sum[3])
+	return loopbackPortBase + int(n%loopbackPortSpan)
+}
+
+// loopbackRedirectURL 返回指定 state 对应的 loopback 回调地址。
+// [参数] state：登录会话 state。
+// [返回] string：形如 http://127.0.0.1:<port>/auth/callback 的回调地址。
+// 最近修改时间：2026-12-22；改动原因：供授权页 redirect 参数与桥接页提示使用。
+func loopbackRedirectURL(state string) string {
+	return fmt.Sprintf("http://127.0.0.1:%d%s", loopbackCallbackPort(state), loopbackCallbackPath)
 }
 
 // extractAuthorizationCode 从完整深链、含 code 的地址或裸授权码中提取 code。
@@ -322,7 +353,7 @@ func handleLoginStart(raw []byte) ([]byte, error) {
 			"flow":                  "authorization_code",
 			"logo":                  pluginLogoURL,
 			"bridge_url":            loginBridgeURLForState(state),
-			"authorize_url":         authorizeURL(),
+			"authorize_url":         authorizeURL(state),
 		},
 	})
 }
