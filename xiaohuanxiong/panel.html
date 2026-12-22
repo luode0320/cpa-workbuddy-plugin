@@ -134,6 +134,15 @@ textarea{background:var(--input-bg);color:var(--fg);border:1px solid var(--borde
   <h1>shangtang 面板</h1>
   <div class="sub">积分汇总、账号运维、签到、模型测试与导入导出</div>
 
+  <!-- 管理密钥提示：从 CPA 主面板嵌入时自动解析 localStorage，独立打开时可手工输入 -->
+  <div id="authBox" class="card" style="display:none;margin-bottom:16px">
+    <div class="hint" style="margin-top:0">需要管理密钥（management key）才能访问账号数据。从 CPA 主面板嵌入时会自动获取，无需输入。</div>
+    <div style="display:flex;gap:8px;margin-top:8px">
+      <input id="keyInput" type="password" placeholder="management key">
+      <button type="button" onclick="saveKey()">连接</button>
+    </div>
+  </div>
+
   <!-- 工具栏：主题切换（light、white、dark 三态循环）、刷新积分、账号登录与导入导出动作 -->
   <div class="bar">
     <button type="button" class="sec" id="themeToggle" onclick="cycleTheme()">切换主题</button>
@@ -205,6 +214,67 @@ textarea{background:var(--input-bg);color:var(--fg);border:1px solid var(--borde
 // 管理 API 基址必须与插件 id 一致。
 const API = "/v0/management/plugins/shangtang-provider";
 
+/* 管理密钥获取（与 workbuddy 面板同源方案）：
+   1) 从 CPA 主面板嵌入时读同源 localStorage "cli-proxy-auth"（XOR+base64）；
+   2) 支持 ?key= 参数（读后从地址栏清理并写入 sessionStorage）；
+   3) 兜底为面板内手工输入（仅存 sessionStorage，不持久化）。 */
+const ENC_PREFIX = "enc::v1::";
+const ENC_PREFIX_V2 = "enc::v2::";
+const SECRET_SALT = "cli-proxy-api-webui::secure-storage";
+const PANEL_STORE = "cli-proxy-auth";
+const SS_KEY = "shangtang-mgmt-key";
+
+function _enc(t){return new TextEncoder().encode(t)}
+function _dec(b){return new TextDecoder().decode(b)}
+// v2 是宿主主面板新格式：XOR key 只含 host；v1 兼容旧值 host+UA。
+function _keyBytes(v2){try{return _enc(v2?SECRET_SALT+"|"+window.location.host:SECRET_SALT+"|"+window.location.host+"|"+navigator.userAgent)}catch(e){return _enc(SECRET_SALT)}}
+function _xor(d,k){const r=new Uint8Array(d.length);for(let i=0;i<d.length;i++)r[i]=d[i]^k[i%k.length];return r}
+function _b64e(b){let s="";for(let i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);return btoa(s)}
+function _b64d(s){const bin=atob(s);const b=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)b[i]=bin.charCodeAt(i);return b}
+function deobfuscate(p){
+  if(!p)return p;
+  if(p.startsWith(ENC_PREFIX_V2)){try{return _dec(_xor(_b64d(p.slice(ENC_PREFIX_V2.length)),_keyBytes(true)))}catch(e){return p}}
+  if(p.startsWith(ENC_PREFIX)){try{return _dec(_xor(_b64d(p.slice(ENC_PREFIX.length)),_keyBytes(false)))}catch(e){return p}}
+  return p;
+}
+function isEmbedded(){try{return window.self!==window.top}catch(e){return false}}
+function readPanelKey(){
+  if(!isEmbedded())return null;
+  let raw;try{raw=localStorage.getItem(PANEL_STORE)}catch(e){return null}
+  if(!raw)return null;
+  try{
+    const parsed=JSON.parse(deobfuscate(raw));
+    const st=(parsed&&parsed.state)||parsed||{};
+    return typeof st.managementKey==="string"&&st.managementKey?st.managementKey:null;
+  }catch(e){return null}
+}
+function readUrlKey(){
+  const m=new URLSearchParams(window.location.search).get("key");
+  if(m){
+    try{
+      const u=new URL(window.location.href);
+      u.searchParams.delete("key");
+      history.replaceState(null,"",u.pathname+u.search+u.hash);
+    }catch(e){}
+  }
+  return m;
+}
+function persistKey(k){
+  if(!k)return k;
+  try{sessionStorage.setItem(SS_KEY,k)}catch(e){}
+  return k;
+}
+function readSessionKey(){
+  let v=null;try{v=sessionStorage.getItem(SS_KEY)}catch(e){return null}
+  if(v&&(v.startsWith(ENC_PREFIX)||v.startsWith(ENC_PREFIX_V2))){try{sessionStorage.removeItem(SS_KEY)}catch(e){};return null}
+  return v;
+}
+function getKey(){
+  return readSessionKey()||persistKey(readPanelKey())||persistKey(readUrlKey());
+}
+function authHeaders(k){return k?{"Authorization":"Bearer "+k}:{}}
+function showAuth(){const box=document.getElementById("authBox");if(box)box.style.display="block";const i=document.getElementById("keyInput");if(i)i.focus()}
+
 /* 主题切换：在 light、white、dark 三态之间循环并写入根元素 data-theme；
    light 对应移除 data-theme，由 :root 默认变量承载。 */
 const PANEL_THEMES = ["light", "white", "dark"];
@@ -240,8 +310,11 @@ function esc(value){
 
 /* 管理 API 请求：统一拼接 API 常量；兼容宿主直接返回数据与 RPC 封包两种响应形态。 */
 async function panelApi(path, opts){
-  const init = Object.assign({credentials: "omit"}, opts || {});
+  const base = opts || {};
+  const init = Object.assign({credentials: "omit"}, base);
+  init.headers = Object.assign({}, base.headers || {}, authHeaders(getKey()));
   const resp = await fetch(API + path, init);
+  if(resp.status === 401) showAuth();
   const text = await resp.text();
   let body = null;
   try{
@@ -573,7 +646,7 @@ async function downloadExportJson(){
 /* 导出逐账号 zip：直接请求 /export/zip 拿二进制并按附件头文件名下载。 */
 async function downloadExportZip(){
   try{
-    const resp = await fetch(API + "/export/zip", {credentials: "omit", method: "GET"});
+    const resp = await fetch(API + "/export/zip", {credentials: "omit", method: "GET", headers: authHeaders(getKey())});
     if(!resp.ok){
       let reason = "HTTP " + resp.status;
       try{
@@ -655,13 +728,31 @@ function onPanelActionClick(ev){
   });
 }
 
-/* 初始化账号面板：绑定点击委托，并在首屏加载一次积分与账号列表。 */
+/* 进入面板：隐藏密钥提示并加载首屏积分与账号列表。 */
+function enterPanel(){
+  const box = document.getElementById("authBox");
+  if(box) box.style.display = "none";
+  handlePanelAction("refresh-credits", {}).catch(function(err){
+    console.error("[shangtang-provider] 首屏加载积分失败", err);
+  });
+}
+
+/* 保存手工输入的密钥到 sessionStorage 并进入面板。 */
+function saveKey(){
+  const input = document.getElementById("keyInput");
+  const v = input ? input.value.trim() : "";
+  if(!v) return;
+  persistKey(v);
+  enterPanel();
+}
+
+/* 初始化账号面板：绑定点击委托，按密钥可用性进入面板或提示输入密钥。 */
 (function initPanelAccounts(){
   document.addEventListener("click", onPanelActionClick);
   document.addEventListener("DOMContentLoaded", function(){
-    handlePanelAction("refresh-credits", {}).catch(function(err){
-      console.error("[shangtang-provider] 首屏加载积分失败", err);
-    });
+    const keyInput = document.getElementById("keyInput");
+    if(keyInput) keyInput.addEventListener("keydown", function(ev){ if(ev.key === "Enter") saveKey(); });
+    if(getKey()) enterPanel(); else showAuth();
   });
 })();
 </script>

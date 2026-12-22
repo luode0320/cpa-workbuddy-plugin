@@ -80,7 +80,20 @@ check(actionBody.includes("auth_index"), "checkin-account 动作请求体缺少 
 check(appScript.includes("captcha_required"), "缺少 captcha_required 反馈处理");
 check(appScript.includes("每日领取"), "缺少到客户端完成每日领取的提示文案");
 
-// 5. 新样式只用主题变量，不写死颜色值。
+// 5. 面板管理 API 请求必须携带从 CPA 主面板解析的 management key（否则浏览器端 401、账号区空白）。
+check(appScript.includes('const PANEL_STORE = "cli-proxy-auth"'), "缺少 CPA 主面板 localStorage 密钥来源");
+check(appScript.includes("function getKey()"), "缺少 getKey 密钥读取函数");
+check(appScript.includes("function authHeaders(k)"), "缺少 authHeaders 函数");
+const panelApiBody = functionBody(appScript, "panelApi");
+check(panelApiBody.length > 0, "缺少 panelApi 函数");
+check(panelApiBody.includes("authHeaders(getKey())"), "panelApi 未携带 Authorization 头");
+check(panelApiBody.includes("resp.status === 401"), "panelApi 缺少 401 密钥提示处理");
+const exportZipAuthBody = functionBody(appScript, "downloadExportZip");
+check(exportZipAuthBody.includes("authHeaders(getKey())"), "downloadExportZip 未携带 Authorization 头");
+check(html.includes('id="authBox"'), "缺少管理密钥输入兜底 authBox");
+check(html.includes('id="keyInput"'), "缺少管理密钥输入框 keyInput");
+
+// 6. 新样式只用主题变量，不写死颜色值。
 const styleMatch = html.match(/<style>([\s\S]*?)<\/style>/);
 const styleBody = styleMatch
   ? styleMatch[1].replace(/:root(?:\[data-theme="(?:white|dark)"\])?\{[^}]*\}/g, "")

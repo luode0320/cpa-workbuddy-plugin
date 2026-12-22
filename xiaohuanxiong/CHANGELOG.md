@@ -1,3 +1,19 @@
+## 0.1.5 (2026-12-23)
+
+### 修复
+
+- **面板账号区空白**：shangtang 面板的 `panelApi` 与导出 ZIP 请求没有携带 `Authorization: Bearer <management key>`，浏览器中从 CPA 主面板 iframe 访问 `/v0/management/plugins/shangtang-provider/credits` 会返回 401，导致账号卡列表为空（实际凭据已成功落盘，认证文件管理里可见）。现补齐与 workbuddy 面板同源的管理密钥获取：从 CPA 主面板 `localStorage` 的 `cli-proxy-auth` 解析（兼容 v1/v2 混淆格式）、`?key=` 参数与 sessionStorage 兜底，面板内增加手工输入 management key 的 `authBox`；所有管理 API 请求与 ZIP 导出统一携带 Bearer 头，401 时自动展示密钥输入提示。
+
+### 涉及文件
+
+- 修改：`xiaohuanxiong/panel.html`、`xiaohuanxiong/main.go`、`xiaohuanxiong/VERSION`、`xiaohuanxiong/CHANGELOG.md`
+- 修改：`test/xiaohuanxiong/panel_accounts_repro.mjs`
+
+### 验证
+
+- `python scripts/cgo-shim-build.py xiaohuanxiong`：go build / vet / test 全绿
+- 面板行为校验脚本 `panel_login_repro.mjs`、`panel_theme_repro.mjs`、`panel_accounts_repro.mjs`、`panel_test_model_repro.mjs` PASS
+
 ## 0.1.4 (2026-12-22)
 
 ### 修复

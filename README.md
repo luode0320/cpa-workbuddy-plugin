@@ -12,7 +12,7 @@
 | [`minimax-provider`](#minimax-provider--minimax-provider) | [`minimax/`](minimax/) | MiniMax（M Plan 订阅 + 按量 API Key） | `v0.2.17` |
 | [`lobster-provider`](#lobster-provider--有道龙虾-lobsterai-provider) | [`lobster/`](lobster/) | 网易有道 LobsterAI（有道龙虾） | `v0.4.1` |
 | [`workbuddy-token-usage`](#workbuddy-token-usage--用量统计-dashboard) | [`token-usage-tracker/`](token-usage-tracker/) | 统一 Token 用量统计与实时看板 | `v1.0.0` |
-| `shangtang-provider` | [`xiaohuanxiong/`](xiaohuanxiong/) | shangtang（xiaohuanxiong.com） | `v0.1.4` |
+| `shangtang-provider` | [`xiaohuanxiong/`](xiaohuanxiong/) | shangtang（xiaohuanxiong.com） | `v0.1.5` |
 
 > 注：版本以 [registry.json](registry.json)（CPA 插件商店官方可直接安装版本）为准；源码目录内 `VERSION` 可能包含已开发完毕的更高版本。
 
@@ -191,12 +191,6 @@ cpa-workbuddy-plugin/
 │   ├── download-release-assets.py # 从 GitHub Release 下载资产到本地缓存并校验
 │   ├── publish-assets.py       # 扫描 release-assets 并回填 registry.json（URL 指向 Release）
 │   └── validate-registry.py    # registry.json 格式与 SHA-256 完整性自检
-├── doc/                        # 研发文档库
-│   ├── 2-需求/                 # 历史需求与功能迭代文档
-│   ├── 3-实施/                 # 实施总览与实施计划文档
-│   ├── 4-bugs/                 # 生产故障与缺陷根因诊断文档
-│   ├── 5-tests/                # 自动化测试与验证记录
-│   └── 6-review/               # 代码风格与回归审查文档
 └── .github/workflows/          # GitHub Actions 自动化 CI/CD 构建与 Release 流水线
 ```
 
@@ -335,10 +329,6 @@ python scripts/validate-registry.py registry.json
 | [lobster/README.md](lobster/README.md) | LobsterAI Provider 登录方式、配置项、状态文件与升级排障 |
 | [lobster/CHANGELOG.md](lobster/CHANGELOG.md) | LobsterAI Provider 版本变更记录 |
 | [token-usage-tracker/README.md](token-usage-tracker/README.md) | 用量看板数据链路与配置说明 |
-| [doc/3-实施/](doc/3-实施/) | 各插件核心功能与历史重构实施总览报告 |
-| [doc/4-bugs/](doc/4-bugs/) | 生产环境疑难故障诊断（同名模型冲突治理、配置存储转义损坏恢复等） |
-| [doc/5-tests/](doc/5-tests/) | 测试设计、验证脚本与自动化执行报告 |
-| [doc/6-review/](doc/6-review/) | 提交前 6-review 风格与结构审查记录 |
 
 ## 改动日志
 
