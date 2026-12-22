@@ -1,3 +1,22 @@
+## 0.1.1 (2026-12-22)
+
+### 修复
+
+- **管理路由与资源路由注册补上 Handler**：宿主 `normalizeManagementRoute` 与 `normalizeResourceRoute` 以 `Handler != nil` 判定路由有效，缺失时整条路由被静默跳过。此前 `managementRoute` / `resourceRoute` 未设置 Handler，导致 `/v0/management/plugins/<id>/*` 全部 404、面板资源 `/v0/resource/plugins/<id>/panel` 返回 502。现为两类路由补齐非空 Handler（本地适配器实现 `pluginapi.ManagementHandler`，仅满足有效性判定，经宿主 RPC 时仍由宿主注入真正的适配器）。
+- **插件标识改名**：`providerName` 从 `xiaohuanxiong` 改为 `shangtang-provider`，与插件 ID 逐字一致，管理路由前缀、资源路由前缀、面板 API 基址、auth 文件名前缀与积分快照文件名随之统一。auth 文件名形如 `shangtang-provider-<uid>.json`，快照名为 `shangtang-provider-credits.json`。
+- **发布与文档登记同步**：`build.yml` 的 tag 触发、workflow_dispatch 选项、构建矩阵与 Release 展示名，`registry.json` 的插件 id 与资产 URL，README 插件表行均已改为 `shangtang-provider`。
+
+### 涉及文件
+
+- 修改：`xiaohuanxiong/main.go`、`xiaohuanxiong/management.go`、`xiaohuanxiong/auth_store.go`、`xiaohuanxiong/credits_snapshot.go`、`xiaohuanxiong/scheduler.go`、`xiaohuanxiong/executor.go`、`xiaohuanxiong/panel.html`、`xiaohuanxiong/VERSION`、`xiaohuanxiong/CHANGELOG.md`
+- 修改：`test/xiaohuanxiong/` 下 7 个测试与 1 个 Node 校验脚本的断言字面量
+- 修改：`.github/workflows/build.yml`、`registry.json`、`README.md`
+
+### 验证
+
+- `python scripts/cgo-shim-build.py xiaohuanxiong`：go build / vet / test 全绿
+- 面板 4 个 Node 行为校验脚本全部 PASS
+
 ## 0.1.0 (2026-12-21)
 
 ### 新增

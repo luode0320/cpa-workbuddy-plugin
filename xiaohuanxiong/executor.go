@@ -104,7 +104,7 @@ type executorStreamRequest struct {
 
 // executorIdentifier 返回 executor.identifier 的 provider 标识。
 // [参数] 无。
-// [返回] identifierResponse：identifier 固定为 xiaohuanxiong。
+// [返回] identifierResponse：identifier 固定为 providerName。
 // 最近修改时间：2026-12-21；改动原因：TASK-04 实现 executor.identifier 分支。
 func executorIdentifier() identifierResponse {
 	return identifierResponse{Identifier: providerName}

@@ -202,7 +202,7 @@ textarea{background:var(--input-bg);color:var(--fg);border:1px solid var(--borde
 </div>
 <script>
 // 管理 API 基址必须与插件 id 一致。
-const API = "/v0/management/plugins/xiaohuanxiong";
+const API = "/v0/management/plugins/shangtang-provider";
 
 /* 主题切换：在 light、white、dark 三态之间循环并写入根元素 data-theme；
    light 对应移除 data-theme，由 :root 默认变量承载。 */
@@ -561,10 +561,10 @@ async function downloadExportJson(){
   try{
     const data = await panelApi("/export", {method: "GET"});
     const blob = new Blob([JSON.stringify(data, null, 2)], {type: "application/json"});
-    triggerDownload(blob, "xiaohuanxiong-credentials.json");
+    triggerDownload(blob, "shangtang-provider-credentials.json");
     return data;
   }catch(err){
-    console.error("[xiaohuanxiong] 导出 JSON 失败", err);
+    console.error("[shangtang-provider] 导出 JSON 失败", err);
     return null;
   }
 }
@@ -582,10 +582,10 @@ async function downloadExportZip(){
       throw new Error(reason);
     }
     const blob = await resp.blob();
-    triggerDownload(blob, "xiaohuanxiong-credentials.zip");
+    triggerDownload(blob, "shangtang-provider-credentials.zip");
     return blob;
   }catch(err){
-    console.error("[xiaohuanxiong] 导出 ZIP 失败", err);
+    console.error("[shangtang-provider] 导出 ZIP 失败", err);
     return null;
   }
 }
@@ -650,7 +650,7 @@ function onPanelActionClick(ev){
     button: node,
   };
   Promise.resolve(handlePanelAction(action, payload)).catch(function(err){
-    console.error("[xiaohuanxiong] 面板动作失败", action, err);
+    console.error("[shangtang-provider] 面板动作失败", action, err);
   });
 }
 
@@ -659,7 +659,7 @@ function onPanelActionClick(ev){
   document.addEventListener("click", onPanelActionClick);
   document.addEventListener("DOMContentLoaded", function(){
     handlePanelAction("refresh-credits", {}).catch(function(err){
-      console.error("[xiaohuanxiong] 首屏加载积分失败", err);
+      console.error("[shangtang-provider] 首屏加载积分失败", err);
     });
   });
 })();

@@ -38,7 +38,7 @@ for (const [theme, tokens] of Object.entries(requiredTokens)) {
 const apiMatch = html.match(/const\s+API\s*=\s*"([^"]+)"/);
 check(apiMatch !== null, "未找到 const API 定义");
 if (apiMatch !== null) {
-  check(apiMatch[1] === "/v0/management/plugins/xiaohuanxiong", `const API 期望 /v0/management/plugins/xiaohuanxiong，实际 ${apiMatch[1]}`);
+  check(apiMatch[1] === "/v0/management/plugins/shangtang-provider", `const API 期望 /v0/management/plugins/shangtang-provider，实际 ${apiMatch[1]}`);
 }
 
 // 3. 恰好两个 script 块，且均通过语法校验（两段结构不合并）。

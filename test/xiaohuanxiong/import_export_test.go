@@ -403,7 +403,7 @@ func TestImportAccountsFromDocFormats(t *testing.T) {
 	}
 
 	// 2. 导出文档形态导入 1 个账号。
-	docRaw := []byte(`{"version":1,"plugin":"xiaohuanxiong","count":1,"accounts":[{"name":"xiaohuanxiong-uid-doc-1.json","auth_index":"uid-doc-1","credential":{"access_token":"tok-doc-1","refresh_token":"tok-doc-refresh","user_id":"uid-doc-1"}}]}`)
+	docRaw := []byte(`{"version":1,"plugin":"shangtang-provider","count":1,"accounts":[{"name":"shangtang-provider-uid-doc-1.json","auth_index":"uid-doc-1","credential":{"access_token":"tok-doc-1","refresh_token":"tok-doc-refresh","user_id":"uid-doc-1"}}]}`)
 	results, err = importAccountsFromDoc(docRaw)
 	if err != nil {
 		t.Fatalf("导出文档形态导入返回错误: %v", err)

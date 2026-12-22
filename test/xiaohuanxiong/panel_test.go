@@ -17,8 +17,8 @@ import (
 // [返回] 无。
 // 最近修改时间：2026-12-21；改动原因：TASK-11 补齐 TEST-11 的 servePanel 响应断言。
 func TestServePanelResponse(t *testing.T) {
-	if panelAPIBase != "/v0/management/plugins/xiaohuanxiong" {
-		t.Fatalf("panelAPIBase 期望 /v0/management/plugins/xiaohuanxiong，实际 %s", panelAPIBase)
+	if panelAPIBase != "/v0/management/plugins/shangtang-provider" {
+		t.Fatalf("panelAPIBase 期望 /v0/management/plugins/shangtang-provider，实际 %s", panelAPIBase)
 	}
 	req := httptest.NewRequest(http.MethodGet, panelResourcePath, nil)
 	rec := httptest.NewRecorder()
@@ -33,7 +33,7 @@ func TestServePanelResponse(t *testing.T) {
 		t.Fatalf("Cache-Control 期望 %s，实际 %s", panelCacheControl, got)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "const API = \"/v0/management/plugins/xiaohuanxiong\"") {
+	if !strings.Contains(body, "const API = \"/v0/management/plugins/shangtang-provider\"") {
 		t.Fatalf("servePanel 响应体缺少期望的 const API 字面值")
 	}
 	if body != string(panelHTML) {

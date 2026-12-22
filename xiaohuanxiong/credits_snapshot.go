@@ -17,7 +17,7 @@ import (
 
 const (
 	// creditsSnapshotName 是积分快照 sidecar 文件名，落在 <root>/data/ 下。
-	creditsSnapshotName = "xiaohuanxiong-credits.json"
+	creditsSnapshotName = providerName + "-credits.json"
 	// creditsSnapshotVersion 是 sidecar 结构版本，版本不认识时按空快照处理。
 	creditsSnapshotVersion = 1
 	// unknownCredits 表示积分未知，不参与总积分累加。
@@ -112,7 +112,7 @@ func creditSnapshotFromPoints(availablePoints, totalChargeable *int64) creditSna
 
 // creditSnapshotPath 返回 sidecar 文件的落盘路径，并在目录不存在时创建数据目录。
 // [参数] root：CLIProxyAPI 根目录；空串时按进程工作目录推导。
-// [返回] string：<root>/data/xiaohuanxiong-credits.json 形态的路径。
+// [返回] string：<root>/data/<providerName>-credits.json 形态的路径。
 // 最近修改时间：2026-12-21；改动原因：TASK-06 对照 workbuddy-ai/credits_snapshot.go:138 建立 sidecar 路径规则。
 func creditSnapshotPath(root string) string {
 	root = strings.TrimSpace(root)
@@ -407,7 +407,7 @@ func writeCreditsFileAtomic(path string, raw []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), creditsDataDirMode); err != nil {
 		return err
 	}
-	tmpFile, err := os.CreateTemp(filepath.Dir(path), ".xiaohuanxiong-credits-*.tmp")
+	tmpFile, err := os.CreateTemp(filepath.Dir(path), "."+providerName+"-credits-*.tmp")
 	if err != nil {
 		return err
 	}

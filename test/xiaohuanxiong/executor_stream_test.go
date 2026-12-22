@@ -514,10 +514,10 @@ func TestExecutorIdentifier(t *testing.T) {
 	env := xhxCallEnvelope(t, pluginabi.MethodExecutorIdentifier, nil)
 	var res identifierResponse
 	xhxDecodeResult(t, env, &res)
-	if providerName != "xiaohuanxiong" || res.Identifier != providerName {
-		t.Fatalf("executor.identifier 期望 xiaohuanxiong，实际: %+v", res)
+	if providerName != "shangtang-provider" || res.Identifier != providerName {
+		t.Fatalf("executor.identifier 期望 shangtang-provider，实际: %+v", res)
 	}
-	if !strings.Contains(string(env.Result), `"identifier":"xiaohuanxiong"`) {
+	if !strings.Contains(string(env.Result), `"identifier":"shangtang-provider"`) {
 		t.Fatalf("executor.identifier 响应原文不符合预期: %s", string(env.Result))
 	}
 }

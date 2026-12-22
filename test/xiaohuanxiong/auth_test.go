@@ -120,7 +120,7 @@ func TestAuthIdentifierAndParse(t *testing.T) {
 	})
 	parseReq := xhxMustJSON(t, pluginapi.AuthParseRequest{
 		Provider: providerName,
-		FileName: "xiaohuanxiong-uid-parse.json",
+		FileName: "shangtang-provider-uid-parse.json",
 		RawJSON:  parseRaw,
 		Host:     pluginapi.HostConfigSummary{AuthDir: dir},
 	})
@@ -131,7 +131,7 @@ func TestAuthIdentifierAndParse(t *testing.T) {
 		t.Fatalf("小浣熊文档应被 auth.parse 处理")
 	}
 	authData := parseRes.Auth
-	if authData.Provider != providerName || authData.FileName != "xiaohuanxiong-uid-parse.json" || authData.ID != "" || !authData.Disabled {
+	if authData.Provider != providerName || authData.FileName != "shangtang-provider-uid-parse.json" || authData.ID != "" || !authData.Disabled {
 		t.Fatalf("auth.parse 回传 AuthData 不符合预期: %+v", authData)
 	}
 	if got, _ := authData.Metadata["auth_id"].(string); got != "uid-parse" {
@@ -172,7 +172,7 @@ func TestAuthIdentifierAndParse(t *testing.T) {
 	})
 	iamReq := xhxMustJSON(t, pluginapi.AuthParseRequest{
 		Provider: providerName,
-		FileName: "xiaohuanxiong-uid-iam.json",
+		FileName: "shangtang-provider-uid-iam.json",
 		RawJSON:  iamRaw,
 		Host:     pluginapi.HostConfigSummary{AuthDir: dir},
 	})
@@ -238,7 +238,7 @@ func TestWriteLoadListAndMergeAuth(t *testing.T) {
 		t.Fatalf("buildAuthDoc 返回错误: %v", err)
 	}
 	path := filepath.Join(dir, authFileNameFor(sa))
-	if filepath.Base(path) != "xiaohuanxiong-uid-disk.json" {
+	if filepath.Base(path) != "shangtang-provider-uid-disk.json" {
 		t.Fatalf("auth 文件名不符合预期: %s", filepath.Base(path))
 	}
 	if err := writeAuthFileDirect(path, doc); err != nil {
@@ -282,7 +282,7 @@ func TestWriteLoadListAndMergeAuth(t *testing.T) {
 			t.Fatalf("写入无关文件失败: %v", err)
 		}
 	}
-	if err := os.Mkdir(filepath.Join(dir, "xiaohuanxiong-sub.json"), 0o700); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, "shangtang-provider-sub.json"), 0o700); err != nil {
 		t.Fatalf("创建无关子目录失败: %v", err)
 	}
 	files, err := listAuthFiles()
@@ -331,10 +331,10 @@ func TestWriteLoadListAndMergeAuth(t *testing.T) {
 	if err := writeAuthFileDirect(filepath.Join(dir, "other.json"), doc); err == nil {
 		t.Fatalf("非本插件文件名应拒绝直写")
 	}
-	if err := writeAuthFileDirect("xiaohuanxiong-rel.json", doc); err == nil {
+	if err := writeAuthFileDirect("shangtang-provider-rel.json", doc); err == nil {
 		t.Fatalf("相对路径应拒绝直写")
 	}
-	escape := dir + string(filepath.Separator) + ".." + string(filepath.Separator) + "xiaohuanxiong-escape.json"
+	escape := dir + string(filepath.Separator) + ".." + string(filepath.Separator) + "shangtang-provider-escape.json"
 	if err := writeAuthFileDirect(escape, doc); err == nil {
 		t.Fatalf("含上级目录穿越的路径应拒绝直写")
 	}
@@ -418,7 +418,7 @@ func TestRefreshConflictRetryOnce(t *testing.T) {
 	if err := writeAuthFileDirect(latestPath, latestDoc); err != nil {
 		t.Fatalf("写入磁盘最新凭据失败: %v", err)
 	}
-	alwaysPath := filepath.Join(dir, "xiaohuanxiong-uid-always.json")
+	alwaysPath := filepath.Join(dir, "shangtang-provider-uid-always.json")
 	alwaysDoc, err := buildAuthDoc(&storedAuth{AccessToken: oldToken, RefreshToken: "rt-always", UserID: "uid-always", OfficeIdentity: "team-abc"})
 	if err != nil {
 		t.Fatalf("buildAuthDoc always 失败: %v", err)
@@ -678,7 +678,7 @@ func TestLoginPollPendingThenSuccess(t *testing.T) {
 	if successRes.Status != pluginapi.AuthLoginStatusSuccess {
 		t.Fatalf("已提交授权码期望 success，实际 %s（%s）", successRes.Status, successRes.Message)
 	}
-	if successRes.Auth.ID != "uidlogin" || successRes.Auth.Provider != providerName || successRes.Auth.FileName != "xiaohuanxiong-uidlogin.json" {
+	if successRes.Auth.ID != "uidlogin" || successRes.Auth.Provider != providerName || successRes.Auth.FileName != "shangtang-provider-uidlogin.json" {
 		t.Fatalf("登录成功 AuthData 不符合预期: %+v", successRes.Auth)
 	}
 	if got, _ := successRes.Auth.Metadata["auth_id"].(string); got != "uidlogin" {

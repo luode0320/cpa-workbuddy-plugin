@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -74,25 +75,43 @@ const (
 const authDirUnavailableMessage = "auth 目录不可用"
 
 // managementRoute 描述一条管理 API 路由声明。
+// handler 与宿主 ManagementRoute.Handler 语义一致：宿主注册时据 Non-nil 判定有效，
+// 无效路由（Handler 为 nil）会被宿主静默跳过，对应请求一律 404/502。
 type managementRoute struct {
-	Method      string `json:"method"`
-	Path        string `json:"path"`
-	Description string `json:"description,omitempty"`
+	Method      string                       `json:"method"`
+	Path        string                       `json:"path"`
+	Description string                       `json:"description,omitempty"`
+	Handler     pluginapi.ManagementHandler  `json:"-"`
 }
 
 // resourceRoute 描述一个静态资源入口（如面板）。
+// Handler 与宿主 ResourceRoute.Handler 语义一致，必须指向本插件管理入口。
 type resourceRoute struct {
-	Path        string `json:"path"`
-	Menu        string `json:"menu,omitempty"`
-	Description string `json:"description,omitempty"`
+	Path        string                       `json:"path"`
+	Menu        string                       `json:"menu,omitempty"`
+	Description string                       `json:"description,omitempty"`
 	// Type 是资源响应的内容类型，供宿主与前台识别响应格式。
-	Type string `json:"type,omitempty"`
+	Type    string                      `json:"type,omitempty"`
+	Handler pluginapi.ManagementHandler `json:"-"`
 }
 
 // managementRegistrationResponse 是 management.register 的响应结构。
 type managementRegistrationResponse struct {
 	Routes    []managementRoute `json:"routes,omitempty"`
 	Resources []resourceRoute   `json:"resources,omitempty"`
+}
+
+// managementRouteSpec 是路由表里的一条注册项，同时保存声明与处理函数。
+// managementRouteFunc 把普通处理函数适配成宿主需要的 pluginapi.ManagementHandler。
+// 宿主经 RPC 解码后会用自己的适配器覆盖 Handler，本地非空实例只用于满足路由有效性判定。
+type managementRouteFunc func(pluginapi.ManagementRequest) (pluginapi.ManagementResponse, error)
+
+// HandleManagement 实现 pluginapi.ManagementHandler 接口，直接转调函数体。
+// [参数] ctx：宿主请求上下文（本地适配不使用）；req：宿主管理请求。
+// [返回] pluginapi.ManagementResponse：处理结果；error：处理失败时的错误。
+// 最近修改时间：2026-12-22；改动原因：修复管理路由与资源路由因 Handler 为 nil 被宿主跳过导致的 404/502。
+func (f managementRouteFunc) HandleManagement(_ context.Context, req pluginapi.ManagementRequest) (pluginapi.ManagementResponse, error) {
+	return f(req)
 }
 
 // managementRouteSpec 是路由表里的一条注册项，同时保存声明与处理函数。
@@ -139,14 +158,21 @@ func registerManagementRoute(method, path, description string, handler func(plug
 	if handler == nil {
 		return
 	}
-	managementRoutes = append(managementRoutes, managementRouteSpec{
+	spec := managementRouteSpec{
 		route: managementRoute{
 			Method:      method,
 			Path:        path,
 			Description: description,
 		},
 		handler: handler,
+	}
+	// 宿主 normalizeManagementRoute 以 Handler != nil 判定路由有效，
+	// 缺失时整条路由被静默跳过（请求 404）。经宿主 RPC 调用时真正的 Handler 由宿主适配器注入，
+	// 这里只需保证非 nil 且不参与 JSON 序列化。
+	spec.route.Handler = managementRouteFunc(func(req pluginapi.ManagementRequest) (pluginapi.ManagementResponse, error) {
+		return managementResultResponse(handler(req)), nil
 	})
+	managementRoutes = append(managementRoutes, spec)
 }
 
 // managementRegistration 返回本插件当前已注册的管理路由表。
@@ -218,12 +244,16 @@ func managementRegistration() managementRegistrationResponse {
 	registerManagementRoute(http.MethodGet, managementBase+mgmtPathLoginPoll, "Poll login status with state and optional authorization code.", func(req pluginapi.ManagementRequest) any {
 		return handleLoginPollManagement(req)
 	})
-	// 9. 面板资源条目：宿主据此暴露 /v0/resource/plugins/xiaohuanxiong/panel。
+	// 9. 面板资源条目：宿主据此暴露 <resourceBase>/panel。
 	managementResources = append(managementResources, resourceRoute{
 		Path:        panelResourcePath,
 		Menu:        pluginDisplayName,
 		Description: "小浣熊面板：积分汇总、账号运维、签到、模型测试与导入导出。",
 		Type:        panelContentType,
+		// 资源路由同样以 Handler != nil 判定有效；缺省会直接 502（management route not found）。
+		Handler: managementRouteFunc(func(req pluginapi.ManagementRequest) (pluginapi.ManagementResponse, error) {
+			return panelResourceResponse(req), nil
+		}),
 	})
 	routes := make([]managementRoute, 0, len(managementRoutes))
 	for _, spec := range managementRoutes {

@@ -130,9 +130,9 @@ func xhxReadCreditSnapshotFromFile(t *testing.T, path string) creditSnapshot {
 // 最近修改时间：2026-12-21；改动原因：TASK-06 覆盖 AC-06-2 与 TEST-06 的映射断言。
 func TestCreditSnapshotPathAndMapping(t *testing.T) {
 	root := xhxUseTestCredits(t)
-	// 1. 路径拼接精确等于 <root>/data/xiaohuanxiong-credits.json，且目录被创建。
+	// 1. 路径拼接精确等于 <root>/data/<providerName>-credits.json，且目录被创建。
 	got := creditSnapshotPath(root)
-	want := filepath.Join(root, "data", "xiaohuanxiong-credits.json")
+	want := filepath.Join(root, "data", "shangtang-provider-credits.json")
 	if got != want {
 		t.Fatalf("sidecar 路径不符合预期: got=%q want=%q", got, want)
 	}

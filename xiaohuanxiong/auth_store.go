@@ -19,11 +19,11 @@ import (
 
 const (
 	// authFilePrefix 是小浣熊物理 auth 文件名前缀，避免与其他 provider 冲突。
-	authFilePrefix = "xiaohuanxiong-"
+	authFilePrefix = providerName + "-"
 	// authFileName 是无 user_id 时的兜底 auth 文件名。
-	authFileName = "xiaohuanxiong.json"
+	authFileName = providerName + ".json"
 	// authWriteTempPattern 是原子写临时文件命名模式，与目标文件同目录保证 rename 原子性。
-	authWriteTempPattern = ".xiaohuanxiong-write-*.tmp"
+	authWriteTempPattern = "." + providerName + "-write-*.tmp"
 	// authDirMode 是新建 auth 目录的权限。
 	authDirMode = 0o700
 	// authFileMode 是直写 auth 文件的权限。
@@ -89,7 +89,7 @@ func sanitizeAuthUID(uid string) string {
 
 // authFileNameFor 返回账号对应的物理 auth 文件名。
 // [参数] sa：凭据文档。
-// [返回] string：形如 xiaohuanxiong-<user_id>.json 的文件名。
+// [返回] string：形如 <providerName>-<user_id>.json 的文件名。
 // 最近修改时间：2026-12-21；改动原因：TASK-03 按 user_id 生成稳定 auth 文件名。
 func authFileNameFor(sa *storedAuth) string {
 	if sa != nil {

@@ -64,11 +64,12 @@ import (
 
 const (
 	// providerName 是插件在宿主侧的 provider 标识，同时决定管理路由前缀。
-	providerName = "xiaohuanxiong"
+	// 必须与插件 ID（宿主注册的 plugin id）保持逐字一致，宿主按插件 ID 挂载管理路由与资源路由前缀。
+	providerName = "shangtang-provider"
 	// pluginDisplayName 是注册元数据中展示给运维人员的中文名称。
 	pluginDisplayName = "小浣熊"
 	// pluginVersion 与同目录 VERSION 文件保持同一版本号。
-	pluginVersion = "0.1.0"
+	pluginVersion = "0.1.1"
 	// pluginRepositoryURL 是插件源码仓库地址，写入注册元数据。
 	pluginRepositoryURL = "https://github.com/luode0320/cpa-workbuddy-plugin"
 )

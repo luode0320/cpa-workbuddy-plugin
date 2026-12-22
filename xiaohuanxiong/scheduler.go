@@ -14,7 +14,7 @@ const (
 	// schedulerNoAccountCode 是候选账号全部不可用时的错误码。
 	schedulerNoAccountCode = "no_available_account"
 	// schedulerNoAccountMessage 是候选账号全部不可用时的错误说明。
-	schedulerNoAccountMessage = "no available xiaohuanxiong account"
+	schedulerNoAccountMessage = "no available " + providerName + " account"
 )
 
 // normalizeSchedulerModel 把调度请求里的模型名归一为上游模型名，空值与对话别名回退默认模型。

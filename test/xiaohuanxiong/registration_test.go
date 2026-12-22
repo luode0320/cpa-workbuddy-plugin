@@ -30,11 +30,11 @@ func xhxCallEnvelope(t *testing.T, method string, request []byte) envelope {
 // [返回] 无。
 // 最近修改时间：2026-12-21；改动原因：TASK-01 覆盖 AC-01-2 注册声明断言。
 func TestRegistrationCapabilities(t *testing.T) {
-	if providerName != "xiaohuanxiong" {
-		t.Fatalf("providerName 期望 xiaohuanxiong，实际 %s", providerName)
+	if providerName != "shangtang-provider" {
+		t.Fatalf("providerName 期望 shangtang-provider，实际 %s", providerName)
 	}
-	if pluginVersion != "0.1.0" {
-		t.Fatalf("pluginVersion 期望 0.1.0，实际 %s", pluginVersion)
+	if pluginVersion != "0.1.1" {
+		t.Fatalf("pluginVersion 期望 0.1.1，实际 %s", pluginVersion)
 	}
 	env := xhxCallEnvelope(t, pluginabi.MethodPluginRegister, nil)
 	if !env.OK {
@@ -129,8 +129,8 @@ func TestUnknownMethod(t *testing.T) {
 // [返回] 无。
 // 最近修改时间：2026-12-21；改动原因：TASK-07 路由表新增 /credits 后更新管理路由断言，避免与 TASK-07 符号操作冲突。
 func TestManagementSkeleton(t *testing.T) {
-	if managementBase != "/plugins/xiaohuanxiong" {
-		t.Fatalf("managementBase 期望 /plugins/xiaohuanxiong，实际 %s", managementBase)
+	if managementBase != "/plugins/shangtang-provider" {
+		t.Fatalf("managementBase 期望 /plugins/shangtang-provider，实际 %s", managementBase)
 	}
 	reg := managementRegistration()
 	if len(reg.Routes) == 0 {
