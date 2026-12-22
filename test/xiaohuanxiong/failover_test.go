@@ -272,17 +272,49 @@ func TestSchedulerPickExcludesCooling(t *testing.T) {
 	if !resThird.Handled || resThird.AuthID == "" || resThird.AuthID == "uid-hot" || resThird.AuthID == "uid-cool" {
 		t.Fatalf("冷却账号不应被选中，实际 %+v", resThird)
 	}
-	// 全部候选不可用时返回 no_available_account。
-	allCoolRaw := xhxMustJSON(t, pluginapi.SchedulerPickRequest{
+	// 混合候选里本插件账号全不可用时应交还内建调度器，不能阻断其它 provider。
+	mixedCoolRaw := xhxMustJSON(t, pluginapi.SchedulerPickRequest{
 		Model: model,
 		Candidates: []pluginapi.SchedulerAuthCandidate{
 			{ID: "uid-cool", Provider: providerName},
 			{ID: "uid-foreign", Provider: "workbuddy"},
 		},
 	})
+	mixedEnv := xhxCallEnvelope(t, pluginabi.MethodSchedulerPick, mixedCoolRaw)
+	if !mixedEnv.OK {
+		t.Fatalf("混合候选不应返回错误封包，实际 %+v", mixedEnv.Error)
+	}
+	var mixedRes pluginapi.SchedulerPickResponse
+	xhxDecodeResult(t, mixedEnv, &mixedRes)
+	if mixedRes.Handled {
+		t.Fatalf("混合候选且本插件无可用账号时应交还内建调度器，实际 %+v", mixedRes)
+	}
+	// 仅本插件候选且全部不可用时返回 no_available_account。
+	allCoolRaw := xhxMustJSON(t, pluginapi.SchedulerPickRequest{
+		Model: model,
+		Candidates: []pluginapi.SchedulerAuthCandidate{
+			{ID: "uid-cool", Provider: providerName},
+		},
+	})
 	errEnv := xhxCallEnvelope(t, pluginabi.MethodSchedulerPick, allCoolRaw)
 	if errEnv.OK || errEnv.Error == nil || errEnv.Error.Code != schedulerNoAccountCode {
 		t.Fatalf("全部候选不可用时应返回 %s，实际 ok=%v err=%+v", schedulerNoAccountCode, errEnv.OK, errEnv.Error)
+	}
+	// 候选集里只有其它 provider 账号时必须返回 Handled:false，交还宿主内建调度器。
+	foreignRaw := xhxMustJSON(t, pluginapi.SchedulerPickRequest{
+		Model: model,
+		Candidates: []pluginapi.SchedulerAuthCandidate{
+			{ID: "uid-foreign", Provider: "workbuddy"},
+		},
+	})
+	foreignEnv := xhxCallEnvelope(t, pluginabi.MethodSchedulerPick, foreignRaw)
+	if !foreignEnv.OK {
+		t.Fatalf("纯其它 provider 候选不应返回错误封包，实际 %+v", foreignEnv.Error)
+	}
+	var foreignRes pluginapi.SchedulerPickResponse
+	xhxDecodeResult(t, foreignEnv, &foreignRes)
+	if foreignRes.Handled {
+		t.Fatalf("纯其它 provider 候选应交还内建调度器，实际 %+v", foreignRes)
 	}
 }
 

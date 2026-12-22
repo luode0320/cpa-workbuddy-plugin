@@ -1,3 +1,19 @@
+## 0.1.3 (2026-12-22)
+
+### 修复
+
+- **启用后其它渠道请求 500**：宿主只要发现任一插件声明 `scheduler` 能力，就会把全站选号都交给该插件；此前本插件的 `scheduler.pick` 在候选集里没有本插件账号（请求其它 provider，例如 `deepseek-flash`）时返回 `no_available_account` 错误封包，宿主收到后直接让整条请求返回 500 `no available shangtang-provider account`，把其它渠道全部阻断。现改为：候选集里没有本插件账号时返回 `Handled:false` 交还宿主内建调度器；混合候选里本插件账号全不可用时同样返回 `Handled:false` 不阻断其它 provider；只有候选集全为本插件账号且都不可用时才返回无可用账号错误。
+
+### 涉及文件
+
+- 修改：`xiaohuanxiong/scheduler.go`、`xiaohuanxiong/main.go`、`xiaohuanxiong/VERSION`、`xiaohuanxiong/CHANGELOG.md`
+- 修改：`test/xiaohuanxiong/failover_test.go`、`test/xiaohuanxiong/registration_test.go`
+
+### 验证
+
+- `python scripts/cgo-shim-build.py xiaohuanxiong`：go build / vet / test 全绿
+- 哨兵测试证实新增调度断言进入编译（shim 输出 FAIL）后已恢复并重跑全绿
+
 ## 0.1.2 (2026-12-22)
 
 ### 修复

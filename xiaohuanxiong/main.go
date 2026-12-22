@@ -69,7 +69,7 @@ const (
 	// pluginDisplayName 是注册元数据中展示给运维人员的中文名称。
 	pluginDisplayName = "小浣熊"
 	// pluginVersion 与同目录 VERSION 文件保持同一版本号。
-	pluginVersion = "0.1.2"
+	pluginVersion = "0.1.3"
 	// pluginRepositoryURL 是插件源码仓库地址，写入注册元数据。
 	pluginRepositoryURL = "https://github.com/luode0320/cpa-workbuddy-plugin"
 	// pluginLogoURL 是插件在 CPA 管理中心展示的图标地址，走仓库自托管 assets/icons。

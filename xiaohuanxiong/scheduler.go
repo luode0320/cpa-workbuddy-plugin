@@ -67,21 +67,27 @@ func schedulerCreditScore(authID string) int64 {
 }
 
 // handleSchedulerPick 处理宿主 scheduler.pick：排除停用与冷却账号，按积分高优先排序后交由会话粘性选号。
+// 宿主把全站选号交给任一声明 scheduler 能力的插件，候选集里可能只有其它 provider 的账号；
+// 这类请求必须返回 Handled:false 交还内建调度器，不能返回错误，否则会阻断其它渠道的请求。
 // [参数] raw：宿主调度请求 JSON。
 // [返回] []byte：调度响应封包；error：请求解析失败时的错误。
-// 最近修改时间：2026-12-21；改动原因：TASK-10 实现调度选择分派与冷却账号排除。
+// 最近修改时间：2026-12-22；改动原因：无本插件候选时交还宿主内建调度器，修复启用后其它渠道 500。
 func handleSchedulerPick(raw []byte) ([]byte, error) {
 	var req pluginapi.SchedulerPickRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return nil, err
 	}
 	upstreamModel := normalizeSchedulerModel(req.Model)
-	// 1. 只保留本插件候选，停用账号与冷却中账号不参与选择。
+	// 1. 只保留本插件候选，停用账号与冷却中账号不参与选择；同时记录候选集里是否有其它 provider。
 	available := make([]pluginapi.SchedulerAuthCandidate, 0, len(req.Candidates))
+	hasOwnCandidate := false
+	hasForeignCandidate := false
 	for _, c := range req.Candidates {
 		if c.Provider != providerName {
+			hasForeignCandidate = true
 			continue
 		}
+		hasOwnCandidate = true
 		if schedulerCandidateDisabled(c) {
 			continue
 		}
@@ -90,7 +96,15 @@ func handleSchedulerPick(raw []byte) ([]byte, error) {
 		}
 		available = append(available, c)
 	}
+	// 2. 候选集里没有本插件账号：交还宿主内建调度器改派其它 provider。
+	if !hasOwnCandidate {
+		return okEnvelope(pluginapi.SchedulerPickResponse{Handled: false})
+	}
 	if len(available) == 0 {
+		// 3. 混合候选里本插件账号全不可用时不阻断其它 provider；仅本插件候选时才显式报无可用账号。
+		if hasForeignCandidate {
+			return okEnvelope(pluginapi.SchedulerPickResponse{Handled: false})
+		}
 		return errorEnvelope(schedulerNoAccountCode, schedulerNoAccountMessage), nil
 	}
 	// 2. 健康平摊轮询：高积分优先，未测（-1）沉底，积分只影响排序不影响可用性。
