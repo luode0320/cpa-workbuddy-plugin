@@ -3204,7 +3204,7 @@
       "logo": "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/Shangtang.png",
       "description": "Xiaohuanxiong (xiaohuanxiong.com) provider for CLIProxyAPI: account login and token refresh, dynamic model discovery, OpenAI-compatible chat completions executor with SSE streaming, credits snapshot and billing summary, 8-hour keepalive and daily check-in, tiered account failover cooldown, import/export and a management panel.",
       "author": "luode0320",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "repository": "https://github.com/luode0320/cpa-workbuddy-plugin",
       "homepage": "https://github.com/luode0320/cpa-workbuddy-plugin/tree/main/xiaohuanxiong",
       "license": "MIT",
@@ -3221,66 +3221,80 @@
           {
             "goos": "linux",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.4/shangtang-provider_0.1.4_linux_amd64.zip",
-            "sha256": "d566baa0b8467b4647289cf3d6f67b95980dc2cd76b58e09c33b4b2a160f3f62",
-            "size": 3256130
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.5/shangtang-provider_0.1.5_linux_amd64.zip",
+            "sha256": "24c348a0842d9a7ff80c5c201a42e0b6a840817958df5d7e9ec5dfaad56030f4",
+            "size": 3257685
           },
           {
             "goos": "linux",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.4/shangtang-provider_0.1.4_linux_arm64.zip",
-            "sha256": "07433988b2673f09b8f0476f832234725f2736a51c28ef19184f2d192e08d1ed",
-            "size": 2956683
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.5/shangtang-provider_0.1.5_linux_arm64.zip",
+            "sha256": "8b980b84b8d25b9ae83a5ad3ce5393ddad182a6612f79b8c6dc102ac581a8662",
+            "size": 2958272
           },
           {
             "goos": "windows",
             "goarch": "amd64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.4/shangtang-provider_0.1.4_windows_amd64.zip",
-            "sha256": "e4cb7313d15db2dc341a5d1b86eeb57eaf1bb2dfd35868e857083a55a7e89cfd",
-            "size": 3179650
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.5/shangtang-provider_0.1.5_windows_amd64.zip",
+            "sha256": "24817d823571f05dbb5d31540c962224fd6eb3e939538a30fd10afbb5276f8a2",
+            "size": 3180959
           },
           {
             "goos": "windows",
             "goarch": "arm64",
-            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.4/shangtang-provider_0.1.4_windows_arm64.zip",
-            "sha256": "88ec7d7c9a9e403cab3dfb58a6f068b3df1e01336f27615c685254f336dbd11d",
-            "size": 2940116
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.5/shangtang-provider_0.1.5_windows_arm64.zip",
+            "sha256": "42220b1dd56c23a2dd6852be69dfa73b6dec52c2f774e8796f482b1edc3e186f",
+            "size": 2941804
+          },
+          {
+            "goos": "darwin",
+            "goarch": "amd64",
+            "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.5/shangtang-provider_0.1.5_darwin_amd64.zip",
+            "sha256": "5470ebe8855f5caaef3892651220c38f344d6abbe102ced4149148f2a897b66b",
+            "size": 3104084
           }
         ]
       },
       "versions": [
         {
-          "version": "0.1.4",
+          "version": "0.1.5",
           "install": {
             "type": "direct",
             "artifacts": [
               {
                 "goos": "linux",
                 "goarch": "amd64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.4/shangtang-provider_0.1.4_linux_amd64.zip",
-                "sha256": "d566baa0b8467b4647289cf3d6f67b95980dc2cd76b58e09c33b4b2a160f3f62",
-                "size": 3256130
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.5/shangtang-provider_0.1.5_linux_amd64.zip",
+                "sha256": "24c348a0842d9a7ff80c5c201a42e0b6a840817958df5d7e9ec5dfaad56030f4",
+                "size": 3257685
               },
               {
                 "goos": "linux",
                 "goarch": "arm64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.4/shangtang-provider_0.1.4_linux_arm64.zip",
-                "sha256": "07433988b2673f09b8f0476f832234725f2736a51c28ef19184f2d192e08d1ed",
-                "size": 2956683
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.5/shangtang-provider_0.1.5_linux_arm64.zip",
+                "sha256": "8b980b84b8d25b9ae83a5ad3ce5393ddad182a6612f79b8c6dc102ac581a8662",
+                "size": 2958272
               },
               {
                 "goos": "windows",
                 "goarch": "amd64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.4/shangtang-provider_0.1.4_windows_amd64.zip",
-                "sha256": "e4cb7313d15db2dc341a5d1b86eeb57eaf1bb2dfd35868e857083a55a7e89cfd",
-                "size": 3179650
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.5/shangtang-provider_0.1.5_windows_amd64.zip",
+                "sha256": "24817d823571f05dbb5d31540c962224fd6eb3e939538a30fd10afbb5276f8a2",
+                "size": 3180959
               },
               {
                 "goos": "windows",
                 "goarch": "arm64",
-                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.4/shangtang-provider_0.1.4_windows_arm64.zip",
-                "sha256": "88ec7d7c9a9e403cab3dfb58a6f068b3df1e01336f27615c685254f336dbd11d",
-                "size": 2940116
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.5/shangtang-provider_0.1.5_windows_arm64.zip",
+                "sha256": "42220b1dd56c23a2dd6852be69dfa73b6dec52c2f774e8796f482b1edc3e186f",
+                "size": 2941804
+              },
+              {
+                "goos": "darwin",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.5/shangtang-provider_0.1.5_darwin_amd64.zip",
+                "sha256": "5470ebe8855f5caaef3892651220c38f344d6abbe102ced4149148f2a897b66b",
+                "size": 3104084
               }
             ]
           }
@@ -3439,6 +3453,42 @@
                 "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.3/shangtang-provider_0.1.3_windows_arm64.zip",
                 "sha256": "c5d5f43e550b5bd9b48ff7c0260fc48eeca625c397f3c45369b0628e7feb198c",
                 "size": 2939709
+              }
+            ]
+          }
+        },
+        {
+          "version": "0.1.4",
+          "install": {
+            "type": "direct",
+            "artifacts": [
+              {
+                "goos": "linux",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.4/shangtang-provider_0.1.4_linux_amd64.zip",
+                "sha256": "d566baa0b8467b4647289cf3d6f67b95980dc2cd76b58e09c33b4b2a160f3f62",
+                "size": 3256130
+              },
+              {
+                "goos": "linux",
+                "goarch": "arm64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.4/shangtang-provider_0.1.4_linux_arm64.zip",
+                "sha256": "07433988b2673f09b8f0476f832234725f2736a51c28ef19184f2d192e08d1ed",
+                "size": 2956683
+              },
+              {
+                "goos": "windows",
+                "goarch": "amd64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.4/shangtang-provider_0.1.4_windows_amd64.zip",
+                "sha256": "e4cb7313d15db2dc341a5d1b86eeb57eaf1bb2dfd35868e857083a55a7e89cfd",
+                "size": 3179650
+              },
+              {
+                "goos": "windows",
+                "goarch": "arm64",
+                "url": "https://github.com/luode0320/cpa-workbuddy-plugin/releases/download/shangtang-provider-v0.1.4/shangtang-provider_0.1.4_windows_arm64.zip",
+                "sha256": "88ec7d7c9a9e403cab3dfb58a6f068b3df1e01336f27615c685254f336dbd11d",
+                "size": 2940116
               }
             ]
           }
