@@ -1,4 +1,4 @@
-// panel_accounts_repro.mjs 校验小浣熊面板的积分汇总卡与账号卡：
+// panel_accounts_repro.mjs 校验shangtang面板的积分汇总卡与账号卡：
 // 两段脚本语法、data-action 与 case 分支一一对应、汇总与账号渲染函数字段。
 // 只读取 panel.html，不启动浏览器、不访问网络。
 import { readFileSync } from "node:fs";

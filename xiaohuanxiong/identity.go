@@ -1,4 +1,4 @@
-// identity.go 定义小浣熊上游身份标识常量。
+// identity.go 定义shangtang上游身份标识常量。
 package main
 
 const (

@@ -199,7 +199,7 @@ jobs:
               "deveco-provider": "deveco",
               # 讯飞 Loomy 桌面客户端，插件 ID 带 -provider，源码目录为短名。
               "loomy-provider": "loomy",
-              # 小浣熊（xiaohuanxiong.com），插件 ID 带 -provider，源码目录为短名。
+              # shangtang（xiaohuanxiong.com），插件 ID 带 -provider，源码目录为短名。
               "shangtang-provider": "xiaohuanxiong",
           }
           NATIVE = [

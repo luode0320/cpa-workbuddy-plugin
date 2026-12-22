@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>小浣熊面板</title>
+<title>shangtang 面板</title>
 <style>
 /* 三套主题变量与 CPA 管理面板（key-policy / themes.scss）对齐：
    默认 :root 为 light（纸感），data-theme=white 与 data-theme=dark 覆盖；嵌入 iframe 时同步父页面主题。 */
@@ -131,7 +131,7 @@ textarea{background:var(--input-bg);color:var(--fg);border:1px solid var(--borde
 <body>
 <div class="wrap">
   <!-- 页头：标题与说明 -->
-  <h1>小浣熊面板</h1>
+  <h1>shangtang 面板</h1>
   <div class="sub">积分汇总、账号运维、签到、模型测试与导入导出</div>
 
   <!-- 工具栏：主题切换（light、white、dark 三态循环）、刷新积分、账号登录与导入导出动作 -->
@@ -176,7 +176,7 @@ textarea{background:var(--input-bg);color:var(--fg);border:1px solid var(--borde
       <label for="loginUrl">授权地址</label>
       <input id="loginUrl" readonly>
     </div>
-    <div class="hint" style="margin-top:8px">官方授权页登录后会唤起小浣熊客户端，这是正常现象；若浏览器地址栏出现 office-raccoon://auth/callback?code=... 开头的地址，请复制完整地址粘贴到下方输入框再点「提交并查询结果」。</div>
+    <div class="hint" style="margin-top:8px">官方授权页登录后会唤起 shangtang 客户端，这是正常现象；若浏览器地址栏出现 office-raccoon://auth/callback?code=... 开头的地址，请复制完整地址粘贴到下方输入框再点「提交并查询结果」。</div>
     <div class="modal-row">
       <label for="loginCodeInput">回调地址或授权码</label>
       <input id="loginCodeInput" placeholder="粘贴 office-raccoon://auth/callback?code=... 或授权码">
@@ -294,7 +294,7 @@ function renderAccounts(list){
   if(!mount) return;
   const items = Array.isArray(list) ? list : (list && Array.isArray(list.items) ? list.items : []);
   if(items.length === 0){
-    mount.innerHTML = `<div class="card empty-card">暂无可展示的小浣熊账号</div>`;
+    mount.innerHTML = `<div class="card empty-card">暂无可展示的 shangtang 账号</div>`;
     return;
   }
   mount.innerHTML = items.map(function(item){
@@ -328,7 +328,7 @@ function showCheckinFeedback(authIndex, data){
   let text = "";
   if(status === "captcha_required" || code === "captcha_required"){
     kind = "warn";
-    text = "需要验证码：请到小浣熊客户端完成每日领取，面板不伪造 captcha_param";
+    text = "需要验证码：请到 shangtang 客户端完成每日领取，面板不伪造 captcha_param";
   } else if(status === "done"){
     text = "签到成功，获得 " + (data && data.granted_points ? data.granted_points : 0) + " 积分";
   } else if(status === "already_claimed"){

@@ -1,4 +1,4 @@
-// checkin.go 实现小浣熊每日签到的判定与领取：读取 setting_info 的 daily_point_claim 状态、
+// checkin.go 实现shangtang每日签到的判定与领取：读取 setting_info 的 daily_point_claim 状态、
 // 走 prepare 加 claim 两段式领取、一次性首登奖补偿领取、自动签到与手动签到入口及签到配置读写。
 //
 // 按 DEC-10：插件侧无法生成 captcha_param（客户端阿里云验证码 SDK 产出），

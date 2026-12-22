@@ -2,12 +2,15 @@
 
 ### 修复
 
+- **中文展示名统一为 shangtang**：宿主注册元数据 `metadata.name`、面板标题与提示文案、管理资源描述、登录桥接页文案全部由「小浣熊」改为 `shangtang`；上游授权页 `appname=办公小浣熊客户端` 为官方固定参数，保持不变。
 - **启用后其它渠道请求 500**：宿主只要发现任一插件声明 `scheduler` 能力，就会把全站选号都交给该插件；此前本插件的 `scheduler.pick` 在候选集里没有本插件账号（请求其它 provider，例如 `deepseek-flash`）时返回 `no_available_account` 错误封包，宿主收到后直接让整条请求返回 500 `no available shangtang-provider account`，把其它渠道全部阻断。现改为：候选集里没有本插件账号时返回 `Handled:false` 交还宿主内建调度器；混合候选里本插件账号全不可用时同样返回 `Handled:false` 不阻断其它 provider；只有候选集全为本插件账号且都不可用时才返回无可用账号错误。
 
 ### 涉及文件
 
 - 修改：`xiaohuanxiong/scheduler.go`、`xiaohuanxiong/main.go`、`xiaohuanxiong/VERSION`、`xiaohuanxiong/CHANGELOG.md`
-- 修改：`test/xiaohuanxiong/failover_test.go`、`test/xiaohuanxiong/registration_test.go`
+- 修改：`xiaohuanxiong/panel.html`、`xiaohuanxiong/oauth_bridge.go`、`xiaohuanxiong/management.go`、`xiaohuanxiong/auth_store.go`、`xiaohuanxiong/billing.go`、`xiaohuanxiong/checkin.go`、`xiaohuanxiong/chat.go`、`xiaohuanxiong/identity.go`、`xiaohuanxiong/keepalive.go`、`xiaohuanxiong/panel.go`
+- 修改：`test/xiaohuanxiong/failover_test.go`、`test/xiaohuanxiong/registration_test.go`、`test/xiaohuanxiong/auth_test.go`、`test/xiaohuanxiong/panel_*_repro.mjs`
+- 修改：`README.md`、`.github/workflows/build.yml`
 
 ### 验证
 

@@ -128,7 +128,7 @@ func TestAuthIdentifierAndParse(t *testing.T) {
 	var parseRes pluginapi.AuthParseResponse
 	xhxDecodeResult(t, parseEnv, &parseRes)
 	if !parseRes.Handled {
-		t.Fatalf("小浣熊文档应被 auth.parse 处理")
+		t.Fatalf("shangtang 文档应被 auth.parse 处理")
 	}
 	authData := parseRes.Auth
 	if authData.Provider != providerName || authData.FileName != "shangtang-provider-uid-parse.json" || authData.ID != "" || !authData.Disabled {
@@ -208,7 +208,7 @@ func TestAuthIdentifierAndParse(t *testing.T) {
 	var foreignRes pluginapi.AuthParseResponse
 	xhxDecodeResult(t, foreignEnv, &foreignRes)
 	if foreignRes.Handled {
-		t.Fatalf("其他 provider 文档不应被小浣熊插件处理")
+		t.Fatalf("其他 provider 文档不应被 shangtang 插件处理")
 	}
 }
 

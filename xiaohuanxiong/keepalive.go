@@ -1,4 +1,4 @@
-// keepalive.go 实现小浣熊插件的八小时续期：间隔夹取、到期判定、单次续期执行与续期状态查询。
+// keepalive.go 实现shangtang插件的八小时续期：间隔夹取、到期判定、单次续期执行与续期状态查询。
 // 续期对启用账号先做一次流式活泼探活，再只对非 IAM 账号调用刷新；IAM 账号跳过刷新并记 renew_skipped_iam。
 package main
 

@@ -1,4 +1,4 @@
-// auth_store.go 提供小浣熊 auth 文档模型、直写落盘、回读与列表能力。
+// auth_store.go 提供shangtang auth 文档模型、直写落盘、回读与列表能力。
 package main
 
 import (
@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	// authFilePrefix 是小浣熊物理 auth 文件名前缀，避免与其他 provider 冲突。
+	// authFilePrefix 是shangtang物理 auth 文件名前缀，避免与其他 provider 冲突。
 	authFilePrefix = providerName + "-"
 	// authFileName 是无 user_id 时的兜底 auth 文件名。
 	authFileName = providerName + ".json"
@@ -381,7 +381,7 @@ func parseDisabledFromAuthDoc(raw []byte) bool {
 	return doc.Disabled
 }
 
-// listAuthFiles 列出当前 auth 目录下属于小浣熊的物理 auth 文件路径。
+// listAuthFiles 列出当前 auth 目录下属于shangtang的物理 auth 文件路径。
 // [参数] 无。
 // [返回] []string：按路径排序的文件路径列表；error：目录读取失败时的错误（目录不存在视为空）。
 // 最近修改时间：2026-12-21；改动原因：TASK-03 为 TASK-14 导入导出提供账号文件枚举。

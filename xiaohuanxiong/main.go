@@ -1,6 +1,6 @@
-// Package main 实现小浣熊（Xiaohuanxiong）CLIProxyAPI 动态插件。
+// Package main 实现 shangtang（Xiaohuanxiong）CLIProxyAPI 动态插件。
 //
-// 小浣熊插件把 xiaohuanxiong.com 包装成 cliproxy 的 provider：负责账号登录、
+// shangtang 插件把 xiaohuanxiong.com 包装成 cliproxy 的 provider：负责账号登录、
 // 令牌刷新、积分快照、续期签到、失败冷却与对话转发，并对外提供管理接口与面板。
 // 本文件负责 cgo 导出、宿主方法分派与插件注册声明。
 //
@@ -66,8 +66,8 @@ const (
 	// providerName 是插件在宿主侧的 provider 标识，同时决定管理路由前缀。
 	// 必须与插件 ID（宿主注册的 plugin id）保持逐字一致，宿主按插件 ID 挂载管理路由与资源路由前缀。
 	providerName = "shangtang-provider"
-	// pluginDisplayName 是注册元数据中展示给运维人员的中文名称。
-	pluginDisplayName = "小浣熊"
+	// pluginDisplayName 是注册元数据中展示给运维人员的名称。
+	pluginDisplayName = "shangtang"
 	// pluginVersion 与同目录 VERSION 文件保持同一版本号。
 	pluginVersion = "0.1.3"
 	// pluginRepositoryURL 是插件源码仓库地址，写入注册元数据。
@@ -297,7 +297,7 @@ type registrationCapability struct {
 	ManagementAPI         bool                         `json:"management_api"`
 }
 
-// xhxRegistration 构造小浣熊插件的注册声明，含 8 项能力键、8 个配置字段与 panel 资源条目。
+// xhxRegistration 构造 shangtang 插件的注册声明，含 8 项能力键、8 个配置字段与 panel 资源条目。
 // [参数] 无。
 // [返回] registration：宿主注册声明结构体。
 // 最近修改时间：2026-12-21；改动原因：TASK-11 在注册声明资源列表加入 panel 条目。

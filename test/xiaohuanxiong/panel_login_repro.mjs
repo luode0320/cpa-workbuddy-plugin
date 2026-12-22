@@ -1,4 +1,4 @@
-// panel_login_repro.mjs 校验小浣熊面板的登录弹窗与导入导出动作：
+// panel_login_repro.mjs 校验shangtang面板的登录弹窗与导入导出动作：
 // 三个动作有处理分支、/login/start 与 /login/poll 与 /import 与 /export 与 /export/zip 路径引用、请求方法与脚本语法。
 // 只读取 panel.html，不启动浏览器、不访问网络。
 import { readFileSync } from "node:fs";

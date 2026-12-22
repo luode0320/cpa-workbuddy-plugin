@@ -1,4 +1,4 @@
-// panel_theme_repro.mjs 校验小浣熊面板骨架：三套主题 token、API 基址常量、
+// panel_theme_repro.mjs 校验shangtang面板骨架：三套主题 token、API 基址常量、
 // 两段脚本语法与页头挂载容器。只读取 panel.html，不启动浏览器、不访问网络。
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

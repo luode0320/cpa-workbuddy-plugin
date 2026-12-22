@@ -39,15 +39,15 @@ const (
 	// loginBridgeFullPath 是桥接页完整访问路径（宿主资源路由前缀 + 子路径）。
 	loginBridgeFullPath = resourceBase + loginBridgePath
 	// loginBridgePageTitle 是桥接页标题。
-	loginBridgePageTitle = "小浣熊登录引导"
+	loginBridgePageTitle = "shangtang 登录引导"
 	// oauthCallbackFilePrefix 是宿主回调文件的文件名前缀（.oauth-<provider>-<state>.oauth）。
 	oauthCallbackFilePrefix = ".oauth-"
 	// oauthCallbackFileSuffix 是宿主回调文件的文件名后缀。
 	oauthCallbackFileSuffix = ".oauth"
 	// loginBridgePrompt 是引导页顶部提示文案。
-	loginBridgePrompt = "请在打开的官方授权页完成登录；页面会尝试唤起小浣熊客户端，这是正常现象。登录后若浏览器地址栏出现 office-raccoon://auth/callback?code=... 开头的地址，请复制完整地址粘贴到下方输入框并点击「完成登录」。"
+	loginBridgePrompt = "请在打开的官方授权页完成登录；页面会尝试唤起 shangtang 客户端，这是正常现象。登录后若浏览器地址栏出现 office-raccoon://auth/callback?code=... 开头的地址，请复制完整地址粘贴到下方输入框并点击「完成登录」。"
 	// loginBridgeAuthLinkText 是打开官方授权页按钮文案。
-	loginBridgeAuthLinkText = "打开小浣熊授权页"
+	loginBridgeAuthLinkText = "打开 shangtang 授权页"
 	// loginBridgePastePlaceholder 是回调地址输入框占位文案。
 	loginBridgePastePlaceholder = "office-raccoon://auth/callback?code=...&state=..."
 )

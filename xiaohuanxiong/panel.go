@@ -1,4 +1,4 @@
-// panel.go 提供小浣熊面板的静态 HTML 资源服务。
+// panel.go 提供shangtang面板的静态 HTML 资源服务。
 // 面板 HTML 经 go:embed 打包进插件二进制，由 servePanel 以统一的内容类型与禁用缓存头输出，
 // 并经 panelResourceResponse 适配为宿主公开 RPC 的 pluginapi.ManagementResponse。
 package main

@@ -1,4 +1,4 @@
-// billing.go 实现小浣熊积分的上游读取通道（setting_info v2/v3、balance）、
+// billing.go 实现shangtang积分的上游读取通道（setting_info v2/v3、balance）、
 // 账单分页读取与总积分汇总。积分缺失或上游失败一律记 unknownCredits（-1），绝不按 0 解释。
 package main
 

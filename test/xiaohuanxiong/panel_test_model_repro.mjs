@@ -1,4 +1,4 @@
-// panel_test_model_repro.mjs 校验小浣熊面板的模型测试弹窗与账号选择动作：
+// panel_test_model_repro.mjs 校验shangtang面板的模型测试弹窗与账号选择动作：
 // 两个动作有处理分支、/models 与 /test-active 与 /select 路径引用、请求体键名与脚本语法。
 // 只读取 panel.html，不启动浏览器、不访问网络。
 import { readFileSync } from "node:fs";

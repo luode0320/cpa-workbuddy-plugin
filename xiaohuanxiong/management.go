@@ -1,4 +1,4 @@
-// management.go 实现小浣熊插件的管理接口注册声明与请求入口。
+// management.go 实现 shangtang 插件的管理接口注册声明与请求入口。
 // 管理路由统一登记在 managementRegistration() 表中，处理函数经 registerManagementRoute 挂接，
 // 避免路由路径散落在各处；handleManagement 把处理结果统一包装为 pluginapi.ManagementResponse 供宿主解码。
 package main
@@ -248,7 +248,7 @@ func managementRegistration() managementRegistrationResponse {
 	managementResources = append(managementResources, resourceRoute{
 		Path:        panelResourcePath,
 		Menu:        pluginDisplayName,
-		Description: "小浣熊面板：积分汇总、账号运维、签到、模型测试与导入导出。",
+		Description: "shangtang 面板：积分汇总、账号运维、签到、模型测试与导入导出。",
 		Type:        panelContentType,
 		// 资源路由同样以 Handler != nil 判定有效；缺省会直接 502（management route not found）。
 		Handler: managementRouteFunc(func(req pluginapi.ManagementRequest) (pluginapi.ManagementResponse, error) {
@@ -258,7 +258,7 @@ func managementRegistration() managementRegistrationResponse {
 	// 10. 登录桥接页资源条目：宿主「账号登录」弹窗打开的引导页，无需管理密钥。
 	managementResources = append(managementResources, resourceRoute{
 		Path:        loginBridgePath,
-		Description: "小浣熊登录引导页：承接官方授权页回调并提交授权码。",
+		Description: "shangtang 登录引导页：承接官方授权页回调并提交授权码。",
 		Type:        "text/html; charset=utf-8",
 		Handler: managementRouteFunc(func(req pluginapi.ManagementRequest) (pluginapi.ManagementResponse, error) {
 			return handleLoginBridge(req), nil
