@@ -14,6 +14,7 @@ func resetTraeModelFunctions() {
 		traeModelFunctions.Delete(key)
 		return true
 	})
+	resetTraeRawModelNames()
 }
 
 // TestResolveModelOptionsMapsSeedAliases 验证 Seed 客户端短 ID 会映射为上游精确 config_name。

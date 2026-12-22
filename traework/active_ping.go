@@ -158,7 +158,7 @@ func pickRandomTraeModel(sa *traeAuth) string {
 // sendActivePingTrae 对指定账号发起一次真实的流式活跃探测请求。
 // [参数] sa: Trae 账号凭据；chosenModel: 待测试的模型名称。
 // [返回] error: 传输失败、HTTP 非 2xx 或 SSE 返回 event:error 时返回错误；收到首个有效 output/done 事件即刻成功返回 nil。
-// 最近修改时间：2026-10-11 21:50:00 改用流式直连并在收到首个有效 output 时立即中止关闭流，消除思考模型生成整段思维链导致的 5~8 秒耗时
+// 最近修改时间：2026-12-22；改动原因：改走 buildTraeRequestSpec（优先 raw_chat），探活不再固定旧端点。
 func sendActivePingTrae(sa *traeAuth, chosenModel string) error {
 	// 1. 构造最小流式探活负载（stream=true，max_tokens 取缺省上限）
 	// 2026-11-07：原传 1 依赖 buildTraePayload 内部的 applyMaxTokensFloor 抬值；
@@ -168,28 +168,32 @@ func sendActivePingTrae(sa *traeAuth, chosenModel string) error {
 	})
 	payload := buildTraePayload(msgs, chosenModel, true, int(streamDefaultMaxTokens), nil, nil, nil, "")
 
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("marshal ping payload: %w", err)
+	host := apiHostFor(sa)
+	// 目录映射缺失时仅在生产桥接环境回源刷新一次，避免单测触发真实网络。
+	if hostBridgeAvailable() {
+		ensureTraeRawModelName(sa, payload)
 	}
+	spec, err := buildTraeRequestSpec(sa, payload, host)
+	if err != nil {
+		return fmt.Errorf("build ping request: %w", err)
+	}
+	raw := spec.Body
 
 	ctx, cancel := context.WithTimeout(context.Background(), defaultActivePingTimeout)
 
 	// 2. 通过流式通道发起请求，避免 hostHTTPDo 全量读取等待数百个思考 token 生成完毕
-	url := apiHostFor(sa) + llmUtilsChatPath
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, spec.URL, bytes.NewReader(raw))
 	if err != nil {
 		cancel()
 		return fmt.Errorf("create ping request: %w", err)
 	}
-	req.Header = buildTraeAuthHeaders(sa)
+	req.Header = spec.Headers
 
 	stream, statusCode, _, err := hostStreamDirectFn(req, raw)
 	if err != nil {
 		cancel()
 		return fmt.Errorf("llm_utils_chat transport: %w", err)
 	}
-	host := apiHostFor(sa)
 	defer func() {
 		// 异步关闭底层流并预热下一条 Keep-Alive 连接，确保首包验证通过后零阻塞返回且下次点击免握手
 		go func() {

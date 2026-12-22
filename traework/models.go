@@ -52,6 +52,13 @@ type traeModelDetailResponse struct {
 	ConfigInfoList []traeModelConfigInfo `json:"config_info_list"` // 账号当前可用的模型配置。
 }
 
+// traeModelDetailItem 是模型目录 model_detail_list 中的一条档位明细。
+// raw_chat 端点要求 model_name 使用其中以 __dev 结尾的档位名。
+type traeModelDetailItem struct {
+	ModelName string `json:"model_name"` // 档位模型名，如 xxx__dev / xxx__max。
+	MaxTokens int    `json:"max_tokens"` // 该档位声明的最大输出 tokens。
+}
+
 // traeModelConfigInfo 保存可直接用于 llm_utils_chat 的精确模型标识和展示信息，
 // 以及判定「是否对用户可选」所需的元数据。
 type traeModelConfigInfo struct {
@@ -61,6 +68,7 @@ type traeModelConfigInfo struct {
 	ConfigSwitch      *bool                  `json:"config_switch"`        // false 表示开关关闭；缺省视为开启。
 	Usage             string                 `json:"usage"`                // 用途标签，非 chat_completion 多为内部模型。
 	RawChatFunction   string                 `json:"raw_chat_function"`    // 上游标注的聊天通道，优先于请求通道。
+	ModelDetailList   []traeModelDetailItem  `json:"model_detail_list"`    // 档位明细，raw_chat 取 __dev 模型名。
 }
 
 // traeModelDisplayConfig 保存 Trae 提供的模型展示名称与能力标记。
@@ -378,8 +386,9 @@ func handleModelForAuth(raw []byte) ([]byte, error) {
 
 // traeCatalogEntry 是单通道目录中的一条可选模型及其归属通道。
 type traeCatalogEntry struct {
-	model    pluginapi.ModelInfo
-	function string
+	model        pluginapi.ModelInfo
+	function     string
+	rawModelName string
 }
 
 // fetchTraeModels 并行拉取 chat_v3 / solo_agent 两条通道的账号模型目录，
@@ -437,6 +446,7 @@ func fetchTraeModels(auth *traeAuth) ([]pluginapi.ModelInfo, error) {
 			traeModelFunctions.Store(key, entry.function)
 			if canonical := strings.TrimSpace(entry.model.ID); canonical != "" {
 				traeCanonicalModelNames.Store(key, canonical)
+				storeTraeRawModelName(canonical, entry.rawModelName)
 			}
 		}
 	}
@@ -507,7 +517,8 @@ func fetchTraeCatalog(auth *traeAuth, function string) ([]traeCatalogEntry, erro
 				OwnedBy:                    providerName,
 				SupportedGenerationMethods: []string{"chat"},
 			},
-			function: functionForModel,
+			function:     functionForModel,
+			rawModelName: rawDevModelName(item.ModelDetailList),
 		})
 	}
 	if len(entries) == 0 {

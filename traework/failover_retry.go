@@ -14,7 +14,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -107,16 +109,31 @@ func pickNextAuthForModel(currentAuthID, model string) (nextAuthID string, nextS
 	return "", nil, false
 }
 
-// rebuildRequestWithTraeAuth builds a fresh request against the same Trae
-// llm_utils_chat endpoint with the same body, but authenticated for a
-// different account. The caller keeps the original request untouched for its
-// own retry bookkeeping; only the account-bound headers are rebuilt.
+// rebuildRequestWithTraeAuth 以新账号凭据重建同一请求：body 可解析为对象时
+// 走 buildTraeRequestSpec（优先 raw_chat，并刷新 session_id 与账号绑定头）；
+// 解析失败时回退旧 llm_utils_chat 形态，保持调用方原请求不变。
+// [参数] sa: 新账号凭据；body: 原请求体 JSON；apiHost: 上游根地址。
+// [返回] 重建后的 HTTP 请求；凭据为空、序列化或请求构造失败时返回错误。
+// 最近修改时间：2026-12-22；改动原因：raw_chat 换号重试需重建 raw 请求形态。
 func rebuildRequestWithTraeAuth(sa *traeAuth, body []byte, apiHost string) (*http.Request, error) {
 	if sa == nil {
 		return nil, fmt.Errorf("rebuildRequestWithTraeAuth: nil traeAuth")
 	}
 	ctx := context.Background()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiHost+llmUtilsChatPath, strings.NewReader(string(body)))
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err == nil && payload != nil {
+		spec, specErr := buildTraeRequestSpec(sa, payload, apiHost)
+		if specErr != nil {
+			return nil, specErr
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, spec.URL, bytes.NewReader(spec.Body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header = spec.Headers
+		return req, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(apiHost, "/")+llmUtilsChatPath, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

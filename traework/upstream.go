@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -353,23 +354,24 @@ func modelKeyFromPayload(payload map[string]any) string {
 // callLLM 通过宿主普通 HTTP 桥执行需要完整响应体的 llm_utils_chat 请求。
 // [参数] a: Trae 账号；payload: 上游请求体；authID: 故障核算使用的账号标识。
 // [返回] hostHTTPResponse: 完整缓冲响应；error: 请求构造、传输或 HTTP 状态错误。
-// 最近修改时间：2026-10-19 01:20:00；改动原因：记账带模型维度，限流类失败只冷却该模型。
+// 最近修改时间：2026-12-22；改动原因：改走 raw_chat 新端点，保留模型维度记账。
 func callLLM(a *traeAuth, payload map[string]any, authID string) (*hostHTTPResponse, error) {
 	// 1. 进跑道即记一笔在跑请求，函数返回时归还。非流式请求的槽位占用时长
 	// 就等于这次调用的时长，所以用 defer 与函数生命周期严格对齐。
 	releaseLoad := accountLoadAcquire(authID)
 	defer releaseLoad()
 
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("marshal payload: %w", err)
-	}
-	url := apiHostFor(a) + llmUtilsChatPath
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(raw))
+	// 2. 目录映射缺失时按节流回源一次，再由 buildTraeRequestSpec 决定 raw_chat 或旧端点兜底。
+	ensureTraeRawModelName(a, payload)
+	spec, err := buildTraeRequestSpec(a, payload, apiHostFor(a))
 	if err != nil {
 		return nil, err
 	}
-	req.Header = buildTraeAuthHeaders(a)
+	req, err := http.NewRequest(http.MethodPost, spec.URL, bytes.NewReader(spec.Body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header = spec.Headers
 	modelKey := modelKeyFromPayload(payload)
 	resp, err := hostHTTPDo(req)
 	if err != nil {
@@ -389,19 +391,19 @@ func callLLM(a *traeAuth, payload map[string]any, authID string) (*hostHTTPRespo
 // callLLMStream 通过宿主流桥打开 llm_utils_chat，并保留响应体的实时读取能力。
 // [参数] a: Trae 账号；payload: 上游请求体；authID: 故障核算使用的账号标识；hostCallbackID: CPA 异步执行的 callback 标识。
 // [返回] hostHTTPStream: 实时响应流；statusCode: HTTP 状态码；error: 请求构造、传输或非 2xx 错误。
-// 最近修改时间：2026-10-19 01:20:00；改动原因：记账带模型维度，限流类失败只冷却该模型。
+// 最近修改时间：2026-12-22；改动原因：改走 raw_chat 新端点，保留模型维度记账。
 func callLLMStream(a *traeAuth, payload map[string]any, authID, hostCallbackID string) (*hostHTTPStream, int, error) {
-	// 1. 复用同步路径的请求体和认证头构造，确保两条路径只在响应读取方式上不同。
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return nil, 0, fmt.Errorf("marshal payload: %w", err)
-	}
-	url := apiHostFor(a) + llmUtilsChatPath
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(raw))
+	// 1. 复用同步路径的请求构造，目录映射缺失时按节流回源一次。
+	ensureTraeRawModelName(a, payload)
+	spec, err := buildTraeRequestSpec(a, payload, apiHostFor(a))
 	if err != nil {
 		return nil, 0, err
 	}
-	req.Header = buildTraeAuthHeaders(a)
+	req, err := http.NewRequest(http.MethodPost, spec.URL, bytes.NewReader(spec.Body))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header = spec.Headers
 	modelKey := modelKeyFromPayload(payload)
 
 	// 2. 打开前先记一笔在跑请求：上游的并行槽位从打开动作开始就被占用，
@@ -588,16 +590,23 @@ func normalizeOutput(data string) (text, reasoning string, toolCalls json.RawMes
 	return text, reasoning, toolCalls
 }
 
-// streamErrData extracts an error description from an SSE event:error payload.
-// Returns "" when the payload is not an error shape.
+// streamErrData 从 SSE event:error 负载中提取错误描述。
+// [参数] data: event:error 的 data JSON 字符串。
+// [返回] “code: message” 或单独 message；非错误形态返回空串。
+// 最近修改时间：2026-12-22；改动原因：兼容数字型 code，保持 4011 等业务码可被分类。
 func streamErrData(data string) string {
 	var m map[string]any
 	if err := json.Unmarshal([]byte(data), &m); err != nil {
 		return ""
 	}
 	if msg, _ := m["message"].(string); msg != "" {
-		if code, _ := m["code"].(string); code != "" {
-			return code + ": " + msg
+		switch code := m["code"].(type) {
+		case string:
+			if code != "" {
+				return code + ": " + msg
+			}
+		case float64:
+			return strconv.FormatFloat(code, 'f', -1, 64) + ": " + msg
 		}
 		return msg
 	}

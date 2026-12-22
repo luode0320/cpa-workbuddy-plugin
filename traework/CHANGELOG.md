@@ -1,5 +1,19 @@
 # TraeWork Plugin Changelog
 
+## 1.0.9 (2026-12-22)
+
+### 修复：请求全部被上游 4011 限流拒绝，改走 IDE 版 llm_raw_chat 通道
+
+背景：2026-12-22 13:41 起 Trae 上游对旧对话端点 /api/agent/v3/llm_utils_chat 的所有请求返回 HTTP 200 + SSE event:error code 4011（限流文案），更换版本码、UA、设备号、function 等变体均无效；同一账号同一 token 改走 /api/ide/v2/llm_raw_chat 并携带目录返回的 __dev 模型名与 config_source:1 后返回正常 SSE。
+
+- 新增 rawchat.go：构建 IDE 版 raw_chat 请求规格（URL / 请求头 / body）。请求头使用 15 位派生设备号与 64 位小写机器码（与 auth 文件既有 16 位设备号逻辑解耦），补齐 x-ide-version / x-ide-version-code / x-app-version-code / X-Plugin-Channel: desktop / X-App-Function / X-Ide-Function 等字段。
+- 模型目录联动：fetchTraeModels 解析 model_detail_list 中真实存在的 __dev 明细并缓存（canonical → raw 模型名）；请求前经 ensureTraeRawModelName 查询，miss 时 30 秒节流刷新目录，不猜测 __dev 后缀。
+- 请求路径切换：callLLM / callLLMStream、生产桥接环境下的 sendActivePingTrae 与 rebuildRequestWithTraeAuth 统一经 buildTraeRequestSpec 构造请求；命中 raw 目录明细时走 raw_chat，否则回退旧端点（兼容无目录场景）。
+- raw 请求固定 stream=true，由 aggregateTraeCompletion 继续解析 SSE，非流式调用方行为不变。
+- streamErrData 兼容数字型 code 字段（如 4011 / 3003），错误分类不再漏判。
+- 测试：新增 rawchat_test.go（设备号/机器码派生、目录 raw 名缓存与节流、raw 与旧端点规格、数字错误码解析、callLLM/callLLMStream 实际请求路径与请求头断言）。
+- 涉及文件: rawchat.go / rawchat_test.go / models.go / upstream.go / active_ping.go / failover_retry.go / upstream_model_test.go / rpc.go / VERSION / CHANGELOG.md
+
 ## 1.0.8 (2026-12-14)
 
 ### 修复：令牌续期实际间隔可达 12 小时，改为稳定落在 7~8 小时
