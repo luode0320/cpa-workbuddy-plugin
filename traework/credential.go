@@ -92,10 +92,11 @@ type traeAuth struct {
 	// Name 承接第三方账号导出格式的展示名（{"name":"用户..."}）。
 	// 这类格式没有 nickname/uid，解析后 Name 提升为 Nickname，uid 由
 	// JWT 兜底；原样保留该键便于导出回灌与回溯。
-	Name      string `json:"name,omitempty"`
-	Host      string `json:"host,omitempty"`
-	DeviceID  string `json:"deviceId,omitempty"`
-	MachineID string `json:"machineId,omitempty"`
+	Name          string `json:"name,omitempty"`
+	Host          string `json:"host,omitempty"`
+	DeviceID      string `json:"deviceId,omitempty"`
+	MachineID     string `json:"machineId,omitempty"`
+	OAuthClientID string `json:"oauthClientId,omitempty"`
 }
 
 // hasToken reports whether the auth carries a usable access token.

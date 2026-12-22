@@ -243,9 +243,34 @@ var hostHTTPDoFn = hostHTTPDo
 // token — expired accounts then failed chat calls with 401. Parsing mirrors
 // browserLoginExchange (browserlogin.go:794-822).
 func keepaliveExchange(sa *traeAuth) (*traeCredential, error) {
+	primary := strings.TrimSpace(sa.OAuthClientID)
+	if primary == "" {
+		primary = oauthClientID
+	}
+	cred, err := keepaliveExchangeWithClientID(sa, primary)
+	if err == nil {
+		sa.OAuthClientID = primary
+		return cred, nil
+	}
+	if !strings.Contains(err.Error(), "refresh token is not matched to the client") {
+		return nil, err
+	}
+	fallback := browserLoginClientID
+	if primary == browserLoginClientID {
+		fallback = oauthClientID
+	}
+	cred, err2 := keepaliveExchangeWithClientID(sa, fallback)
+	if err2 != nil {
+		return nil, err2
+	}
+	sa.OAuthClientID = fallback
+	return cred, nil
+}
+
+func keepaliveExchangeWithClientID(sa *traeAuth, clientID string) (*traeCredential, error) {
 	host := defaultAPIHost
 	body, _ := json.Marshal(map[string]string{
-		"ClientID":     oauthClientID,
+		"ClientID":     clientID,
 		"RefreshToken": strings.TrimSpace(sa.RefreshToken),
 		"ClientSecret": oauthClientSecret,
 		"UserID":       strings.TrimSpace(sa.UserID),
@@ -460,6 +485,15 @@ func foldKeepaliveIntoDoc(base []byte, sa *traeAuth) []byte {
 		}
 		if sa.RefreshedAt != "" {
 			doc["refreshedAt"] = sa.RefreshedAt
+		}
+		if strings.TrimSpace(sa.OAuthClientID) != "" {
+			doc["oauthClientId"] = strings.TrimSpace(sa.OAuthClientID)
+		}
+		if note, ok := doc["note"].(string); ok {
+			low := strings.ToLower(note)
+			if strings.Contains(low, "refresh token dead") || strings.Contains(low, "session expired") {
+				delete(doc, "note")
+			}
 		}
 	}
 	raw, err := json.Marshal(doc)
