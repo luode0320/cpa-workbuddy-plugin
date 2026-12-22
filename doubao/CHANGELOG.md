@@ -1,3 +1,35 @@
+## 1.5.8 (2026-12-23)
+
+
+
+### 修复
+
+
+
+- **已禁用账号停用期间不再续期与保活，重新启用时往往只能重新授权**：`renew_loop.go` 的 `runRenewOnce` 与 `keepalive.go` 的 `runKeepaliveOnce` 原先遇到 `sa.Disabled` 直接跳过，禁用账号的会话 Cookie 与 msToken 在停用期间自然过期。豆包没有独立长期令牌，身份就是会话 Cookie，停用期间放弃续期等于把「临时停用」变成「永久丢弃」。现改为禁用只影响路由与选号，续期与保活照常覆盖全部账号（含禁用），与「禁用不接流量」语义解耦。
+
+- **测试同步**：`TestRunRenewOnceSkipsBackedOffAndDisabled` 改为 `TestRunRenewOnceSkipsBackedOffButRenewsDisabled`（退避仍跳过、禁用应续期 1 次），`TestRunKeepaliveOnceSkipsDisabled` 改为 `TestRunKeepaliveOnceIncludesDisabled`（禁用账号应被保活 1 次）。
+
+
+
+### 涉及文件
+
+
+
+- 修改：`doubao/renew_loop.go`、`doubao/keepalive.go`、`doubao/renew_loop_test.go`、`doubao/keepalive_test.go`、`doubao/VERSION`、`doubao/main.go`
+
+
+
+### 验证
+
+
+
+- `python scripts/cgo-shim-build.py doubao`：`go build ./...` / `go vet ./...` 通过，`go test ./...` 全绿（133.987s）。
+
+- 测试污染扫描 `POLLUTION: PASS`（扫描 6 个生产文件，命中 0 条）；`code_rules_gate.py --diff-only` PASS（HEADER / HARDCODE / TEST-COMPANION / NO-REINVENT 全过）。
+
+
+
 ## 1.5.7 (2026-12-21)
 
 ### 新增

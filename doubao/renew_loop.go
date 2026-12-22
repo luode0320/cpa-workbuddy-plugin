@@ -153,11 +153,14 @@ func waitHostReady(ctx context.Context) {
 	}
 }
 
-// runRenewOnce 对所有到期账号各跑一轮续期。
+// runRenewOnce 对所有到期账号各跑一轮续期（含已禁用账号）。
+//
+// 禁用只表示不参与路由与选号，不代表放弃会话：禁用期间仍要续期，否则会话
+// Cookie 自然过期，重新启用时只能重新授权。
 // [参数] ctx: 取消上下文。
 // [参数] deps: 续期依赖。
 // [返回] 无。
-// 最近修改时间：2026-11-27；改动原因：新增，单轮续期并发调度。
+// 最近修改时间：2026-12-23 00:20:00；改动原因：禁用账号也续期，避免停用期间会话过期、启用后需重新授权。
 func runRenewOnce(ctx context.Context, deps renewDeps) {
 	accounts, errList := deps.listAccounts()
 	if errList != nil {
@@ -170,7 +173,7 @@ func runRenewOnce(ctx context.Context, deps renewDeps) {
 		if ctx.Err() != nil {
 			break
 		}
-		if sa == nil || sa.Disabled {
+		if sa == nil {
 			continue
 		}
 		if time.Now().Before(renewNextAt(sa)) {

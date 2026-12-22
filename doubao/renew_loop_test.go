@@ -26,11 +26,11 @@ func TestRenewBackoffDelayCaps(t *testing.T) {
 	}
 }
 
-// TestRunRenewOnceSkipsBackedOffAndDisabled 校验退避与停用账号被跳过。
+// TestRunRenewOnceSkipsBackedOffButRenewsDisabled 校验退避账号被跳过、禁用账号仍续期。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-11-27；改动原因：新增，单轮调度过滤验证。
-func TestRunRenewOnceSkipsBackedOffAndDisabled(t *testing.T) {
+// 最近修改时间：2026-12-23 00:20:00；改动原因：禁用账号也续期，断言从跳过改为续期一次。
+func TestRunRenewOnceSkipsBackedOffButRenewsDisabled(t *testing.T) {
 	renewBackoffMu.Lock()
 	renewBackoff = map[string]*renewBackoffState{}
 	renewBackoffMu.Unlock()
@@ -64,8 +64,8 @@ func TestRunRenewOnceSkipsBackedOffAndDisabled(t *testing.T) {
 	if renewed["backed"] != 0 {
 		t.Fatalf("退避账号应跳过，实际 %d", renewed["backed"])
 	}
-	if renewed["disabled"] != 0 {
-		t.Fatalf("停用账号应跳过，实际 %d", renewed["disabled"])
+	if renewed["disabled"] != 1 {
+		t.Fatalf("禁用账号应续期 1 次，实际 %d", renewed["disabled"])
 	}
 }
 

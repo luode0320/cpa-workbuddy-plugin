@@ -123,11 +123,11 @@ func TestRefreshMsTokenByProbeIgnoresMalformed(t *testing.T) {
 	}
 }
 
-// TestRunKeepaliveOnceSkipsDisabled 校验本轮保活跳过停用账号。
+// TestRunKeepaliveOnceIncludesDisabled 校验本轮保活同样覆盖停用账号。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-11-21 21:50:00；改动原因：新增，停用账号不应产生上游流量。
-func TestRunKeepaliveOnceSkipsDisabled(t *testing.T) {
+// 最近修改时间：2026-12-23 00:20:00；改动原因：禁用账号也保活，避免停用期间会话过期。
+func TestRunKeepaliveOnceIncludesDisabled(t *testing.T) {
 	sa := newKeepaliveProbeAccount(t)
 	sa.Disabled = true
 	if errWrite := writeAuthFileDirect(sa.PhysicalPath, sa); errWrite != nil {
@@ -146,8 +146,8 @@ func TestRunKeepaliveOnceSkipsDisabled(t *testing.T) {
 
 	runKeepaliveOnce(context.Background())
 
-	if atomic.LoadInt32(&hits) != 0 {
-		t.Fatalf("停用账号不应被保活，实际请求 %d 次", atomic.LoadInt32(&hits))
+	if atomic.LoadInt32(&hits) != 1 {
+		t.Fatalf("停用账号应被保活 1 次，实际请求 %d 次", atomic.LoadInt32(&hits))
 	}
 }
 

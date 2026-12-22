@@ -158,10 +158,13 @@ func syncKeepaliveInterval(current time.Duration) (time.Duration, keepaliveTickA
 	return next, action
 }
 
-// runKeepaliveOnce 对所有启用中的账号各跑一次保活探测。
+// runKeepaliveOnce 对所有账号（含已禁用账号）各跑一次保活探测。
+//
+// 禁用只表示不参与路由与选号，不代表放弃会话：禁用期间仍要保活，
+// 否则 msToken 与会话 Cookie 在停用期间失效，重新启用时只能重新授权。
 // [参数] ctx: 定时器上下文，取消时立即中断剩余账号。
 // [返回] 无。
-// 最近修改时间：2026-11-21 21:50:00；改动原因：新增，一轮保活。
+// 最近修改时间：2026-12-23 00:20:00；改动原因：禁用账号也保活，避免停用期间会话过期、启用后需重新授权。
 func runKeepaliveOnce(ctx context.Context) {
 	accounts, errList := listAllAuthFiles()
 	if errList != nil {
@@ -172,7 +175,7 @@ func runKeepaliveOnce(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if sa == nil || sa.Disabled {
+		if sa == nil {
 			continue
 		}
 		refreshMsTokenByProbe(ctx, sa)
