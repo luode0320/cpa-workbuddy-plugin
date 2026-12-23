@@ -1,3 +1,24 @@
+## 0.1.9 (2026-12-24)
+
+### 新增
+
+- **打开面板自动签到**：首屏 `GET /credits` 完成后，对 `daily_point_claim.status == claimable`（且 `enabled != false`）的账号自动顺序触发一次「账号签到」，与手动点击共用 `runCheckinWithCaptcha`（面板内置阿里云验证码 SDK 产出真实 `captcha_param`，不伪造验证码，DEC-10 不变）。
+  - 工具栏新增「自动签到」开关（`#autoCheckinToggle`），默认开启，状态存 `sessionStorage`（`shangtang-auto-checkin`，关闭写 `0`）；关闭后仅保留手动「账号签到」按钮。
+  - 自动签到每个会话只执行一次（`autoCheckinDone` 防重），签到成功后统一刷新一次 `/credits` 让汇总与徽章回到最新；`/credits` 失败或无 `claimable` 账号时不发起任何签到请求。
+  - 已签到（`claimed`）、验证码失败（`captcha_invalid`）等情况由既有 `showCheckinFeedback` 提示，不额外弹窗。
+
+### 涉及文件
+
+- 修改：`xiaohuanxiong/panel.html`、`xiaohuanxiong/VERSION`、`xiaohuanxiong/main.go`、`xiaohuanxiong/CHANGELOG.md`、`README.md`
+- 修改：`test/xiaohuanxiong/panel_accounts_repro.mjs`、`test/xiaohuanxiong/registration_test.go`
+
+### 验证
+
+- `python scripts/cgo-shim-build.py xiaohuanxiong`：go build / vet / test 全绿
+- 面板行为校验脚本 `panel_accounts_repro.mjs`、`panel_login_repro.mjs`、`panel_theme_repro.mjs`、`panel_test_model_repro.mjs` PASS（新增自动签到断言：`autoCheckinItems`、`accountNeedsAutoCheckin`、`autoCheckinToggle`）
+- 真实 Chrome + 本地 mock 管理 API 验证：开关开启时打开面板自动发出 2 次 `POST /checkin`（请求体均含真实 `captcha_param` 与各自 `auth_index`），账号卡显示「签到成功，获得 300 积分」；关闭开关后重载仅 1 次 `GET /credits`、0 次 `/checkin`，开关态为 false
+
+
 ## 0.1.8 (2026-12-24)
 
 ### 新增

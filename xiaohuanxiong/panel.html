@@ -222,6 +222,8 @@ textarea{background:var(--input-bg);color:var(--fg);border:1px solid var(--borde
     <button type="button" class="sec" data-action="import-accounts">导入账号</button>
     <button type="button" class="sec" data-action="export-accounts">导出 JSON</button>
     <button type="button" class="sec" data-action="export-zip">导出 ZIP</button>
+    <!-- 自动签到开关：面板打开后对每日可领取账号自动触发「账号签到」；关闭后仅保留手动按钮 -->
+    <label class="toggle" title="面板打开后自动为每日可领取账号签到（依赖验证码 SDK 产出真实验证码）"><input type="checkbox" id="autoCheckinToggle" checked onchange="onAutoCheckinToggle(this.checked)"> 自动签到</label>
     <span class="toggle ref-progress" id="refreshProgress" style="display:none"></span>
   </div>
 
@@ -590,6 +592,11 @@ let lastCredits = null;
 let currentFilter = "all";
 let checkinFeedback = {};
 const CAPTCHA_FAIL_TEXT = /验证码/;
+/* 面板打开后自动签到：关闭开关或已自动执行过一次后不再自动触发，避免每次重绘重复请求。 */
+const AUTO_CHECKIN_KEY = "shangtang-auto-checkin";
+let autoCheckinDone = false;
+let autoCheckinRunning = false;
+let autoCheckinEnabled = true;
 
 /* 右上角通知栈：与 workbuddy 面板同交互，最多保留 5 条，点击立即关闭。 */
 function toast(title, kind, detail){
@@ -895,6 +902,75 @@ function showCheckinFeedback(authIndex, data){
   return text;
 }
 
+/* 自动签到开关：写入 sessionStorage，仅在本次会话内生效；会话内默认开启。 */
+function onAutoCheckinToggle(on){
+  autoCheckinEnabled = !!on;
+  try{ sessionStorage.setItem(AUTO_CHECKIN_KEY, autoCheckinEnabled ? "1" : "0"); }catch(_err){}
+  if(!autoCheckinEnabled) return;
+  // 打开开关时若本次会话尚未自动签到过，立即对当前可领取账号补签一次。
+  if(autoCheckinDone){ return; }
+  const items = lastCredits && Array.isArray(lastCredits.items) ? lastCredits.items : [];
+  autoCheckinItems(items).catch(function(err){
+    console.error("[shangtang-provider] 自动签到失败", err);
+  });
+}
+
+/* 读取自动签到开关：sessionStorage 未设置时默认开启。 */
+function readAutoCheckinEnabled(){
+  try{
+    const v = sessionStorage.getItem(AUTO_CHECKIN_KEY);
+    if(v === "0") return false;
+    if(v === "1") return true;
+  }catch(_err){}
+  return true;
+}
+
+/* 判定账号是否值得自动签到：有每日领取对象且状态为 claimable（含 enabled=true）。 */
+function accountNeedsAutoCheckin(entry){
+  if(!entry) return false;
+  const flags = accountFlags(entry);
+  if(flags.claimed) return false;
+  const claim = entry.daily_point_claim;
+  if(!claim) return false;
+  if(claim.enabled === false) return false;
+  return String(claim.status || "") === "claimable";
+}
+
+/* 面板打开后的自动签到：首屏拿到积分后，对每日可领取账号顺序触发「账号签到」同一流程。
+   与手动点击共用 runCheckinWithCaptcha（验证码 SDK 产出真实验证码），不伪造 captcha_param。
+   全部完成后若确认有账号签到成功，再刷新一次积分让汇总与徽章回到最新。 */
+async function autoCheckinItems(items){
+  if(autoCheckinRunning || autoCheckinDone) return;
+  if(!autoCheckinEnabled) return;
+  if(!getKey()) return;
+  const list = Array.isArray(items) ? items : [];
+  const targets = list.filter(accountNeedsAutoCheckin).map(function(entry){ return String(entry.auth_index || ""); });
+  // 只对每日领取对象 daily_point_claim 处于可领取状态的账号发起签到；已签到或无领取对象的账号跳过。
+  if(targets.length === 0) return;
+  autoCheckinRunning = true;
+  autoCheckinDone = true;
+  let successCount = 0;
+  try{
+    for(const authIndex of targets){
+      if(!authIndex || !autoCheckinEnabled) continue;
+      let data = null;
+      try{
+        data = await runCheckinWithCaptcha(authIndex);
+      }catch(err){
+        data = {auth_index: authIndex, status: "failed", error: err && err.message ? err.message : String(err)};
+      }
+      showCheckinFeedback(authIndex, data);
+      const st = data && data.status ? String(data.status) : "";
+      if(st === "done" || st === "already_claimed") successCount++;
+    }
+    if(successCount > 0 && autoCheckinEnabled){
+      await handlePanelAction("refresh-credits", {button: document.getElementById("refreshCreditsBtn")});
+    }
+  }finally{
+    autoCheckinRunning = false;
+  }
+}
+
 /* 打开模型测试弹窗：按账号拉取 /models 动态模型列表并交 renderModelOptions 渲染。 */
 async function openTestModal(authId){
   const modal = document.getElementById("testModal");
@@ -1146,6 +1222,12 @@ async function handlePanelAction(action, payload){
       lastCredits = data || null;
       renderCreditsSummary(data);
       renderAccounts(data && data.items ? data.items : []);
+      // 首屏加载积分完成后：若开启自动签到且本次会话尚未执行，自动对每日可领取账号签到。
+      if(options.autoCheckin !== false){
+        autoCheckinItems(data && data.items ? data.items : []).catch(function(err){
+          console.error("[shangtang-provider] 自动签到失败", err);
+        });
+      }
       return data;
     }
     case "refresh-account": {
@@ -1234,7 +1316,10 @@ function onModalMaskClick(ev){
 function enterPanel(){
   const box = document.getElementById("authBox");
   if(box) box.style.display = "none";
-  handlePanelAction("refresh-credits", {button: document.getElementById("refreshCreditsBtn")}).catch(function(err){
+  autoCheckinEnabled = readAutoCheckinEnabled();
+  const toggle = document.getElementById("autoCheckinToggle");
+  if(toggle) toggle.checked = autoCheckinEnabled;
+  handlePanelAction("refresh-credits", {button: document.getElementById("refreshCreditsBtn"), autoCheckin: true}).catch(function(err){
     console.error("[shangtang-provider] 首屏加载积分失败", err);
   });
 }

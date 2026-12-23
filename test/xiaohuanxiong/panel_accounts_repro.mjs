@@ -78,6 +78,22 @@ const actionBody = functionBody(appScript, "handlePanelAction");
 check(actionBody.length > 0, "缺少 handlePanelAction 函数");
 check(/panelApi\("\/credits"/.test(actionBody), "refresh-credits 动作未向 API 拼接 /credits 发 GET");
 check(actionBody.includes("runCheckinWithCaptcha"), "checkin-account 动作未走 runCheckinWithCaptcha 签到流程");
+// 首屏加载完成后自动触发签到（面板打开自动签到）：refresh-credits 分支调用 autoCheckinItems。
+const autoCheckinBody = functionBody(appScript, "autoCheckinItems");
+check(autoCheckinBody.length > 0, "缺少 autoCheckinItems 函数");
+check(actionBody.includes("autoCheckinItems"), "refresh-credits 动作未触发 autoCheckinItems 自动签到");
+check(autoCheckinBody.includes("runCheckinWithCaptcha"), "autoCheckinItems 未复用手动签到的 runCheckinWithCaptcha 流程");
+check(autoCheckinBody.includes("showCheckinFeedback"), "autoCheckinItems 未复用签到反馈渲染");
+check(autoCheckinBody.includes("accountNeedsAutoCheckin"), "autoCheckinItems 未按每日可领取状态筛选账号");
+check(autoCheckinBody.includes("daily_point_claim"), "autoCheckinItems 未读取 daily_point_claim 判定");
+const needsBody = functionBody(appScript, "accountNeedsAutoCheckin");
+check(needsBody.length > 0, "缺少 accountNeedsAutoCheckin 函数");
+check(needsBody.includes("claimable"), "accountNeedsAutoCheckin 未判定 claimable 状态");
+check(needsBody.includes("claimed"), "accountNeedsAutoCheckin 未排除已签到账号");
+check(html.includes('id="autoCheckinToggle"'), "缺少自动签到开关 autoCheckinToggle");
+check(appScript.includes("onAutoCheckinToggle"), "缺少自动签到开关处理函数");
+
+
 const checkinBody = functionBody(appScript, "runCheckinWithCaptcha");
 check(checkinBody.length > 0, "缺少 runCheckinWithCaptcha 函数");
 check(/panelApi\("\/checkin"/.test(checkinBody), "签到流程未向 API 拼接 /checkin 发 POST");

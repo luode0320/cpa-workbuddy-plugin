@@ -33,8 +33,8 @@ func TestRegistrationCapabilities(t *testing.T) {
 	if providerName != "shangtang-provider" {
 		t.Fatalf("providerName 期望 shangtang-provider，实际 %s", providerName)
 	}
-	if pluginVersion != "0.1.8" {
-		t.Fatalf("pluginVersion 期望 0.1.8，实际 %s", pluginVersion)
+	if pluginVersion != "0.1.9" {
+		t.Fatalf("pluginVersion 期望 0.1.9，实际 %s", pluginVersion)
 	}
 	env := xhxCallEnvelope(t, pluginabi.MethodPluginRegister, nil)
 	if !env.OK {
