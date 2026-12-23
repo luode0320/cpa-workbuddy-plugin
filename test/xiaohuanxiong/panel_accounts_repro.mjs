@@ -69,6 +69,11 @@ check(summaryBody.includes("unknown_count"), "renderCreditsSummary 函数体缺�
 const accountsBody = functionBody(appScript, "renderAccounts");
 check(accountsBody.length > 0, "缺少 renderAccounts 函数");
 check(accountsBody.includes("items"), "renderAccounts 函数体缺少 items");
+const cardBody = functionBody(appScript, "renderAccountCard");
+check(cardBody.length > 0, "缺少 renderAccountCard 函数");
+check(cardBody.includes("expires_at"), "renderAccountCard 函数体缺少 expires_at 授权到期展示");
+check(cardBody.includes("授权到期"), "renderAccountCard 函数体缺少授权到期行");
+check(appScript.includes("function fmtCST("), "缺少 fmtCST 北京时间格式化函数");
 const actionBody = functionBody(appScript, "handlePanelAction");
 check(actionBody.length > 0, "缺少 handlePanelAction 函数");
 check(/panelApi\("\/credits"/.test(actionBody), "refresh-credits 动作未向 API 拼接 /credits 发 GET");

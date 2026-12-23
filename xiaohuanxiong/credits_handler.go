@@ -22,6 +22,8 @@ const (
 type creditsItem struct {
 	// AuthIndex 是账号在面板与宿主侧使用的索引（user_id 或文件名片段）。
 	AuthIndex string `json:"auth_index"`
+	// ExpiresAt 是授权令牌到期时间（RFC3339，UTC），未知时为空。
+	ExpiresAt string `json:"expires_at,omitempty"`
 	// UID 是账号 user_id。
 	UID string `json:"uid,omitempty"`
 	// Name 是账号展示名。
@@ -78,6 +80,17 @@ func creditsAuthIndex(sa *storedAuth, path string) string {
 	return ""
 }
 
+// authExpiresAtRFC3339 把凭据里的令牌到期时间（Unix 秒）格式化为 RFC3339 UTC 文本。
+// [参数] sa：账号凭据，可为 nil。
+// [返回] string：到期时间 RFC3339，Unix 秒非正数时返回空串。
+// 最近修改时间：2026-12-24；改动原因：面板账号卡展示授权到期时间（对齐 workbuddy 卡片）。
+func authExpiresAtRFC3339(sa *storedAuth) string {
+	if sa == nil || sa.ExpiresAt <= 0 {
+		return ""
+	}
+	return time.Unix(sa.ExpiresAt, 0).UTC().Format(time.RFC3339)
+}
+
 // handleCreditsQuery 处理管理接口 /credits：遍历启用账号读取上游积分并写快照，返回逐账号与总积分。
 //
 // 单账号读取失败记 unknownCredits（-1）并带 error 文本，不中断其他账号；
@@ -112,6 +125,7 @@ func handleCreditsQuery(req pluginapi.ManagementRequest) creditsResponse {
 		}
 		item := creditsItem{
 			AuthIndex: creditsAuthIndex(sa, path),
+			ExpiresAt: authExpiresAtRFC3339(sa),
 			UID:       strings.TrimSpace(sa.UserID),
 			Name:      firstNonEmptyString(strings.TrimSpace(sa.Note), shortAuthUID(sa.UserID)),
 			File:      authFileNameFor(sa),

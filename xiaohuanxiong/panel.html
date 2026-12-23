@@ -407,6 +407,14 @@ function esc(value){
   });
 }
 
+/* 统一北京时间展示：RFC3339/ISO 或 Unix 秒输入 → "YYYY-MM-DD HH:mm:ss"（Asia/Shanghai），与 workbuddy 面板同口径。 */
+function fmtCST(s){
+  if(!s) return "";
+  const d = typeof s === "number" ? new Date(s * 1000) : new Date(s);
+  if(isNaN(d.getTime())) return String(s);
+  return d.toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}).replaceAll("/","-");
+}
+
 /* 管理 API 请求：统一拼接 API 常量；兼容宿主直接返回数据与 RPC 封包两种响应形态。 */
 async function panelApi(path, opts){
   const base = opts || {};
@@ -757,6 +765,7 @@ function renderAccountCard(entry){
   return `<div class="card account-card${errorClass}" data-auth-index="${esc(authIndex)}">
       <h2><span class="account-name">${esc(item.name || item.auth_index || "账号")}</span><span class="badges">${badges}</span></h2>
       <div class="uid">user_id：${esc(item.uid || "-")}${item.file ? " · " + esc(item.file) : ""}</div>
+      ${item.expires_at ? `<div class="uid" title="授权令牌到期时间（续期后自动更新）">授权到期 ${esc(fmtCST(item.expires_at))}</div>` : ""}
       ${progressHtml}
       ${errHtml}
       ${fbHtml}

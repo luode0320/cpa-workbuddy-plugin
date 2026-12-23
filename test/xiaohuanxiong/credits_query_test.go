@@ -321,7 +321,7 @@ func TestTotalCreditsAndCreditsResponse(t *testing.T) {
 	// 1. 响应 JSON 字段带 JSON 标签且数值与构造数据一致。
 	resp := creditsResponse{
 		Items: []creditsItem{
-			{AuthIndex: "uid-a", Credits: snaps[0]},
+			{AuthIndex: "uid-a", ExpiresAt: "2027-01-01T00:00:00Z", Credits: snaps[0]},
 			{AuthIndex: "uid-b", Credits: snaps[1]},
 			{AuthIndex: "uid-c", Credits: snaps[2]},
 		},
@@ -339,8 +339,34 @@ func TestTotalCreditsAndCreditsResponse(t *testing.T) {
 	if decoded["total"].(float64) != 5306 || decoded["unknown_count"].(float64) != 1 {
 		t.Fatalf("creditsResponse 汇总数值不符合预期: %s", string(raw))
 	}
+	items, _ := decoded["items"].([]any)
+	if len(items) == 0 {
+		t.Fatalf("creditsResponse items 缺失: %s", string(raw))
+	}
+	firstItem, _ := items[0].(map[string]any)
+	if firstItem["expires_at"] != "2027-01-01T00:00:00Z" {
+		t.Fatalf("creditsItem 缺少带 JSON 标签的 expires_at 字段: %s", string(raw))
+	}
 	if strings.Contains(string(raw), "access_token") || strings.Contains(string(raw), "Bearer ") {
 		t.Fatalf("creditsResponse 不应包含令牌: %s", string(raw))
+	}
+}
+
+// TestAuthExpiresAtRFC3339 断言授权到期时间按 RFC3339 UTC 输出，未知凭据返回空串不展示。
+// [参数] t：测试上下文。
+// [返回] 无。
+// 最近修改时间：2026-12-24；改动原因：覆盖面板账号卡「授权到期」展示的后端字段。
+func TestAuthExpiresAtRFC3339(t *testing.T) {
+	if got := authExpiresAtRFC3339(nil); got != "" {
+		t.Fatalf("nil 凭据应返回空串，实际 %q", got)
+	}
+	if got := authExpiresAtRFC3339(&storedAuth{}); got != "" {
+		t.Fatalf("expires_at 为 0 应返回空串，实际 %q", got)
+	}
+	const expires = int64(1800548591)
+	want := time.Unix(expires, 0).UTC().Format(time.RFC3339)
+	if got := authExpiresAtRFC3339(&storedAuth{ExpiresAt: expires}); got != want {
+		t.Fatalf("到期时间期望 %q，实际 %q", want, got)
 	}
 }
 

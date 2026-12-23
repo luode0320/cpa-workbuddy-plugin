@@ -399,14 +399,19 @@ func handleAccountsList(req pluginapi.ManagementRequest) map[string]any {
 		if !ok {
 			snap = unknownCreditSnapshot()
 		}
-		items = append(items, map[string]any{
+		row := map[string]any{
 			"auth_index": authIndex,
 			"uid":        strings.TrimSpace(sa.UserID),
 			"name":       firstNonEmptyString(strings.TrimSpace(sa.Note), shortAuthUID(sa.UserID)),
 			"file":       authFileNameFor(sa),
 			"disabled":   sa.Disabled,
 			"credits":    snap,
-		})
+		}
+		// 授权到期时间只在凭据带 expires_at 时下发，0 表示未知（对齐 workbuddy 面板「授权到期」展示）。
+		if expiresAt := authExpiresAtRFC3339(sa); expiresAt != "" {
+			row["expires_at"] = expiresAt
+		}
+		items = append(items, row)
 	}
 	return map[string]any{"items": items, "selected": selected}
 }

@@ -1,3 +1,24 @@
+## 0.1.8 (2026-12-24)
+
+### 新增
+
+- **账号卡展示「授权到期」时间**（对齐 workbuddy 面板）：
+  - 后端：`xiaohuanxiong/credits_handler.go` 的 `creditsItem` 新增 `expires_at`（RFC3339 UTC）字段，由凭据 `expires_at`（Unix 秒）经 `authExpiresAtRFC3339` 转换，未知时为 0 返回空串不下发；`/credits` 与 `/accounts` 两个接口均下发该字段。
+  - 前端：`xiaohuanxiong/panel.html` 新增 `fmtCST` 按北京时间格式化，账号卡在 `user_id` 行下方新增「授权到期 YYYY-MM-DD HH:mm:ss」行（续期后自动更新），与 workbuddy 账号卡同口径。
+
+### 涉及文件
+
+- 修改：`xiaohuanxiong/credits_handler.go`、`xiaohuanxiong/management.go`、`xiaohuanxiong/panel.html`、`xiaohuanxiong/VERSION`、`xiaohuanxiong/main.go`、`xiaohuanxiong/CHANGELOG.md`、`README.md`
+- 修改：`test/xiaohuanxiong/credits_query_test.go`、`test/xiaohuanxiong/panel_accounts_repro.mjs`、`test/xiaohuanxiong/registration_test.go`
+
+### 验证
+
+- `python scripts/cgo-shim-build.py xiaohuanxiong`：go build / vet / test 全绿
+- 面板行为校验脚本 `panel_accounts_repro.mjs`、`panel_login_repro.mjs`、`panel_theme_repro.mjs`、`panel_test_model_repro.mjs` PASS
+- `fmtCST` 动态验证：`2027-01-01T00:00:00Z` → `2027-01-01 08:00:00`（北京时间），Unix `1800548591` → `2027-01-22 00:23:11`，空串 → 空串
+- 静态核验：`renderAccountCard` 含 `expires_at`「授权到期」行；`<style>` 无硬编码色值；`<script>` 恰好 2 个
+
+
 ## 0.1.7 (2026-12-23)
 
 ### 改进
