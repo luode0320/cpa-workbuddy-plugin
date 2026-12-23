@@ -45,6 +45,8 @@
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
 .wrap{max-width:1400px;margin:0 auto;padding:24px 20px}
 h1{font-size:20px;margin:0 0 4px}
 .sub{color:var(--mut);font-size:13px;margin-bottom:20px}
@@ -52,22 +54,62 @@ h1{font-size:20px;margin:0 0 4px}
 button{background:var(--acc);color:var(--on-acc);border:0;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:13px}
 button.sec{background:var(--btn-sec);color:var(--fg)}
 button.sec:hover{background:var(--btn-sec-hover)}
-.summary-mount{margin-bottom:16px}
+button:disabled{opacity:.5;cursor:default}
+button.done{background:var(--ok-soft);color:var(--ok);border:1px solid var(--ok-border);cursor:default;opacity:1}
+button.done:disabled{opacity:1}
+button.danger{background:var(--err-soft);color:var(--err);border:1px solid var(--err-border)}
+button.danger:hover{background:var(--err);color:var(--on-acc)}
+/* 账号卡右上角删除入口：独立于普通 action，hover 转红提示危险操作 */
+.card-del{background:transparent;color:var(--mut);border:0;padding:2px 7px;font-size:16px;line-height:1;border-radius:6px;cursor:pointer;flex:none}
+.card-del:hover{background:var(--err-soft);color:var(--err)}
+.toggle{display:flex;gap:8px;align-items:center;color:var(--mut);font-size:13px}
+/* 顶部后台刷新进度文本 */
+.ref-progress{color:var(--warn);font-size:12px}
+/* 过滤胶囊：全部 / 可用 / 耗尽 / 未知 */
+.filter-bar{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+.ftag{background:var(--surface);border:1px solid var(--border);color:var(--mut);border-radius:99px;padding:5px 14px;font-size:12px;cursor:pointer;font-weight:600}
+.ftag.active{background:var(--acc);color:var(--on-acc);border-color:var(--acc)}
+.ftag .cnt{font-size:10px;opacity:.75;margin-left:4px}
+.summary-mount{margin-bottom:14px}
 .accounts-mount{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
-/* 卡片与汇总卡样式：颜色一律取主题变量，不写死色值 */
+/* 卡片与汇总卡共用 --card，颜色一律取主题变量，不写死色值 */
 .card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);padding:16px}
-.card h2{font-size:15px;margin:0 0 4px}
-.summary-row{display:flex;gap:24px;flex-wrap:wrap}
-.summary-stat{min-width:120px}
-.summary-num{font-size:22px;font-weight:600}
-.summary-label{color:var(--mut);font-size:12px}
-.uid{color:var(--mut);font-size:12px;margin:2px 0 8px}
-.row{display:flex;gap:8px;align-items:center;margin:4px 0;font-size:13px}
-.row .k{color:var(--mut)}
+.card.selected{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc-ring)}
+.card h2{font-size:15px;margin:0 0 2px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.card h2 .badges{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.badge{font-size:11px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--ok-soft);color:var(--ok);border:1px solid var(--ok-border);white-space:nowrap}
+.badge.exhausted{background:var(--err-soft);color:var(--err);border:1px solid var(--err-border)}
+.badge.unknown{background:var(--warn-soft);color:var(--warn);border:1px solid var(--warn-border)}
+.badge.claimed{background:var(--ok-soft);color:var(--ok);border:1px solid var(--ok-border)}
+.badge.stat{background:var(--mut-soft);color:var(--mut);border:1px solid var(--mut-border);font-weight:500}
+.uid{color:var(--mut);font-size:11px;font-family:ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:12px}
+/* 汇总卡：标题行 + 指标格 + 消耗进度条 */
+.summary{padding:16px}
+.summary-hd{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.summary-title{font-weight:700;font-size:14px}
+.summary-meta{color:var(--mut);font-size:12px}
+.summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-bottom:10px}
+.summary-item{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px;min-width:0}
+.summary-item .k{color:var(--mut);font-size:11px;margin-bottom:4px}
+.summary-item .v{font-size:18px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.summary-item .v.ok{color:var(--ok)}
+.summary-item .v.warn{color:var(--warn)}
+.summary-item .v.err{color:var(--err)}
+.summary-item .v.muted{color:var(--mut);font-weight:600}
+.summary-item .v.small{font-size:12px;font-weight:600;font-family:ui-monospace,monospace}
+.pb{margin-top:10px}
+.pb-label{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin-bottom:6px}
+.pb-track{height:8px;background:var(--surface-muted);border-radius:99px;overflow:hidden}
+.pb-bar{height:100%;background:var(--ok);border-radius:99px;transition:width .6s ease}
+.pb-meta{font-size:11px;color:var(--mut);margin-top:6px}
+.row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-top:1px dashed var(--border);font-size:13px}
+.row:first-of-type{border-top:0}
+.row .k{color:var(--mut);flex:none}
+.row .v{font-weight:600;text-align:right;word-break:break-word}
 .row .v.ok{color:var(--ok)}
 .row .v.warn{color:var(--warn)}
 .row .v.err{color:var(--err)}
-.actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center}
 .hint{font-size:12px;min-height:16px;margin-top:8px;color:var(--mut)}
 .hint.ok{color:var(--ok)}
 .hint.warn{color:var(--warn)}
@@ -76,11 +118,36 @@ button.sec:hover{background:var(--btn-sec-hover)}
 .captcha-mount{position:fixed;inset:0;z-index:40;pointer-events:none}
 .captcha-mount>*{pointer-events:auto}
 .captcha-trigger{position:fixed;left:50%;top:50%;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none}
-.empty-card{grid-column:1/-1;color:var(--mut)}
-/* 模型测试弹窗样式：遮罩与阴影取主题变量，不写死色值 */
-.modal-mask{position:fixed;inset:0;background:var(--scrim);display:none;align-items:center;justify-content:center;padding:20px;z-index:20}
+.empty-card{grid-column:1/-1;color:var(--mut);text-align:center;padding:40px}
+.loading{color:var(--mut);text-align:center;padding:40px}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid var(--on-acc);border-top-color:transparent;border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes sp{to{transform:rotate(360deg)}}
+button .spin{border-color:var(--on-acc);border-top-color:transparent}
+/* 右上角滑入通知栈 */
+.toasts{position:fixed;top:16px;right:16px;display:flex;flex-direction:column;gap:10px;z-index:9999;max-width:360px}
+.toast{background:var(--card);border:1px solid var(--border);border-left:4px solid var(--acc);border-radius:var(--radius-md);padding:14px 18px;font-size:13px;box-shadow:var(--toast-shadow);transform:translateX(120%);opacity:0;transition:transform .3s cubic-bezier(.2,.9,.3,1.1),opacity .25s;cursor:pointer;word-break:break-all}
+.toast.show{transform:translateX(0);opacity:1}
+.toast.ok{border-left-color:var(--ok);background:var(--ok-soft)}
+.toast.warn{border-left-color:var(--warn);background:var(--warn-soft)}
+.toast.err{border-left-color:var(--err);background:var(--err-soft)}
+.toast .t{font-weight:600;margin-bottom:3px}
+.toast .d{color:var(--mut);font-size:12px;line-height:1.45}
+/* 弹窗体系：遮罩 + 标题栏 + 内容区 + 底栏，颜色一律取主题变量 */
+.modal-mask{position:fixed;inset:0;background:var(--scrim);display:none;align-items:center;justify-content:center;z-index:9000;padding:16px;backdrop-filter:blur(2px)}
 .modal-mask.open{display:flex}
-.modal-box{background:var(--card);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--modal-shadow);padding:20px;width:min(520px,100%)}
+.modal-box{background:var(--card);color:var(--fg);border:1px solid var(--border);border-radius:var(--radius-lg);width:min(560px,100%);max-height:min(90vh,640px);display:flex;flex-direction:column;box-shadow:var(--modal-shadow);padding:0;overflow:hidden}
+.modal-hd{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--border)}
+.modal-hd h2{font-size:15px;margin:0;color:var(--fg);font-weight:600}
+.modal-x{background:transparent;color:var(--mut);padding:4px 10px;font-size:18px;line-height:1}
+.modal-x:hover{color:var(--fg);background:var(--surface-muted)}
+.modal-bd{padding:16px;overflow:auto}
+.modal-bd .hint{color:var(--mut);font-size:12px;margin:0 0 10px;line-height:1.5}
+.modal-bd textarea{width:100%;min-height:160px;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;color:var(--fg);font:12px/1.45 ui-monospace,monospace;resize:vertical;outline:none}
+.modal-bd textarea:focus{border-color:var(--acc);box-shadow:0 0 0 3px var(--acc-ring)}
+.modal-bd textarea::placeholder{color:var(--placeholder)}
+.modal-ft{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--border);background:var(--surface);border-radius:0 0 var(--radius-lg) var(--radius-lg)}
+.modal-ft button.sec{background:var(--btn-sec);color:var(--fg)}
+.modal-ft button.sec:hover{background:var(--btn-sec-hover)}
 .modal-row{display:flex;gap:8px;align-items:center;margin:12px 0}
 .modal-row label{color:var(--mut);font-size:13px;white-space:nowrap}
 select{background:var(--input-bg);color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:8px;font-size:13px;flex:1;min-width:0}
@@ -150,30 +217,45 @@ textarea{background:var(--input-bg);color:var(--fg);border:1px solid var(--borde
   <!-- 工具栏：主题切换（light、white、dark 三态循环）、刷新积分、账号登录与导入导出动作 -->
   <div class="bar">
     <button type="button" class="sec" id="themeToggle" onclick="cycleTheme()">切换主题</button>
-    <button type="button" class="sec" data-action="refresh-credits">刷新积分</button>
+    <button type="button" class="sec" data-action="refresh-credits" id="refreshCreditsBtn">刷新积分</button>
     <button type="button" class="sec" onclick="openLoginModal()">账号登录</button>
     <button type="button" class="sec" data-action="import-accounts">导入账号</button>
     <button type="button" class="sec" data-action="export-accounts">导出 JSON</button>
     <button type="button" class="sec" data-action="export-zip">导出 ZIP</button>
+    <span class="toggle ref-progress" id="refreshProgress" style="display:none"></span>
+  </div>
+
+  <!-- 过滤栏：按可用 / 耗尽 / 未知 / 已签到筛选账号卡，重新渲染后保持当前筛选 -->
+  <div class="filter-bar" id="filterBar">
+    <button type="button" class="ftag active" data-filter="all">全部 <span class="cnt" id="cntAll">0</span></button>
+    <button type="button" class="ftag" data-filter="available" title="积分可用且未耗尽">可用 <span class="cnt" id="cntAvailable">0</span></button>
+    <button type="button" class="ftag" data-filter="exhausted" title="可用积分为 0 的账号">耗尽 <span class="cnt" id="cntExhausted">0</span></button>
+    <button type="button" class="ftag" data-filter="unknown" title="积分未知（-1）的账号">未知 <span class="cnt" id="cntUnknown">0</span></button>
+    <button type="button" class="ftag" data-filter="claimed" title="今日已签到的账号">已签到 <span class="cnt" id="cntClaimed">0</span></button>
   </div>
 
   <!-- 挂载容器一：积分汇总卡 -->
   <div id="summaryMount" class="summary-mount"></div>
 
   <!-- 挂载容器二：账号卡列表 -->
-  <div id="accountsMount" class="accounts-mount"></div>
+  <div id="accountsMount" class="accounts-mount"><div class="loading">加载中…</div></div>
 </div>
 
 <!-- 模型测试弹窗：模型列表动态来自 /models，测试请求走 /test-active -->
 <div id="testModal" class="modal-mask" aria-hidden="true">
-  <div class="modal-box">
-    <h2 id="testModalTitle">模型测试</h2>
-    <div class="modal-row">
-      <label for="testModelSelect">模型</label>
-      <select id="testModelSelect"></select>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="testModalTitle">
+    <div class="modal-hd">
+      <h2 id="testModalTitle">模型测试</h2>
+      <button type="button" class="modal-x" onclick="closeTestModal()" aria-label="关闭">×</button>
     </div>
-    <div class="hint" id="testModelResult"></div>
-    <div class="actions">
+    <div class="modal-bd">
+      <div class="modal-row">
+        <label for="testModelSelect">模型</label>
+        <select id="testModelSelect"></select>
+      </div>
+      <div class="hint" id="testModelResult"></div>
+    </div>
+    <div class="modal-ft">
       <button type="button" onclick="onRunModelTestClick()">开始测试</button>
       <button type="button" class="sec" onclick="closeTestModal()">关闭</button>
     </div>
@@ -182,19 +264,24 @@ textarea{background:var(--input-bg);color:var(--fg);border:1px solid var(--borde
 
 <!-- 登录弹窗：startLogin 向 API 拼接 /login/start 发 POST，pollLogin 轮询 /login/poll -->
 <div id="loginModal" class="modal-mask" aria-hidden="true">
-  <div class="modal-box">
-    <h2>账号登录</h2>
-    <div class="hint" id="loginStatus"></div>
-    <div class="modal-row">
-      <label for="loginUrl">授权地址</label>
-      <input id="loginUrl" readonly>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="loginModalTitle">
+    <div class="modal-hd">
+      <h2 id="loginModalTitle">账号登录</h2>
+      <button type="button" class="modal-x" onclick="closeLoginModal()" aria-label="关闭">×</button>
     </div>
-    <div class="hint" style="margin-top:8px">官方授权页登录并确认授权后会跳转到本机回环地址 http://127.0.0.1:&lt;端口&gt;/auth/callback?code=...（浏览器提示无法访问此网站属正常现象）；请复制地址栏里的完整地址粘贴到下方输入框再点「提交并查询结果」。</div>
-    <div class="modal-row">
-      <label for="loginCodeInput">回调地址或授权码</label>
-      <input id="loginCodeInput" placeholder="粘贴 http://127.0.0.1:&lt;端口&gt;/auth/callback?code=... 或授权码">
+    <div class="modal-bd">
+      <div class="hint" id="loginStatus"></div>
+      <div class="modal-row">
+        <label for="loginUrl">授权地址</label>
+        <input id="loginUrl" readonly>
+      </div>
+      <div class="hint" style="margin-top:8px">官方授权页登录并确认授权后会跳转到本机回环地址 http://127.0.0.1:&lt;端口&gt;/auth/callback?code=...（浏览器提示无法访问此网站属正常现象）；请复制地址栏里的完整地址粘贴到下方输入框再点「提交并查询结果」。</div>
+      <div class="modal-row">
+        <label for="loginCodeInput">回调地址或授权码</label>
+        <input id="loginCodeInput" placeholder="粘贴 http://127.0.0.1:&lt;端口&gt;/auth/callback?code=... 或授权码">
+      </div>
     </div>
-    <div class="actions">
+    <div class="modal-ft">
       <button type="button" onclick="startLogin()">发起登录</button>
       <button type="button" onclick="pollLogin()">提交并查询结果</button>
       <button type="button" class="sec" onclick="closeLoginModal()">关闭</button>
@@ -204,16 +291,24 @@ textarea{background:var(--input-bg);color:var(--fg);border:1px solid var(--borde
 
 <!-- 导入账号弹窗：submitImport 向 /import 提交 raw 凭据负载 -->
 <div id="importModal" class="modal-mask" aria-hidden="true">
-  <div class="modal-box">
-    <h2>导入账号</h2>
-    <div class="hint" id="importStatus"></div>
-    <textarea id="importPayload" placeholder="粘贴单账号 JSON、账号数组或导出文档"></textarea>
-    <div class="actions">
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+    <div class="modal-hd">
+      <h2 id="importModalTitle">导入账号</h2>
+      <button type="button" class="modal-x" onclick="closeImportModal()" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-bd">
+      <div class="hint" id="importStatus"></div>
+      <textarea id="importPayload" placeholder="粘贴单账号 JSON、账号数组或导出文档"></textarea>
+    </div>
+    <div class="modal-ft">
       <button type="button" onclick="submitImport()">提交导入</button>
       <button type="button" class="sec" onclick="closeImportModal()">关闭</button>
     </div>
   </div>
 </div>
+
+<!-- 右上角通知栈 -->
+<div class="toasts" id="toasts"></div>
 <script>
 // 管理 API 基址必须与插件 id 一致。
 const API = "/v0/management/plugins/shangtang-provider";
@@ -482,61 +577,260 @@ async function runCheckinWithCaptcha(authIndex){
   return last;
 }
 
-/* 渲染积分汇总卡：展示总积分、未知积分计数与更新时间。 */
+/* 全局面板状态：最近一次 /credits 的数据、当前筛选与各账号的签到回显。 */
+let lastCredits = null;
+let currentFilter = "all";
+let checkinFeedback = {};
+const CAPTCHA_FAIL_TEXT = /验证码/;
+
+/* 右上角通知栈：与 workbuddy 面板同交互，最多保留 5 条，点击立即关闭。 */
+function toast(title, kind, detail){
+  const box = document.getElementById("toasts");
+  if(!box) return;
+  const el = document.createElement("div");
+  el.className = "toast " + (kind || "ok");
+  el.innerHTML = '<div class="t"></div>' + (detail ? '<div class="d"></div>' : "");
+  el.querySelector(".t").textContent = title;
+  if(detail) el.querySelector(".d").textContent = detail;
+  box.appendChild(el);
+  requestAnimationFrame(function(){ requestAnimationFrame(function(){ el.classList.add("show"); }); });
+  const kill = function(){ el.classList.remove("show"); setTimeout(function(){ el.remove(); }, 300); };
+  el.onclick = kill;
+  setTimeout(kill, kind === "err" ? 6000 : 4000);
+  while(box.children.length > 5) box.firstChild.remove();
+}
+
+/* 按钮忙碌态：进入时保存原文案并显示旋转图标，退出时还原。 */
+function setBusy(btn, on){
+  if(!btn) return;
+  if(on){
+    btn.dataset.orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spin"></span>处理中…';
+  } else {
+    btn.disabled = false;
+    if(btn.dataset.orig) btn.innerHTML = btn.dataset.orig;
+  }
+}
+
+/* 积分快照解析：available/total/used 任一为 -1 视为未知，不参与汇总累加。 */
+function creditsOf(entry){
+  const cr = (entry && entry.credits) || {};
+  const available = typeof cr.available === "number" ? cr.available : -1;
+  const total = typeof cr.total === "number" ? cr.total : -1;
+  const used = typeof cr.used === "number" ? cr.used : -1;
+  const unknown = available < 0 || total < 0 || used < 0;
+  return {available: available, total: total, used: used, unknown: unknown};
+}
+
+/* 账号状态判定：耗尽、未知、今日已签到，供徽章、过滤与汇总复用同一口径。 */
+function accountFlags(entry){
+  const c = creditsOf(entry);
+  const unknown = c.unknown;
+  const exhausted = !unknown && c.available === 0;
+  const claim = entry && entry.daily_point_claim;
+  const claimed = !!(claim && String(claim.status) === "claimed");
+  return {unknown: unknown, exhausted: exhausted, claimed: claimed};
+}
+
+/* 账号卡是否命中当前筛选：全部、可用、耗尽、未知、已签到。 */
+function accountMatchesFilter(entry, filter){
+  const flags = accountFlags(entry);
+  if(filter === "available") return !flags.unknown && !flags.exhausted;
+  if(filter === "exhausted") return flags.exhausted;
+  if(filter === "unknown") return flags.unknown;
+  if(filter === "claimed") return flags.claimed;
+  return true;
+}
+
+/* 过滤标签计数：数据变化后同步刷新，避免停留在首屏旧值。 */
+function updateFilterCounts(items){
+  const counts = {all: 0, available: 0, exhausted: 0, unknown: 0, claimed: 0};
+  (items || []).forEach(function(entry){
+    counts.all++;
+    if(accountMatchesFilter(entry, "available")) counts.available++;
+    if(accountMatchesFilter(entry, "exhausted")) counts.exhausted++;
+    if(accountMatchesFilter(entry, "unknown")) counts.unknown++;
+    if(accountMatchesFilter(entry, "claimed")) counts.claimed++;
+  });
+  const ids = {all: "cntAll", available: "cntAvailable", exhausted: "cntExhausted", unknown: "cntUnknown", claimed: "cntClaimed"};
+  Object.keys(ids).forEach(function(key){
+    const el = document.getElementById(ids[key]);
+    if(el) el.textContent = String(counts[key]);
+  });
+}
+
+/* 切换过滤标签：只重绘账号卡，不重新请求接口。 */
+function applyAccountFilter(filter){
+  currentFilter = filter || "all";
+  document.querySelectorAll(".ftag").forEach(function(btn){
+    btn.classList.toggle("active", btn.getAttribute("data-filter") === currentFilter);
+  });
+  const items = lastCredits && Array.isArray(lastCredits.items) ? lastCredits.items : [];
+  renderAccounts(items);
+  renderCreditsSummary(lastCredits);
+}
+
+/* 渲染积分汇总卡：标题行、指标格与消耗进度条，口径与 workbuddy 汇总卡一致。 */
 function renderCreditsSummary(data){
   const mount = document.getElementById("summaryMount");
   if(!mount) return;
+  const items = data && Array.isArray(data.items) ? data.items : [];
   const total = data && typeof data.total === "number" ? data.total : 0;
   const unknownCount = data && typeof data.unknown_count === "number" ? data.unknown_count : 0;
   const updatedAt = data && data.updated_at ? data.updated_at : "-";
+  updateFilterCounts(items);
+  if(items.length === 0){
+    mount.innerHTML = "";
+    return;
+  }
+  let pool = 0, used = 0, available = 0, claimedN = 0, exhaustedN = 0;
+  items.forEach(function(entry){
+    const c = creditsOf(entry);
+    const flags = accountFlags(entry);
+    if(!c.unknown){
+      pool += c.total > 0 ? c.total : (c.available + Math.max(0, c.used));
+      used += Math.max(0, c.used);
+      available += Math.max(0, c.available);
+    }
+    if(flags.claimed) claimedN++;
+    if(flags.exhausted) exhaustedN++;
+  });
+  const pct = pool > 0 ? Math.round(used / pool * 100) : 0;
+  let barColor = "var(--ok)";
+  if(pct > 60) barColor = "var(--warn)";
+  if(pct > 85) barColor = "var(--err)";
+  const pctClass = pct > 85 ? "err" : (pct > 60 ? "warn" : "ok");
+  const scoped = items.filter(function(entry){ return accountMatchesFilter(entry, currentFilter); });
+  const scopeLabel = currentFilter === "all" ? "全部账号" : (currentFilter === "available" ? "可用账号" : (currentFilter === "exhausted" ? "耗尽账号" : (currentFilter === "unknown" ? "未知账号" : "已签到账号")));
   mount.innerHTML = `
-    <div class="card summary-card">
-      <div class="summary-row">
-        <div class="summary-stat">
-          <div class="summary-num" data-field="total">${esc(total)}</div>
-          <div class="summary-label">总积分（total）</div>
-        </div>
-        <div class="summary-stat">
-          <div class="summary-num" data-field="unknown_count">${esc(unknownCount)}</div>
-          <div class="summary-label">未知积分账号（unknown_count）</div>
-        </div>
-        <div class="summary-stat">
-          <div class="summary-num" data-field="updated_at">${esc(updatedAt)}</div>
-          <div class="summary-label">更新时间</div>
-        </div>
+    <div class="card summary">
+      <div class="summary-hd">
+        <div class="summary-title">积分汇总 · ${esc(scopeLabel)}</div>
+        <div class="summary-meta">${scoped.length} 个账号 · 未知 ${esc(unknownCount)} · 耗尽 ${esc(exhaustedN)} · 已签到 ${esc(claimedN)}</div>
+      </div>
+      <div class="summary-grid">
+        <div class="summary-item"><div class="k">总积分</div><div class="v ok">${esc(total)}</div></div>
+        <div class="summary-item"><div class="k">可用积分</div><div class="v ok">${esc(available)}</div></div>
+        <div class="summary-item"><div class="k">已用积分</div><div class="v ${pctClass}">${esc(used)}</div></div>
+        <div class="summary-item"><div class="k">额度池</div><div class="v">${esc(pool || "-")}</div></div>
+        <div class="summary-item"><div class="k">未知积分账号</div><div class="v ${unknownCount > 0 ? "warn" : ""}">${esc(unknownCount)}</div></div>
+        <div class="summary-item"><div class="k">消耗占比</div><div class="v ${pctClass}">${pool ? pct + "%" : "-"}</div></div>
+        <div class="summary-item"><div class="k">更新时间</div><div class="v small" title="${esc(updatedAt)}">${esc(updatedAt)}</div></div>
+      </div>
+      <div class="pb">
+        <div class="pb-label"><span>消耗进度（已用/额度池）</span><span>${pool ? pct + "%" : "-"}</span></div>
+        <div class="pb-track"><div class="pb-bar" style="width:${pool ? pct : 0}%;background:${barColor}"></div></div>
+        <div class="pb-meta">可用 ${available} · 已用 ${used} · 额度池 ${pool || 0} · 签到成功后请再刷新积分</div>
       </div>
     </div>`;
 }
 
-/* 渲染账号卡列表：逐账号展示 user_id 与积分，并挂上签到动作入口。 */
+/* 渲染单张账号卡：标题徽章区、user_id、积分进度条、错误行、签到反馈与动作按钮。 */
+function renderAccountCard(entry){
+  const item = entry || {};
+  const authIndex = item.auth_index == null ? "" : String(item.auth_index);
+  const c = creditsOf(item);
+  const flags = accountFlags(item);
+  const claim = item.daily_point_claim || null;
+  const badges = (flags.exhausted ? '<span class="badge exhausted" title="可用积分为 0，已耗尽">耗尽</span>' : "") +
+    (flags.unknown ? '<span class="badge unknown" title="本次未取到积分（-1）">未知</span>' : "") +
+    (flags.claimed ? '<span class="badge claimed" title="今日已领取每日积分">已签到</span>' : "") +
+    '<span class="badge stat">' + (claim && typeof claim.points === "number" ? ("\u6bcf\u65e5 " + claim.points) : "shangtang") + '</span>';
+  const errHtml = item.error ? `<div class="row"><span class="k">错误</span><span class="v err">${esc(item.error)}</span></div>` : "";
+  const pct = (!c.unknown && c.total > 0) ? Math.max(0, Math.min(100, Math.round((100 * Math.max(0, c.used)) / c.total))) : 0;
+  let barColor = "var(--ok)";
+  if(pct > 60) barColor = "var(--warn)";
+  if(pct > 85) barColor = "var(--err)";
+  let progressHtml;
+  if(c.unknown){
+    progressHtml = `<div class="pb"><div class="pb-label"><span>可用积分</span><span>未知（-1）</span></div><div class="pb-track"><div class="pb-bar" style="width:0%"></div></div><div class="pb-meta">积分未知：点「刷新」重新读取</div></div>`;
+  } else {
+    progressHtml = `<div class="pb"><div class="pb-label"><span>可用 ${esc(c.available)}</span><span>已用 ${esc(Math.max(0, c.used))} · ${pct}%</span></div><div class="pb-track"><div class="pb-bar" style="width:${pct}%;background:${barColor}"></div></div><div class="pb-meta">可用 ${esc(c.available)} · 已用 ${esc(Math.max(0, c.used))} · 总额 ${esc(c.total)}${item.channel ? " · 通道 " + esc(item.channel) : ""}</div></div>`;
+  }
+  const fb = checkinFeedback[authIndex];
+  const fbHtml = fb ? `<div class="hint ${esc(fb.kind)}" data-captcha-hint="${esc(authIndex)}">${esc(fb.text)}</div>` : `<div class="hint" data-captcha-hint="${esc(authIndex)}"></div>`;
+  const checkinBtn = (flags.claimed || (fb && fb.kind === "ok"))
+    ? '<button type="button" class="done" disabled="disabled">已签到</button>'
+    : `<button type="button" class="sec" data-action="checkin-account" data-auth-index="${esc(authIndex)}">账号签到</button>`;
+  const errorClass = item.error ? " err" : "";
+  return `<div class="card account-card${errorClass}" data-auth-index="${esc(authIndex)}">
+      <h2><span class="account-name">${esc(item.name || item.auth_index || "账号")}</span><span class="badges">${badges}</span></h2>
+      <div class="uid">user_id：${esc(item.uid || "-")}${item.file ? " · " + esc(item.file) : ""}</div>
+      ${progressHtml}
+      ${errHtml}
+      ${fbHtml}
+      <div class="actions">
+        <button type="button" class="sec" data-action="refresh-account" data-auth-index="${esc(authIndex)}" title="重新读取该账号的积分">刷新</button>
+        ${checkinBtn}
+        <button type="button" class="sec" data-action="test-account" data-auth-id="${esc(authIndex)}" data-auth-index="${esc(authIndex)}">测试</button>
+        <button type="button" class="sec" data-action="select-account" data-auth-id="${esc(authIndex)}" data-auth-index="${esc(authIndex)}">选择</button>
+      </div>
+    </div>`;
+}
+
+/* 渲染账号卡列表：按当前筛选渲染账号卡并刷新过滤计数。 */
 function renderAccounts(list){
   const mount = document.getElementById("accountsMount");
   if(!mount) return;
   const items = Array.isArray(list) ? list : (list && Array.isArray(list.items) ? list.items : []);
   if(items.length === 0){
-    mount.innerHTML = `<div class="card empty-card">暂无可展示的 shangtang 账号</div>`;
+    mount.innerHTML = '<div class="card empty-card">暂无可展示的 shangtang 账号</div>';
     return;
   }
-  mount.innerHTML = items.map(function(item){
-    const entry = item || {};
-    const credits = entry.credits || {};
-    const available = typeof credits.available === "number" ? credits.available : -1;
-    const totalCredits = typeof credits.total === "number" ? credits.total : -1;
-    const creditsText = available < 0 ? "未知（-1）" : (available + " 可用 / " + totalCredits + " 总额");
-    const errorHtml = entry.error ? `<div class="row"><span class="k">错误</span><span class="v err">${esc(entry.error)}</span></div>` : "";
-    return `<div class="card account-card" data-auth-index="${esc(entry.auth_index)}">
-      <h2>${esc(entry.name || entry.auth_index || "账号")}</h2>
-      <div class="uid">user_id：${esc(entry.uid || "-")}</div>
-      <div class="row"><span class="k">积分</span><span class="v ${available < 0 ? "warn" : "ok"}">${esc(creditsText)}</span></div>
-      ${errorHtml}
-      <div class="hint" data-captcha-hint="${esc(entry.auth_index)}"></div>
-      <div class="actions">
-        <button type="button" class="sec" data-action="checkin-account" data-auth-index="${esc(entry.auth_index)}">账号签到</button>
-        <button type="button" class="sec" data-action="test-account" data-auth-id="${esc(entry.auth_index)}" data-auth-index="${esc(entry.auth_index)}">测试</button>
-        <button type="button" class="sec" data-action="select-account" data-auth-id="${esc(entry.auth_index)}" data-auth-index="${esc(entry.auth_index)}">选择</button>
-      </div>
-    </div>`;
-  }).join("");
+  const visible = items.filter(function(entry){ return accountMatchesFilter(entry, currentFilter); });
+  if(visible.length === 0){
+    mount.innerHTML = '<div class="card empty-card">当前筛选下没有账号</div>';
+    return;
+  }
+  mount.innerHTML = visible.map(renderAccountCard).join("");
+}
+
+/* 单账号刷新：向 /credits 携带 auth_index 重读该账号，只替换对应卡片并更新汇总。 */
+async function refreshOneAccount(authIndex, btn){
+  setBusy(btn, true);
+  try{
+    const query = authIndex ? "?auth_index=" + encodeURIComponent(authIndex) : "";
+    const data = await panelApi("/credits" + query, {method: "GET"});
+    const fresh = data && Array.isArray(data.items) && data.items.length > 0 ? data.items[0] : null;
+    const items = lastCredits && Array.isArray(lastCredits.items) ? lastCredits.items : [];
+    let replaced = false;
+    const merged = items.map(function(entry){
+      if(fresh && entry && String(entry.auth_index) === String(fresh.auth_index)){ replaced = true; return fresh; }
+      return entry;
+    });
+    if(fresh && !replaced) merged.push(fresh);
+    lastCredits = Object.assign({}, lastCredits || {}, {items: merged});
+    renderCreditsSummary(lastCredits);
+    renderAccounts(merged);
+    const c = fresh ? creditsOf(fresh) : {unknown: true, available: -1};
+    if(fresh && fresh.error){
+      toast("刷新失败", "err", String(fresh.error));
+    } else {
+      toast("积分已刷新", "ok", (fresh && (fresh.name || fresh.uid || authIndex) || authIndex) + " · 可用 " + (c.unknown ? "未知" : c.available));
+    }
+    return fresh;
+  }catch(err){
+    toast("刷新失败", "err", err && err.message ? err.message : String(err));
+    return null;
+  }finally{
+    setBusy(btn, false);
+  }
+}
+
+/* 全量刷新积分：工具栏「刷新积分」按钮调用，先切忙碌态，再走 refresh-credits 动作。 */
+async function refreshAllCredits(btn){
+  setBusy(btn, true);
+  try{
+    const data = await handlePanelAction("refresh-credits", {button: btn});
+    toast("积分已刷新", "ok", (data && typeof data.total === "number" ? "总积分 " + data.total : "") + (data && data.unknown_count ? " · 未知 " + data.unknown_count : ""));
+    return data;
+  }catch(err){
+    toast("刷新积分失败", "err", err && err.message ? err.message : String(err));
+    throw err;
+  }finally{
+    setBusy(btn, false);
+  }
 }
 
 /* 显示账号签到反馈：面板已内置验证码 SDK，captcha_required 只作 SDK 未产出验证码时的兜底提示。 */
@@ -563,12 +857,32 @@ function showCheckinFeedback(authIndex, data){
     kind = "err";
     text = "签到未完成：" + (data && data.message ? data.message : (status || "未知状态"));
   }
-  document.querySelectorAll("[data-captcha-hint]").forEach(function(el){
-    if(el.getAttribute("data-captcha-hint") === authIndex){
-      el.className = "hint " + kind;
-      el.textContent = text;
+  checkinFeedback[authIndex] = {kind: kind, text: text};
+  if(kind === "ok" || status === "already_claimed"){
+    const items = lastCredits && Array.isArray(lastCredits.items) ? lastCredits.items : [];
+    items.forEach(function(entry){
+      if(entry && String(entry.auth_index) === String(authIndex)){
+        entry.daily_point_claim = Object.assign({}, entry.daily_point_claim || {}, {enabled: true, status: "claimed", points: data && data.granted_points ? data.granted_points : (entry.daily_point_claim && entry.daily_point_claim.points) || 0});
+      }
+    });
+    if(data && data.credits){
+      items.forEach(function(entry){
+        if(entry && String(entry.auth_index) === String(authIndex)) entry.credits = data.credits;
+      });
     }
-  });
+    if(lastCredits){
+      renderCreditsSummary(lastCredits);
+      renderAccounts(items);
+    }
+  } else {
+    document.querySelectorAll("[data-captcha-hint]").forEach(function(el){
+      if(el.getAttribute("data-captcha-hint") === authIndex){
+        el.className = "hint " + kind;
+        el.textContent = text;
+      }
+    });
+  }
+  toast(text, kind);
   return text;
 }
 
@@ -820,17 +1134,24 @@ async function handlePanelAction(action, payload){
   switch(action){
     case "refresh-credits": {
       const data = await panelApi("/credits", {method: "GET"});
+      lastCredits = data || null;
       renderCreditsSummary(data);
       renderAccounts(data && data.items ? data.items : []);
       return data;
     }
+    case "refresh-account": {
+      return await refreshOneAccount(options.authIndex || "", options.button);
+    }
     case "checkin-account": {
       const authIndex = options.authIndex || "";
       let data = null;
+      setBusy(options.button, true);
       try{
         data = await runCheckinWithCaptcha(authIndex);
       }catch(err){
         data = {auth_index: authIndex, status: "failed", error: err && err.message ? err.message : String(err)};
+      }finally{
+        setBusy(options.button, false);
       }
       showCheckinFeedback(authIndex, data);
       return data;
@@ -864,8 +1185,13 @@ async function handlePanelAction(action, payload){
   }
 }
 
-/* 点击委托：把带 data-action 的元素点击统一交给 handlePanelAction。 */
+/* 点击委托：带 data-action 的按钮交给 handlePanelAction，带 data-filter 的标签只做本地筛选。 */
 function onPanelActionClick(ev){
+  const filterNode = ev && ev.target && ev.target.closest ? ev.target.closest("[data-filter]") : null;
+  if(filterNode){
+    applyAccountFilter(filterNode.getAttribute("data-filter") || "all");
+    return;
+  }
   const node = ev && ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null;
   if(!node) return;
   const action = node.getAttribute("data-action") || "";
@@ -874,16 +1200,32 @@ function onPanelActionClick(ev){
     authId: node.getAttribute("data-auth-id") || "",
     button: node,
   };
+  if(action === "refresh-credits"){
+    refreshAllCredits(node).catch(function(err){
+      console.error("[shangtang-provider] 刷新积分失败", err);
+    });
+    return;
+  }
   Promise.resolve(handlePanelAction(action, payload)).catch(function(err){
     console.error("[shangtang-provider] 面板动作失败", action, err);
   });
+}
+
+/* 弹窗遮罩点击：点中遮罩本身（非内容区）时关闭对应弹窗。 */
+function onModalMaskClick(ev){
+  const target = ev && ev.target;
+  if(!target || target !== ev.currentTarget) return;
+  const id = target.id;
+  if(id === "testModal") closeTestModal();
+  else if(id === "loginModal") closeLoginModal();
+  else if(id === "importModal") closeImportModal();
 }
 
 /* 进入面板：隐藏密钥提示并加载首屏积分与账号列表。 */
 function enterPanel(){
   const box = document.getElementById("authBox");
   if(box) box.style.display = "none";
-  handlePanelAction("refresh-credits", {}).catch(function(err){
+  handlePanelAction("refresh-credits", {button: document.getElementById("refreshCreditsBtn")}).catch(function(err){
     console.error("[shangtang-provider] 首屏加载积分失败", err);
   });
 }
@@ -897,9 +1239,13 @@ function saveKey(){
   enterPanel();
 }
 
-/* 初始化账号面板：绑定点击委托，按密钥可用性进入面板或提示输入密钥。 */
+/* 初始化账号面板：绑定点击委托与弹窗遮罩关闭，按密钥可用性进入面板或提示输入密钥。 */
 (function initPanelAccounts(){
   document.addEventListener("click", onPanelActionClick);
+  ["testModal", "loginModal", "importModal"].forEach(function(id){
+    const modal = document.getElementById(id);
+    if(modal) modal.addEventListener("click", onModalMaskClick);
+  });
   document.addEventListener("DOMContentLoaded", function(){
     const keyInput = document.getElementById("keyInput");
     if(keyInput) keyInput.addEventListener("keydown", function(ev){ if(ev.key === "Enter") saveKey(); });

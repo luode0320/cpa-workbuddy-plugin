@@ -12,7 +12,7 @@
 | [`minimax-provider`](#minimax-provider--minimax-provider) | [`minimax/`](minimax/) | MiniMax（M Plan 订阅 + 按量 API Key） | `v0.2.17` |
 | [`lobster-provider`](#lobster-provider--有道龙虾-lobsterai-provider) | [`lobster/`](lobster/) | 网易有道 LobsterAI（有道龙虾） | `v0.4.1` |
 | [`workbuddy-token-usage`](#workbuddy-token-usage--用量统计-dashboard) | [`token-usage-tracker/`](token-usage-tracker/) | 统一 Token 用量统计与实时看板 | `v1.0.0` |
-| `shangtang-provider` | [`xiaohuanxiong/`](xiaohuanxiong/) | shangtang（xiaohuanxiong.com） | `v0.1.6` |
+| `shangtang-provider` | [`xiaohuanxiong/`](xiaohuanxiong/) | shangtang（xiaohuanxiong.com） | `v0.1.7` |
 
 > 注：版本以 [registry.json](registry.json)（CPA 插件商店官方可直接安装版本）为准；源码目录内 `VERSION` 可能包含已开发完毕的更高版本。
 

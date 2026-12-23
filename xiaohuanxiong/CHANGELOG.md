@@ -1,3 +1,30 @@
+## 0.1.7 (2026-12-23)
+
+### 改进
+
+- **面板 UI 对齐 workbuddy**：`xiaohuanxiong/panel.html` 视觉与结构对齐 `workbuddy/panel.html`，全部配色沿用既有三套主题 token（未新增 token，`<style>` 剥离 `:root` 后无硬编码色值）。
+  - 工具栏：「刷新积分」按钮增加忙碌态与右上角 toast 反馈；新增过滤栏 `#filterBar`（全部 / 可用 / 耗尽 / 未知 / 已签到，各带计数）。
+  - 汇总卡：重写为 `.summary` 卡片（标题随当前筛选切换口径，7 格指标：总积分 / 可用积分 / 已用积分 / 额度池 / 未知积分账号 / 消耗占比 / 更新时间）+ 可用进度条 `.pb`，保留 `total`、`unknown_count`、`updated_at` 字段消费。
+  - 账号卡：标题右侧徽章区（耗尽 / 未知 / 已签到 / 每日 points 或 shangtang）、等宽单行 `.uid`、两端对齐虚线 `.row`、积分进度条；已签到账号显示 `.done[disabled]` 按钮；新增 `.toasts` 右上角提示栈与 `.spin` 忙碌态。
+  - 弹窗：模型测试 / 账号登录 / 导入三个弹窗统一改为 `.modal-hd` / `.modal-bd` / `.modal-ft` 三段式，加 `role="dialog" aria-modal="true"`、右上角关闭按钮与点击遮罩关闭。
+
+### 修复
+
+- **补齐单账号「刷新」按钮**：每张账号卡新增 `data-action="refresh-account"` 的「刷新」按钮，调用 `GET /credits?auth_index=<auth_index>` 仅刷新该账号积分，合并回 `lastCredits.items` 后同步重绘汇总卡与账号卡并弹 toast「积分已刷新」/「刷新失败」。
+
+### 涉及文件
+
+- 修改：`xiaohuanxiong/panel.html`、`xiaohuanxiong/main.go`、`xiaohuanxiong/VERSION`、`xiaohuanxiong/CHANGELOG.md`、`README.md`
+- 修改：`test/xiaohuanxiong/registration_test.go`
+
+### 验证
+
+- `python scripts/cgo-shim-build.py xiaohuanxiong`：go build / vet / test 全绿
+- 面板行为校验脚本 `panel_login_repro.mjs`、`panel_theme_repro.mjs`、`panel_accounts_repro.mjs`、`panel_test_model_repro.mjs` PASS
+- 真实浏览器（本机 Chrome + 本地 mock 管理 API）验证：首屏渲染账号卡、汇总卡与 5 个过滤标签计数；单卡「刷新」后该卡积分与汇总同步更新并弹 toast；过滤标签切换后汇总口径同步；工具栏「刷新积分」带忙碌态与 toast；三个弹窗新样式正常
+- 静态核验：`<style>` 剥离 `:root` 后无硬编码色值；`<script>` 恰好 2 个
+
+
 ## 0.1.6 (2026-12-23)
 
 ### 修复
