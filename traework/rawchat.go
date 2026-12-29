@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -259,9 +260,18 @@ func buildTraeRawChatHeaders(a *traeAuth, channel string) http.Header {
 		token = a.Token
 	}
 	h.Set("X-Ide-Token", token)
-	h.Set("x-ide-version", traeRawIdeVersion)
-	h.Set("x-ide-version-code", traeRawIdeVersionCode)
-	h.Set("x-app-version-code", traeRawIdeVersionCode)
+	cfg := loadedConfig()
+	rawVer := traeRawIdeVersion
+	if strings.TrimSpace(cfg.RawIDEVersion) != "" {
+		rawVer = strings.TrimSpace(cfg.RawIDEVersion)
+	}
+	rawVerCode := traeRawIdeVersionCode
+	if strings.TrimSpace(cfg.RawIDEVersionCode) != "" {
+		rawVerCode = strings.TrimSpace(cfg.RawIDEVersionCode)
+	}
+	h.Set("x-ide-version", rawVer)
+	h.Set("x-ide-version-code", rawVerCode)
+	h.Set("x-app-version-code", rawVerCode)
 	h.Set("X-Plugin-Channel", "desktop")
 	h.Set("X-App-Function", channel)
 	h.Set("X-Ide-Function", channel)
@@ -354,6 +364,11 @@ func buildTraeRequestSpec(a *traeAuth, payload map[string]any, apiHost string) (
 		}, nil
 	}
 
+	reason := "missing_raw_model"
+	if rawModel != "" && channel == "" {
+		reason = "missing_channel"
+	}
+	log.Printf("[traework] raw_chat fallback to llm_utils_chat: config_name=%q reason=%s", configName, reason)
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return traeRequestSpec{}, fmt.Errorf("marshal payload: %w", err)

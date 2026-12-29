@@ -34,6 +34,14 @@ type traeConfig struct {
 	SchedulerMode string
 	// CheckinAuto enables the auto check-in loop (every 4 hours local).
 	CheckinAuto bool
+	// ActivePingEnabled controls the scheduled active ping probe (default true).
+	ActivePingEnabled bool
+	// ActivePingIntervalMinutes overrides defaultActivePingInterval when > 0.
+	ActivePingIntervalMinutes int
+	// RawIDEVersion overrides x-ide-version for /api/ide/v2/llm_raw_chat.
+	RawIDEVersion string
+	// RawIDEVersionCode overrides x-ide-version-code / x-app-version-code for raw_chat.
+	RawIDEVersionCode string
 	// ManagementKey optional defence-in-depth Bearer key for mutating routes.
 	ManagementKey string
 	// UsageReportURL / UsageReportKey optional CPAMP usage-import endpoint.
@@ -76,13 +84,14 @@ func defaultTraeConfig() *traeConfig {
 	return &traeConfig{
 		// APIHost is consumed only by the chat path (apiHostFor); the
 		// check-in path resolves via checkinHost() -> defaultAPIHost.
-		APIHost:       defaultChatAPIHost,
-		AppID:         defaultAppID,
-		DeviceModel:   defaultDeviceModel,
-		OSName:        defaultOSName,
-		OSVersion:     defaultOSVersion,
-		SchedulerMode: schedulerModeSession,
-		CheckinAuto:   defaultCheckinAuto,
+		APIHost:           defaultChatAPIHost,
+		AppID:             defaultAppID,
+		DeviceModel:       defaultDeviceModel,
+		OSName:            defaultOSName,
+		OSVersion:         defaultOSVersion,
+		SchedulerMode:     schedulerModeSession,
+		CheckinAuto:       defaultCheckinAuto,
+		ActivePingEnabled: true,
 	}
 }
 
@@ -245,6 +254,22 @@ func applyConfigLines(cfg *traeConfig, lines []string) {
 		case "checkin_auto":
 			if b, ok := parseYAMLBool(val); ok {
 				cfg.CheckinAuto = b
+			}
+		case "active_ping_enabled":
+			if b, ok := parseYAMLBool(val); ok {
+				cfg.ActivePingEnabled = b
+			}
+		case "active_ping_interval_minutes":
+			if n, err := strconv.Atoi(strings.TrimSpace(val)); err == nil && n >= 0 {
+				cfg.ActivePingIntervalMinutes = n
+			}
+		case "raw_ide_version":
+			if v := strings.TrimSpace(val); v != "" {
+				cfg.RawIDEVersion = v
+			}
+		case "raw_ide_version_code":
+			if v := strings.TrimSpace(val); v != "" {
+				cfg.RawIDEVersionCode = v
 			}
 		case "management_key":
 			if v := strings.TrimSpace(val); v != "" {

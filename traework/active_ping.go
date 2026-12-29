@@ -31,11 +31,23 @@ var (
 	sendActivePingTraeFn = sendActivePingTrae
 )
 
+func activePingInterval() time.Duration {
+	cfg := loadedConfig()
+	if cfg.ActivePingIntervalMinutes > 0 {
+		return time.Duration(cfg.ActivePingIntervalMinutes) * time.Minute
+	}
+	return defaultActivePingInterval
+}
+
 func shouldActivePing(authKey string) bool {
+	if !loadedConfig().ActivePingEnabled {
+		return false
+	}
+	interval := activePingInterval()
 	activePingMu.Lock()
 	defer activePingMu.Unlock()
 	last, ok := lastActivePingTimes[authKey]
-	if !ok || time.Since(last) >= defaultActivePingInterval {
+	if !ok || time.Since(last) >= interval {
 		return true
 	}
 	return false
