@@ -62,46 +62,41 @@
 
 ## 当前状态
 
-- 目标：按 `doc/3-实施/2026-12-17_001516_doubao会话锚点与降职观测重构_实施总览.md` 完成五个周期十二个最小任务，并交付 AC-01 至 AC-12 的三态核对表。
-- 范围：doubao 插件允许改动九个生产文件，实际改动八个（新增 3 个、改 5 个，`doubao/request_stage.go` 经核实无需改动）、`test/doubao/` 下五个测试文件、计划文档、`doc/6-review/` 五份评审文档与 `doc/5-tests/` 一份测试记录。
-- 状态：实现、测试、变异验证、6-review 与计划回写全部闭环；提交推送与远端对账在本轮收口步骤完成。
-- 非范围：CLIProxyAPI 宿主本体；跨项目写入；发布链路与生产容器操作。
+- 目标：TraeWork 在 2026-12-29 再次不可用（`/api/ide/v2/llm_raw_chat` 全量 4011，旧 `/api/agent/v3/llm_utils_chat` 403 U002）修复并发布到生产。
+- 状态：v1.0.10 代码、测试、Release、registry 与生产热重载部署均已闭环；生产 `traework-provider` 已安装 `1.0.10`（`plugins/linux/amd64/traework-provider-v1.0.10.so`，`installed_version=1.0.10`、`update_available=false`、`enabled=true`）。
+- 非范围：CLIProxyAPI 宿主本体；其它插件。
 
 ## 已完成
 
-- CYCLE-01 至 CYCLE-05 五个周期十二个最小任务（TASK-01 至 TASK-12）全部闭环。
-- AC-01 至 AC-12 逐条给出通过、未通过或未验证三态、真实命令、关键输出与文件位置。
-- 五个周期各落一份 6-review 文档，结论均为 `STYLE: PASS`。
-- 计划文档按周期回写完成条件核对、证据表、未通过项与口径说明，三个文档门禁全过。
+- 主通道切到官方 agent-v3 `POST /api/agent/v3/create_agent_task`：构建请求体、`X-Helios` / `X-Medusa` 准入头、`available_tool_list` 16 项槽、SSE 回译、流式分片工具参数合并、U002 访问拒绝分类。
+- 单测与隔离构建：`python3 scripts/cgo-shim-build.py traework` 全绿（`go test ./...` 83.847s）。
+- Release：`traework-provider-v1.0.10`（id 502626977），4 个平台资产（linux/windows amd64+arm64）+ checksums；darwin 两平台 runner 不可用、Release body 已标注。
+- registry 已指向 Release URL 并推送（提交 `abe2c16`）；远端 raw registry 实测 `1.0.10`、linux_amd64 sha256 `ee32f03b6069`。
+- 生产部署：`POST /v0/management/plugin-store/traework-provider/install?version=1.0.10&source=source-636fa01121af` 返回 `status=installed`、`restart_required=false`、path=`plugins/linux/amd64/traework-provider-v1.0.10.so`；生产 `/v0/management/plugins` 复核 `configured/registered/enabled/effective_enabled` 均为 true；`/v0/resource/plugins/traework-provider/panel` 75,911 字节与本机 `traework/panel.html` md5 完全一致。
 
 ## 待办
 
-- 发布链路（版本 bump、CI dispatch、资产发布、registry 同步、生产热重载核验）按当轮边界一步未走，留作下一次获得发布授权时执行。
-- 真实上游探针（PROBE-B-01、PROBE-B-02、PROBE-C-01、PROBE-V-01）在 `doubao/.local_cookie.txt` 具备后执行。
-- 未投放账号占比取数（GAP-D-001）完成后，再评估是否打开排除开关。
+- 无（用户要求发布到生产已闭环）。
 
 ## 阻断
 
-- `doubao/.local_cookie.txt` 在本机不存在，PROBE-B-01、PROBE-B-02、PROBE-C-01、PROBE-V-01 无法执行，登记为未验证。
-- 生产近六小时无豆包推理流量，CYCLE-03 缺真实样本，第一阶段只能观测。
-- 未投放账号占比未取数（GAP-D-001）；排除开关默认关闭，不能默认改变生产行为。
-- 工作模式默认推理档为 4，低于降职探针门槛 5，默认配置下样本集为空。
-- `code_rules_gate.py --root . --diff-only` 固定退出码 1（违例来自外来未跟踪文件），`scan_test_pollution.py --root . --diff-only` 固定退出码 2（根目录零字节 `nul` 文件），两者均为既有基线失败；本轮以「本轮文件零新增违例」作等价证据。
+- 管理面日志文件功能关闭（`/v0/management/logs` 返回 `logging to file disabled`），无法在本机取 `docker logs | grep "hot reloaded"` 证据；以安装响应、生产版本/路径复核与真实请求行为作为等效生效证据。
+- 主机 SSH 22 与 18998 端口当前鉴权失败（公钥未授权），本机无法登主机；生产管理面与 8317 端口可达。
+- 生产 `/v1/models` 当前不含 traework 模型（traework 模型不在全局模型目录中，属既有目录配置形态）；真实推理通过 `/v0/management/plugins/traework-provider/test-active` 与 `/v1/chat/completions` 指定模型验证。
 
 ## 验证
 
-- 构建与静态检查：镜像目录 `CGO_ENABLED=1 go build ./...`、`CGO_ENABLED=1 go vet ./...` 均通过。
-- 全量测试：镜像目录 `CGO_ENABLED=1 go test -count=1 ./...` 通过，末行 `ok github.com/luode0320/cpa-workbuddy-plugin/doubao 131.331s`，无测试污染。
-- 格式：`gofmt -l` 对本轮 13 个 Go 文件（八个生产文件 + 五个测试文件）无输出。全目录 `gofmt -l doubao/` 会列出 42 个文件，其中 40 个是工作区 CRLF 转换造成的假阳性（仓库 `core.autocrlf=true` 且 `.gitattributes` 对 `*.go` 固定 LF，提交 blob 实测为 LF），另 2 个 `doubao/import_test.go` 与 `doubao/request_stage.go` 是既有注释格式差异，与本轮改动无关。
-- 风格回归：`static_owner_router.py` 命中 STYLE-01/02/04/06，结论 `STYLE: PASS`。
-- 变异验证：19 条变异全部被目标用例捕获，还原后生产文件逐字节一致。
-- 文档门禁：`validate_engineering_docs.py`、`check_punctuation.py`、`check_plan_readiness.py --tier full` 三项全过。
+- 构建与静态检查：`python3 scripts/cgo-shim-build.py traework` 输出 `OK: go build ./...`、`OK: go vet ./...`、`OK: go test ./...`（83.847s），all green。
+- 生产部署核对：`/v0/management/plugin-store` 显示 `installed_version=1.0.10`、`version=1.0.10`、`update_available=false`、`path=plugins/linux/amd64/traework-provider-v1.0.10.so`。
+- 生产启用态：`/v0/management/plugins` 中 `traework-provider` 为 `configured=true / registered=true / enabled=true / effective_enabled=true`，`path` 为 1.0.10。
+- 生产真实探活（`POST /v0/management/plugins/traework-provider/test-active`）：`doubao-seed-2.2-turbo` 1.746s OK、`kimi-k3.2-flash` 1.668s OK、`qwen3.8-max` 1.466s OK、`deepseek-v4.1-flash` 1.122s OK；曾 `test_failed` 的账号 `5cdbf6684e6e9272` 复测 `kimi-k3.2-flash` 2.754s OK。
+- 生产真实 `/v1/chat/completions`：`kimi-k3.2-flash`、`deepseek-v4.1-flash` 非流式均返回 HTTP 200 + `content='OK'`；流式 SSE 返回 6 条 chunk（含 `reasoning_content` 与 `content:"OK"`）+ `[DONE]`。
+- 生产面板一致性：`/v0/resource/plugins/traework-provider/panel` 75,911 字节，md5 与本机 `traework/panel.html` 同为 `2233d37ac8cdf719f6da8ec9e8976063`。
+- 账号池状态：29 个账号，`disabled=0 / cooling_down=0 / test_failed=0`。
 
 ## 交接点
-- 本轮代码已提交并推送：主提交 `947f578`（feat，本轮实现，23 个文件，+5900/−70）与文档修正提交 `c4aaa9a`（docs，实施总览口径修正，2 个文件，+14/−14），两笔均已推送 `origin/main`。
-- 两笔提交标题与根 `README.md`「改动日志」末行逐笔一致：`feat: [会话锚点与降职观测] 新增会话锚点、上游会话增量续接与降职观测，目录改按账号分桶` 与 `docs: [实施计划] 对齐实施总览测试资产落点与全量测试耗时口径`。
-- 两笔提交均已执行远端对账，`git rev-list --left-right --count origin/main...HEAD` 输出 `0 0`；post-commit gate 两笔均输出 `PASS: post-commit gate`。
-- pre-commit gate 退出码 20：第 1 至 8 步通过，第 9 步代码规则子门禁因外来未跟踪文件失败；本轮 13 个 Go 文件零新增违例。
-- `scan_test_pollution.py --root . --diff-only` 退出码 2，成因是仓库根零字节 `nul` 文件使 `rg` 报 `.\nul: 函数不正确`；该文件创建于 2026-12-13，非本轮产生。
-- 本轮补齐的交付物：`doc/5-tests/2026-12-17_150500_doubao会话锚点与降职观测重构_测试记录.md`；镜像全量复跑实测 `ok ... 131.331s`，620 个用例 PASS 579 / FAIL 0 / SKIP 11（本轮新增 59 个用例零跳过）。
-- 发布与生产核验按当轮边界未执行，相关结论一律登记为未验证，不得写成已验证。
+
+- 本轮提交（均已推送 `origin/main`）：`2bd3648`（agent-v3 主通道）、`ce08314`（流式分片工具参数合并）、`eb7fa79`（U002 分类断言）、`abe2c16`（registry 1.0.10）。
+- 发布链路：Release `traework-provider-v1.0.10`（id 502626977，4 平台资产）、registry `abe2c16`、生产 install 返回 `restart_required=false`。
+- 未完成/受限项：生产 `docker logs | grep "hot reloaded"` 因管理面 `logging to file disabled` 且 SSH 鉴权不可用无法直接取证；以生产版本/路径复核 + test-active + `/v1/chat/completions` 真实响应作为生效证据。生产 `/v1/models` 目录当前不含 traework 模型。
+- 本轮未执行任何容器重启操作，只走 plugin-store install 热重载路径；容器 RestartCount 因无主机登录无法直接读取。
