@@ -247,3 +247,23 @@ func TestAgentV3MergeToolArgumentsPartial(t *testing.T) {
 		t.Fatalf("merged args = %v, want city=Paris", got)
 	}
 }
+
+// TestTraeAccessRejectedClassification 验证 U002 明确访问拒绝不进入冷却与换号。
+// [参数] t: 当前测试。
+// [返回] 无。
+// 最近修改时间：2026-12-29；改动原因：新增，避免准入拒绝被误判成 4011 限流惩罚账号。
+func TestTraeAccessRejectedClassification(t *testing.T) {
+	body := `{"code":4011,"message":"access_rejected [U002]"}`
+	if !isTraeAccessRejected(403, body) {
+		t.Fatal("isTraeAccessRejected = false, want true")
+	}
+	if isAccountFailure(403, body) {
+		t.Fatal("isAccountFailure = true for U002 access rejection, want false")
+	}
+	if got := classifyUpstreamFailure(403, body); got != failureScopeNone {
+		t.Fatalf("classifyUpstreamFailure = %v, want none", got)
+	}
+	if !isSoftRateLimit(200, "upstream 200: 4011: exceeded the rate limit") {
+		t.Fatal("ordinary 4011 must remain soft rate limit")
+	}
+}
