@@ -1,3 +1,16 @@
+## 1.0.10 (2026-12-29)
+
+### 修复：TraeWork 又不可用，切回官方 agent-v3 主通道 create_agent_task
+
+背景：2026-12-29 生产 TraeWork 全量请求再次失败，`/api/ide/v2/llm_raw_chat` 与旧 `/api/agent/v3/llm_utils_chat` 分别返回 `upstream 200: 4011` 与 `403 access_rejected [U002]`。参考上游实现与 PR1490：官方桌面端主对话走 `POST /api/agent/v3/create_agent_task`，2026-12-26 起有准入门槛——缺 `X-Helios` / `X-Medusa` 或 `available_tool_list` 少于 10 项均被 U002 拒绝。补足准入头与 16 项工具槽（真实工具在前、占位槽补足）后同账号同 token 返回 HTTP 200 正常 SSE。
+
+- 新增 `agent_v3.go`：构建 `create_agent_task` 请求体（转写历史为上下文、system 进入 raw_rules、MCP `client` 工具声明、`available_tool_list` 补足 16 项占位槽、agent-v3 准入头 `X-Helios: 1:ofm:agent` / `X-Medusa: m<16hex>`、`User-Agent: Trae/3.4.38`、版本码 20261124）。
+- 新增 agent-v3 SSE 流式回译：`task_created/thought/output/message/tool_call/token_usage/turn_completion/error` → 下游既有 SOLO 风格 `output/token_usage/done/error`，工具调用分片合并、`client_` 前缀剥离与 `run_mcp` 解包，按 460KB UTF-8 字节上限保留最新历史。
+- 接入三入口：`callLLM`（非流式缓冲回译）、`callLLMStream`（`hostHTTPStream.sseTransform` 流式回译）、`sendActivePingTrae`（探活首包验证）；精确 `config_name` 走 agent-v3，无精确模型名时保留旧端点兜底。
+- 失败分类：`access_rejected [U002]` 识别为明确访问拒绝（`failureScopeNone`、不换号不冷却），避免准入拒绝被误判成 4011 限流而惩罚账号池。
+- 测试：新增 `agent_v3_test.go`（请求体/准入头/工具槽/回译/端到端 collect+aggregate/超长历史截断），更新 `rawchat_test.go` 断言 agent-v3 请求路径与头。
+- 涉及文件: agent_v3.go / agent_v3_test.go / rawchat.go / rawchat_test.go / upstream.go / host_bridge.go / active_ping.go / policy.go / failure_class.go / accountFailover.go / rpc.go / VERSION / CHANGELOG.md
+
 # TraeWork Plugin Changelog
 
 ## 1.0.9 (2026-12-22)

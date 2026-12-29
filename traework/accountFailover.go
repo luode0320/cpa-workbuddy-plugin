@@ -203,6 +203,11 @@ func isAccountFailure(status int, body string) bool {
 	if isModelLevelFailure(body) {
 		return false
 	}
+	// 上游 agent-v3 准入校验的明确访问拒绝（access_rejected [U002]）与账号无关，
+	// 换号只会把同一个拒绝在池里重放并误伤健康账号。
+	if isTraeAccessRejected(status, body) {
+		return false
+	}
 	if status == 0 || status >= 500 {
 		return true
 	}

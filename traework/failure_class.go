@@ -99,6 +99,11 @@ func classifyUpstreamFailure(status int, body string) failureScope {
 	if isChannelBlockError(status, body) {
 		return failureScopeUpstreamBusy
 	}
+	// 0.1 上游 agent-v3 准入校验的明确访问拒绝（4011 + access_rejected [U002]）：
+	//     换号/冷却/禁用都无效，且会被误判成 4011 限流把整池账号逐个冷却。
+	if isTraeAccessRejected(status, body) {
+		return failureScopeNone
+	}
 	// 1. 硬额度属账号级且优先级最高：账号确实没额度了，不能被正文里可能同时
 	//    出现的模型级文案覆盖掉。
 	if isHardCreditError(status, body) {

@@ -189,15 +189,12 @@ func TestEnsureTraeRawModelNameThrottled(t *testing.T) {
 	}
 }
 
-// TestBuildTraeRequestSpecRawChat 验证命中目录映射时构造 raw_chat 请求且不修改原 payload。
+// TestBuildTraeRequestSpecAgentV3 验证精确 config_name 走官方 agent-v3 主通道且不修改原 payload。
 // [参数] t: 当前测试。
 // [返回] 无。
-// 最近修改时间：2026-12-22；改动原因：新增，锁定 URL、协议头、请求体字段与原始负载隔离。
-func TestBuildTraeRequestSpecRawChat(t *testing.T) {
+// 最近修改时间：2026-12-29；改动原因：raw_chat 被 4011 拒绝，改锁 create_agent_task 请求形态。
+func TestBuildTraeRequestSpecAgentV3(t *testing.T) {
 	resetRawChatTestState(t)
-	storeTraeRawModelName("Doubao-Seed-Code", "Doubao-Seed-Code__dev")
-	traeModelFunctions.Store("doubao-seed-code", traeCatalogChat)
-
 	payload := map[string]any{
 		"messages":    []map[string]any{{"role": "user", "content": "hi"}},
 		"function":    soloWorkLite,
@@ -209,22 +206,23 @@ func TestBuildTraeRequestSpecRawChat(t *testing.T) {
 	upperMachine := strings.Repeat("AB", 32)
 	a := &traeAuth{Token: "tok", UserID: "uid-123", DeviceID: "1234567890123456", MachineID: upperMachine}
 
-	// 1. raw 命中：走新端点并补齐协议字段。
+	// 1. agent-v3 命中：URL / 准入头 / 请求体字段齐全。
 	spec, err := buildTraeRequestSpec(a, payload, "https://example.test/")
 	if err != nil {
 		t.Fatalf("buildTraeRequestSpec: %v", err)
 	}
-	if spec.URL != "https://example.test"+llmRawChatPath {
-		t.Fatalf("URL = %q, want raw_chat endpoint", spec.URL)
+	if spec.URL != "https://example.test"+traeAgentV3CreatePath {
+		t.Fatalf("URL = %q, want agent-v3 endpoint", spec.URL)
+	}
+	if !spec.AgentV3 {
+		t.Fatalf("spec.AgentV3 = false, want true")
 	}
 	headerChecks := map[string]string{
 		"X-Ide-Token":        "tok",
-		"x-ide-version":      "3.4.28",
-		"x-ide-version-code": "20261130",
-		"x-app-version-code": "20261130",
-		"X-Plugin-Channel":   "desktop",
-		"X-App-Function":     traeCatalogChat,
-		"X-Ide-Function":     traeCatalogChat,
+		"x-plugin-channel":   "icube-ai",
+		"x-app-id":           traeAgentV3AppID,
+		"x-ide-version-code": traeAgentV3VersionCode,
+		"X-Helios":           "1:ofm:agent",
 		"x-device-id":        "919596956835102",
 		"x-machine-id":       strings.Repeat("ab", 32),
 		"x-uid":              "uid-123",
@@ -235,55 +233,60 @@ func TestBuildTraeRequestSpecRawChat(t *testing.T) {
 			t.Errorf("header %s = %q, want %q", k, got, want)
 		}
 	}
+	if medusa := spec.Headers.Get("X-Medusa"); !regexp.MustCompile(`^m[0-9a-f]{16}$`).MatchString(medusa) {
+		t.Errorf("X-Medusa = %q, want ^m[0-9a-f]{16}$", medusa)
+	}
 
 	var body map[string]any
 	if err := json.Unmarshal(spec.Body, &body); err != nil {
 		t.Fatalf("decode spec body: %v", err)
 	}
-	if body["model_name"] != "Doubao-Seed-Code__dev" {
-		t.Errorf("model_name = %v", body["model_name"])
+	if body["config_name"] != "Doubao-Seed-Code" || body["model_name"] != "Doubao-Seed-Code" {
+		t.Errorf("config_name/model_name = %v/%v", body["config_name"], body["model_name"])
 	}
-	if body["function"] != traeCatalogChat {
-		t.Errorf("function = %v, want catalog channel %s", body["function"], traeCatalogChat)
+	if body["agent_type"] != "solo_agent" || body["function"] != "solo_agent" {
+		t.Errorf("agent_type/function = %v/%v", body["agent_type"], body["function"])
 	}
 	if body["config_source"] != float64(1) {
 		t.Errorf("config_source = %v, want 1", body["config_source"])
 	}
-	if body["stream"] != true {
-		t.Errorf("stream = %v, want true", body["stream"])
+	tools, _ := body["available_tool_list"].([]any)
+	if len(tools) != traeAgentV3MinAvailableTools {
+		t.Errorf("available_tool_list len = %d, want %d", len(tools), traeAgentV3MinAvailableTools)
 	}
-	if body["max_tokens"] != float64(32) {
-		t.Errorf("max_tokens = %v, want 32", body["max_tokens"])
+	for i, item := range tools {
+		name, _ := item.(string)
+		if !strings.HasPrefix(name, "__trae_client_tool_slot_") {
+			t.Errorf("tool[%d] = %q, want slot placeholder", i, name)
+		}
 	}
-	sessionID, _ := body["session_id"].(string)
-	if !rawChatUUIDPattern.MatchString(sessionID) {
-		t.Errorf("session_id = %q, want uuid v4", sessionID)
+	query, _ := body["query"].(string)
+	if !strings.Contains(query, "## Conversation Transcript") {
+		t.Errorf("query = %q, want transcript prompt", query)
 	}
 
 	// 2. 原始 payload 必须未被改写。
 	if payload["function"] != soloWorkLite || payload["stream"] != false {
 		t.Fatalf("original payload mutated: function=%v stream=%v", payload["function"], payload["stream"])
 	}
-	for _, key := range []string{"model_name", "config_source", "session_id"} {
+	for _, key := range []string{"model_name", "config_source", "session_id", "agent_type"} {
 		if _, exists := payload[key]; exists {
 			t.Fatalf("original payload gained key %s", key)
 		}
 	}
 }
 
-// TestBuildTraeRequestSpecFallbackOldEndpoint 验证目录无映射时保持旧端点兜底形态。
+// TestBuildTraeRequestSpecFallbackOldEndpoint 验证无精确 config_name 时保持旧端点兜底形态。
 // [参数] t: 当前测试。
 // [返回] 无。
-// 最近修改时间：2026-12-22；改动原因：新增，确保无目录明细的模型仍可走旧链路。
+// 最近修改时间：2026-12-29；改动原因：无 config_name 的请求没有精确模型名，仍走旧端点。
 func TestBuildTraeRequestSpecFallbackOldEndpoint(t *testing.T) {
 	resetRawChatTestState(t)
 	payload := map[string]any{
-		"messages":    []map[string]any{{"role": "user", "content": "hi"}},
-		"function":    soloWorkLite,
-		"stream":      false,
-		"config_name": "Unknown-Model",
-		"model":       "Unknown-Model",
-		"max_tokens":  16,
+		"messages":   []map[string]any{{"role": "user", "content": "hi"}},
+		"function":   soloWorkLite,
+		"stream":     false,
+		"max_tokens": 16,
 	}
 	a := &traeAuth{Token: "tok", UserID: "uid-123", DeviceID: "1234567890123456"}
 	spec, err := buildTraeRequestSpec(a, payload, "https://example.test")
@@ -292,6 +295,9 @@ func TestBuildTraeRequestSpecFallbackOldEndpoint(t *testing.T) {
 	}
 	if spec.URL != "https://example.test"+llmUtilsChatPath {
 		t.Fatalf("URL = %q, want legacy endpoint", spec.URL)
+	}
+	if spec.AgentV3 {
+		t.Fatalf("spec.AgentV3 = true, want false for legacy endpoint")
 	}
 	if got := spec.Headers.Get("X-Ide-Token"); got != "" {
 		t.Fatalf("legacy request must not carry X-Ide-Token, got %q", got)
@@ -330,14 +336,12 @@ func TestStreamErrDataNumericAndStringCode(t *testing.T) {
 	}
 }
 
-// TestCallLLMAndStreamUseRawChatEndpoint 验证同步与流式入口实际发出 raw_chat 请求。
+// TestCallLLMAndStreamUseAgentV3Endpoint 验证同步与流式入口发出 create_agent_task 并回译 agent-v3 SSE。
 // [参数] t: 当前测试。
 // [返回] 无。
-// 最近修改时间：2026-12-22；改动原因：新增，覆盖 callLLM / callLLMStream 的端到端接入。
-func TestCallLLMAndStreamUseRawChatEndpoint(t *testing.T) {
+// 最近修改时间：2026-12-29；改动原因：覆盖 callLLM / callLLMStream 的 agent-v3 端到端接入。
+func TestCallLLMAndStreamUseAgentV3Endpoint(t *testing.T) {
 	resetRawChatTestState(t)
-	storeTraeRawModelName("Doubao-Seed-Code", "Doubao-Seed-Code__dev")
-	traeModelFunctions.Store("doubao-seed-code", traeCatalogChat)
 
 	var paths []string
 	var bodies []map[string]any
@@ -347,14 +351,14 @@ func TestCallLLMAndStreamUseRawChatEndpoint(t *testing.T) {
 		_ = json.Unmarshal(raw, &body)
 		paths = append(paths, r.URL.Path)
 		bodies = append(bodies, body)
-		if r.URL.Path != llmRawChatPath {
-			t.Errorf("request path = %q, want %q", r.URL.Path, llmRawChatPath)
+		if r.URL.Path != traeAgentV3CreatePath {
+			t.Errorf("request path = %q, want %q", r.URL.Path, traeAgentV3CreatePath)
 		}
-		if got := r.Header.Get("X-Ide-Token"); got != "tok" {
-			t.Errorf("X-Ide-Token = %q, want tok", got)
+		if got := r.Header.Get("X-Helios"); got != "1:ofm:agent" {
+			t.Errorf("X-Helios = %q, want 1:ofm:agent", got)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("event: output\ndata: {\"response\":\"hi\"}\n\nevent: done\ndata: {}\n\n"))
+		_, _ = w.Write([]byte("event: task_created\ndata: {\"task_id\":\"t1\"}\n\nevent: thought\ndata: {\"thought\":\"hi\"}\n\nevent: turn_completion\ndata: {\"finish_reason\":\"stop\"}\n\n"))
 	})
 
 	payload := map[string]any{
@@ -367,16 +371,16 @@ func TestCallLLMAndStreamUseRawChatEndpoint(t *testing.T) {
 	}
 	a := &traeAuth{Token: "tok", UserID: "uid-123"}
 
-	// 1. 非流式入口：callLLM 应走 raw_chat 并返回 SSE 原文。
+	// 1. 非流式入口：callLLM 应走 agent-v3 并把回译后的 SOLO SSE 交给调用方。
 	resp, err := callLLM(a, payload, "auth-non-stream")
 	if err != nil {
 		t.Fatalf("callLLM: %v", err)
 	}
-	if !strings.Contains(string(resp.Body), "event: done") {
-		t.Fatalf("callLLM body missing done event: %s", string(resp.Body))
+	if !strings.Contains(string(resp.Body), "event: done") || !strings.Contains(string(resp.Body), "event: output") {
+		t.Fatalf("callLLM body missing translated SSE: %s", string(resp.Body))
 	}
 
-	// 2. 流式入口：callLLMStream 同样走 raw_chat 并可实时读出。
+	// 2. 流式入口：callLLMStream 同样走 agent-v3 并可实时读出回译后的 SSE。
 	stream, statusCode, err := callLLMStream(a, payload, "auth-stream", "")
 	if err != nil {
 		t.Fatalf("callLLMStream: %v", err)
@@ -389,17 +393,17 @@ func TestCallLLMAndStreamUseRawChatEndpoint(t *testing.T) {
 	if readErr != nil {
 		t.Fatalf("read stream: %v", readErr)
 	}
-	if !strings.Contains(string(streamBody), "event: done") {
-		t.Fatalf("stream body missing done event: %s", string(streamBody))
+	if !strings.Contains(string(streamBody), "event: done") || !strings.Contains(string(streamBody), "event: output") {
+		t.Fatalf("stream body missing translated SSE: %s", string(streamBody))
 	}
 
-	// 3. 两次请求都必须到达 raw_chat，并携带 model_name。
+	// 3. 两次请求都必须到达 create_agent_task，并携带精确模型名。
 	if len(paths) != 2 || len(bodies) != 2 {
 		t.Fatalf("captured requests = %d/%d, want 2/2", len(paths), len(bodies))
 	}
 	for i, body := range bodies {
-		if body["model_name"] != "Doubao-Seed-Code__dev" {
-			t.Errorf("request %d model_name = %v", i, body["model_name"])
+		if body["config_name"] != "Doubao-Seed-Code" || body["model_name"] != "Doubao-Seed-Code" {
+			t.Errorf("request %d config_name/model_name = %v/%v", i, body["config_name"], body["model_name"])
 		}
 	}
 }

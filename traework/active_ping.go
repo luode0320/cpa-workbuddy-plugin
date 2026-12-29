@@ -169,8 +169,8 @@ func sendActivePingTrae(sa *traeAuth, chosenModel string) error {
 	payload := buildTraePayload(msgs, chosenModel, true, int(streamDefaultMaxTokens), nil, nil, nil, "")
 
 	host := apiHostFor(sa)
-	// 目录映射缺失时仅在生产桥接环境回源刷新一次，避免单测触发真实网络。
-	if hostBridgeAvailable() {
+	// 精确模型名走 agent-v3 主通道，不需要 raw 目录映射；无 config_name 时才按需回源。
+	if hostBridgeAvailable() && payloadStringField(payload, "config_name") == "" {
 		ensureTraeRawModelName(sa, payload)
 	}
 	spec, err := buildTraeRequestSpec(sa, payload, host)
@@ -203,6 +203,12 @@ func sendActivePingTrae(sa *traeAuth, chosenModel string) error {
 		}()
 	}()
 
+	if spec.AgentV3 {
+		knownTools := spec.KnownTools
+		stream.sseTransform = func(r io.Reader) io.Reader {
+			return newTraeAgentV3SSEReader(r, knownTools)
+		}
+	}
 	reader := newHostStreamReader(stream)
 	if statusCode < 200 || statusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(reader, maxBodyBytes))

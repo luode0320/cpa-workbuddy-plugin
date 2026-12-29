@@ -361,8 +361,11 @@ func callLLM(a *traeAuth, payload map[string]any, authID string) (*hostHTTPRespo
 	releaseLoad := accountLoadAcquire(authID)
 	defer releaseLoad()
 
-	// 2. 目录映射缺失时按节流回源一次，再由 buildTraeRequestSpec 决定 raw_chat 或旧端点兜底。
-	ensureTraeRawModelName(a, payload)
+	// 2. 精确模型名走 agent-v3 主通道，不需要 raw_chat 的 __dev 目录映射；
+	//    无 config_name 时才按节流回源一次，由 buildTraeRequestSpec 决定旧端点兜底。
+	if payloadStringField(payload, "config_name") == "" {
+		ensureTraeRawModelName(a, payload)
+	}
 	spec, err := buildTraeRequestSpec(a, payload, apiHostFor(a))
 	if err != nil {
 		return nil, err
@@ -384,6 +387,11 @@ func callLLM(a *traeAuth, payload map[string]any, authID string) (*hostHTTPRespo
 		noteAccountFailureForModel(authID, modelKey, resp.StatusCode, string(resp.Body))
 		return nil, &UpstreamError{Status: resp.StatusCode, Body: body}
 	}
+	if spec.AgentV3 {
+		// agent-v3 事件形态（thought/tool_call/turn_completion）需回译为下游
+		// 消费者既有 SOLO 形态（output/token_usage/done/error）。
+		resp.Body = translateTraeAgentV3Bytes(resp.Body, spec.KnownTools)
+	}
 	// HTTP 2xx 只代表传输成功，SSE 业务终止必须由调用方收到 done 后确认。
 	return resp, nil
 }
@@ -393,8 +401,10 @@ func callLLM(a *traeAuth, payload map[string]any, authID string) (*hostHTTPRespo
 // [返回] hostHTTPStream: 实时响应流；statusCode: HTTP 状态码；error: 请求构造、传输或非 2xx 错误。
 // 最近修改时间：2026-12-22；改动原因：改走 raw_chat 新端点，保留模型维度记账。
 func callLLMStream(a *traeAuth, payload map[string]any, authID, hostCallbackID string) (*hostHTTPStream, int, error) {
-	// 1. 复用同步路径的请求构造，目录映射缺失时按节流回源一次。
-	ensureTraeRawModelName(a, payload)
+	// 1. 复用同步路径的请求构造；精确模型名走 agent-v3，不需要 raw 目录回源。
+	if payloadStringField(payload, "config_name") == "" {
+		ensureTraeRawModelName(a, payload)
+	}
 	spec, err := buildTraeRequestSpec(a, payload, apiHostFor(a))
 	if err != nil {
 		return nil, 0, err
@@ -427,6 +437,13 @@ func callLLMStream(a *traeAuth, payload map[string]any, authID, hostCallbackID s
 		}
 		noteAccountFailureForModel(authID, modelKey, statusCode, string(body))
 		return nil, statusCode, &UpstreamError{Status: statusCode, Body: truncateRedacted(string(body), 300)}
+	}
+	if spec.AgentV3 {
+		// 流式读取时把 agent-v3 SSE 实时回译为 SOLO SSE，下游 pump/collect 无需感知通道差异。
+		knownTools := spec.KnownTools
+		stream.sseTransform = func(r io.Reader) io.Reader {
+			return newTraeAgentV3SSEReader(r, knownTools)
+		}
 	}
 	// 成功打开的流把归还动作挂到 Close 上：计数覆盖整条流的读取期，
 	// 与上游并行槽位的实际占用时长一致。

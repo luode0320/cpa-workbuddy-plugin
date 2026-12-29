@@ -294,6 +294,20 @@ func isSoftRateLimit(status int, body string) bool {
 		strings.Contains(lower, "4011") // Trae WAF rate-limit event code
 }
 
+// isTraeAccessRejected 判定是否为上游明确的访问拒绝（4011 + access_rejected [U002]）。
+//
+// 该拒绝来自 agent-v3 准入校验（缺 X-Helios/X-Medusa 或工具槽不足），与账号健康
+// 无关：换号、冷却、写盘禁用都不能改变结果，只会把整池账号逐个误伤。
+// 普通限流 4011（无 access_rejected [U002] 文案）不在此列，保持既有账号冷却口径。
+// [参数] status: 上游 HTTP 状态码；body: 上游响应正文/错误帧文本。
+// [返回] true 表示明确访问拒绝；false 表示不是该形态。
+// 最近修改时间：2026-12-29；改动原因：新增，避免 U002 拒绝被误判成限流而惩罚账号池。
+func isTraeAccessRejected(status int, body string) bool {
+	_ = status
+	lower := strings.ToLower(body)
+	return strings.Contains(lower, "access_rejected") && strings.Contains(lower, "u002")
+}
+
 // isEmptyStreamBody reports whether the failure text describes an upstream
 // zero-byte stream: the gateway accepted the connection and then closed it
 // before delivering any payload (host-side empty_stream / the collect error

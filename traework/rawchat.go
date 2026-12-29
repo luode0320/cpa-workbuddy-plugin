@@ -42,9 +42,11 @@ var (
 
 // traeRequestSpec 是一次上游请求的最终形态（地址、请求头、请求体）。
 type traeRequestSpec struct {
-	URL     string      // 完整上游 URL。
-	Headers http.Header // 最终请求头。
-	Body    []byte      // 已序列化的请求体。
+	URL        string          // 完整上游 URL。
+	Headers    http.Header     // 最终请求头。
+	Body       []byte          // 已序列化的请求体。
+	AgentV3    bool            // true 表示响应是 agent-v3 SSE，需要回译为 SOLO 风格 SSE。
+	KnownTools map[string]bool // 客户端声明的工具名集合（不含 client_ 前缀），供工具名回译。
 }
 
 // rawDevModelName 从目录 model_detail_list 中提取 __dev 档位的 model_name。
@@ -306,15 +308,18 @@ func ensureTraeRawModelName(a *traeAuth, payload map[string]any) {
 	_, _ = fetchTraeModels(a)
 }
 
-// buildTraeRequestSpec 根据 payload 选择 raw_chat 或旧端点，并产出最终请求形态。
+// buildTraeRequestSpec 根据 payload 选择官方 agent-v3 主通道、raw_chat 或旧端点，并产出最终请求形态。
 //
-// 选择规则：payload 带精确 config_name、目录已登记该模型的 __dev 明细且通道非空时
-// 走 /api/ide/v2/llm_raw_chat（强制 stream=true 以 SSE 返回，补 model_name、
-// config_source=1、session_id）；否则保持旧 llm_utils_chat 请求形态兜底。
-// 原始 payload 不会被修改。
+// 选择规则：payload 带精确 config_name（模型目录已解析）时一律走官方
+// /api/agent/v3/create_agent_task 主通道（补 X-Helios / X-Medusa 准入头与
+// ≥16 项 available_tool_list，响应由 traeAgentV3SSEReader 回译为 SOLO SSE）；
+// 无精确模型名（auto / 空）时保留旧 llm_utils_chat 请求形态兜底（响应已是
+// SOLO 风格 SSE，无需回译）。raw_chat 分支保留为无 config_name 但目录命中
+// raw 模型的历史兜底路径。原始 payload 不会被修改。
 // [参数] a：Trae 账号凭据；payload：buildTraePayload 生成的上游请求体；apiHost：上游根地址（空则取配置）。
 // [返回] traeRequestSpec：最终请求地址、请求头与请求体；error：请求体序列化失败。
-// 最近修改时间：2026-12-22；改动原因：新增，旧端点 4011 后统一切换到 raw_chat。
+// 最近修改时间：2026-12-29；改动原因：raw_chat / llm_utils_chat 均 4011/403，
+// 切换官方 create_agent_task 主通道。
 func buildTraeRequestSpec(a *traeAuth, payload map[string]any, apiHost string) (traeRequestSpec, error) {
 	if strings.TrimSpace(apiHost) == "" {
 		apiHost = apiHostFor(a)
@@ -323,14 +328,27 @@ func buildTraeRequestSpec(a *traeAuth, payload map[string]any, apiHost string) (
 	configName := payloadStringField(payload, "config_name")
 	function := payloadStringField(payload, "function")
 
+	if configName != "" {
+		body := buildTraeAgentV3Body(payload, a)
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return traeRequestSpec{}, fmt.Errorf("marshal agent-v3 payload: %w", err)
+		}
+		return traeRequestSpec{
+			URL:        host + traeAgentV3CreatePath,
+			Headers:    traeAgentV3Headers(a),
+			Body:       raw,
+			AgentV3:    true,
+			KnownTools: agentV3KnownTools(payload),
+		}, nil
+	}
+
 	rawModel := ""
 	channel := function
-	if configName != "" {
-		rawModel = traeRawModelForConfig(configName)
-		if rawModel != "" {
-			if recorded := traeCatalogFunctionForConfig(configName); recorded != "" {
-				channel = recorded
-			}
+	rawModel = traeRawModelForConfig(configName)
+	if rawModel != "" {
+		if recorded := traeCatalogFunctionForConfig(configName); recorded != "" {
+			channel = recorded
 		}
 	}
 	if rawModel != "" && channel != "" {

@@ -348,6 +348,10 @@ type hostHTTPStream struct {
 	// 拿到响应头后 timer 已停表，但 context 仍需在流结束时取消以回收资源；
 	// nil 表示本次尝试没有独立的可取消 context（测试或直连 seam 直接构造的流）。
 	cancelOpen func()
+
+	// sseTransform 是流式响应体的逐字节变换钩子：agent-v3 通道用它把上游
+	// agent-v3 SSE 实时回译为 SOLO SSE，其余通道为 nil 保持原样透传。
+	sseTransform func(io.Reader) io.Reader
 }
 
 // streamOpenHeaderTimeoutDefault 是「请求已发出 → 上游响应头到达」的**单次尝试**
@@ -924,17 +928,40 @@ func (s *hostHTTPStream) Close() {
 // arbitrary 32KB chunks (not SSE lines), so line framing must be re-assembled
 // by the consumer — Scanner handles that for us.
 type hostStreamReader struct {
-	s    *hostHTTPStream
-	buf  []byte // leftover from previous chunk
-	done bool
-	err  error
+	s     *hostHTTPStream
+	buf   []byte // leftover from previous chunk
+	done  bool
+	err   error
+	inner io.Reader // 非 nil 时为 sseTransform 包装后的读取器（如 agent-v3 回译）
 }
 
 func newHostStreamReader(s *hostHTTPStream) *hostStreamReader {
-	return &hostStreamReader{s: s}
+	r := &hostStreamReader{s: s}
+	if s != nil && s.sseTransform != nil {
+		r.inner = s.sseTransform(hostStreamRawReader{r: r})
+	}
+	return r
 }
 
+// Read 在挂了 SSE 变换钩子时从变换后的读取器读取，否则直接读原始流。
 func (r *hostStreamReader) Read(p []byte) (int, error) {
+	if r.inner != nil {
+		return r.inner.Read(p)
+	}
+	return r.readRaw(p)
+}
+
+// hostStreamRawReader 把 hostStreamReader 的原始读取能力暴露给变换钩子，
+// 避免变换器与 Read 之间互相递归。
+type hostStreamRawReader struct {
+	r *hostStreamReader
+}
+
+func (raw hostStreamRawReader) Read(p []byte) (int, error) {
+	return raw.r.readRaw(p)
+}
+
+func (r *hostStreamReader) readRaw(p []byte) (int, error) {
 	// Drain buffered bytes first.
 	if len(r.buf) > 0 {
 		n := copy(p, r.buf)
@@ -968,7 +995,7 @@ func (r *hostStreamReader) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	// Empty chunk, not done — recurse to fetch next.
-	return r.Read(p)
+	return r.readRaw(p)
 }
 
 // mustJSON marshals v and panics on error — the wire structs above are always
