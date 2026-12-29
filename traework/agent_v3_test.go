@@ -236,3 +236,14 @@ func TestAgentV3TranslatedStreamEndToEnd(t *testing.T) {
 		t.Fatalf("aggregate missing tool_calls: %s", string(completion))
 	}
 }
+
+// TestAgentV3MergeToolArgumentsPartial 验证流式分片 JSON 字符串的参数拼接。
+// [参数] t: 当前测试。
+// [返回] 无。
+// 最近修改时间：2026-12-29；改动原因：新增，覆盖上游分片参数形态。
+func TestAgentV3MergeToolArgumentsPartial(t *testing.T) {
+	got := agentV3MergeToolArguments([]any{`{"city":"Pa`, `ris"}`})
+	if got["city"] != "Paris" {
+		t.Fatalf("merged args = %v, want city=Paris", got)
+	}
+}

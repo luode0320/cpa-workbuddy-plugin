@@ -793,10 +793,50 @@ func (t *agentV3Translator) handle(ev sseEvent) {
 }
 
 // agentV3MergeToolArguments 合并工具调用参数分片。
+//
+// 支持两种上游形态：
+//   - 流式分片的 JSON 字符串（如 {"city":"Pa + ris"}）：原始拼接后整体解析；
+//   - 多次到达的完整参数对象/字符串：按 key 合并，字符串满足前缀覆盖或拼接语义。
+//
 // [参数] fragments：参数分片（JSON 字符串或对象）。
-// [返回] 合并后的参数对象。
+// [返回] 合并后的参数对象；无法解析时返回空对象。
 // 最近修改时间：2026-12-29；改动原因：新增，复刻上游参考实现的分片拼接语义。
 func agentV3MergeToolArguments(fragments []any) map[string]any {
+	if len(fragments) == 0 {
+		return map[string]any{}
+	}
+	rawParts := make([]string, 0, len(fragments))
+	parsedObjects := make([]map[string]any, 0, len(fragments))
+	for _, fragment := range fragments {
+		switch v := fragment.(type) {
+		case map[string]any:
+			parsedObjects = append(parsedObjects, v)
+			if b, err := json.Marshal(v); err == nil {
+				rawParts = append(rawParts, string(b))
+			}
+		case string:
+			rawParts = append(rawParts, v)
+			var obj map[string]any
+			if json.Unmarshal([]byte(v), &obj) == nil && obj != nil {
+				parsedObjects = append(parsedObjects, obj)
+			}
+		default:
+			if b, err := json.Marshal(v); err == nil {
+				rawParts = append(rawParts, string(b))
+			}
+		}
+	}
+	// 1. 原始字符串拼接后能解析为对象：覆盖流式分片形态。
+	if joined := strings.Join(rawParts, ""); joined != "" {
+		var obj map[string]any
+		if json.Unmarshal([]byte(joined), &obj) == nil && obj != nil {
+			return obj
+		}
+	}
+	if len(parsedObjects) == 0 {
+		return map[string]any{}
+	}
+	// 2. 逐个完整对象按 key 合并：后续字符串若覆盖前值前缀则替换，否则拼接。
 	type argSlot struct {
 		str   string
 		raw   any
@@ -804,23 +844,7 @@ func agentV3MergeToolArguments(fragments []any) map[string]any {
 	}
 	slots := map[string]*argSlot{}
 	order := make([]string, 0, 8)
-	asObject := func(fragment any) map[string]any {
-		switch v := fragment.(type) {
-		case map[string]any:
-			return v
-		case string:
-			var obj map[string]any
-			if json.Unmarshal([]byte(v), &obj) == nil {
-				return obj
-			}
-		}
-		return nil
-	}
-	for _, fragment := range fragments {
-		obj := asObject(fragment)
-		if obj == nil {
-			continue
-		}
+	for _, obj := range parsedObjects {
 		for key, value := range obj {
 			slot, ok := slots[key]
 			if !ok {
@@ -842,14 +866,6 @@ func agentV3MergeToolArguments(fragments []any) map[string]any {
 				slot.raw = value
 			}
 		}
-	}
-	if len(order) == 0 {
-		for idx := len(fragments) - 1; idx >= 0; idx-- {
-			if obj := asObject(fragments[idx]); obj != nil {
-				return obj
-			}
-		}
-		return map[string]any{}
 	}
 	out := make(map[string]any, len(order))
 	for _, key := range order {
