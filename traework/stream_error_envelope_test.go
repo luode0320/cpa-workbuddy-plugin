@@ -8,6 +8,7 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -70,5 +71,72 @@ func TestEmitTraeAsyncErrorUsesErrorChannelAndCloses(t *testing.T) {
 	}
 	if len(closed) != 1 || closed[0] != "stream-9" {
 		t.Fatalf("close calls = %v, want exactly one for stream-9", closed)
+	}
+}
+
+// TestMarshalStreamErrorEnvelopeU002RequestScopedJSON 验证 U002 访问拒绝在流式
+// 路径以宿主可识别的请求级错误 JSON 承载，而不是被宿主按 403/支付故障冷却。
+func TestMarshalStreamErrorEnvelopeU002RequestScopedJSON(t *testing.T) {
+	message := `upstream 403: {"code":4011,"message":"access_rejected [U002]"}`
+	raw, err := marshalStreamErrorEnvelope("stream-u002", message)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	var errText string
+	if err := json.Unmarshal(probe["error"], &errText); err != nil {
+		t.Fatalf("error field: %v (raw=%s)", err, raw)
+	}
+	if !json.Valid([]byte(errText)) {
+		t.Fatalf("U002 stream error must be valid request-level JSON: %s", errText)
+	}
+	var parsed struct {
+		Error struct {
+			Code    string `json:"code"`
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(errText), &parsed); err != nil {
+		t.Fatalf("parse wrapped U002: %v", err)
+	}
+	if parsed.Error.Code != "invalid_request_error" || parsed.Error.Type != "invalid_request_error" {
+		t.Fatalf("U002 wrapper code/type = %q/%q, want invalid_request_error", parsed.Error.Code, parsed.Error.Type)
+	}
+	if !strings.Contains(parsed.Error.Message, "access_rejected") || !strings.Contains(parsed.Error.Message, "U002") {
+		t.Fatalf("U002 message lost upstream context: %q", parsed.Error.Message)
+	}
+	if _, ok := probe["payload"]; ok {
+		t.Fatalf("payload key present for U002 stream error: %s", raw)
+	}
+}
+
+// TestErrorEnvelopeU002RequestScoped 验证 U002 非流式错误信封带 400 并携带
+// 请求级错误 JSON，避免宿主把 403 当作账号/支付故障轮转或冷却。
+func TestErrorEnvelopeU002RequestScoped(t *testing.T) {
+	message := `upstream HTTP 403: {"code":4011,"message":"access_rejected [U002]"}`
+	raw := errorEnvelope("plugin_error", message)
+	var probe struct {
+		OK    bool `json:"ok"`
+		Error struct {
+			Code       string `json:"code"`
+			Message    string `json:"message"`
+			HTTPStatus int    `json:"http_status"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		t.Fatalf("unmarshal envelope: %v (raw=%s)", err, raw)
+	}
+	if probe.OK || probe.Error.HTTPStatus != httpStatusBadRequest {
+		t.Fatalf("U002 envelope ok/status = %v/%d, want false/%d", probe.OK, probe.Error.HTTPStatus, httpStatusBadRequest)
+	}
+	if !json.Valid([]byte(probe.Error.Message)) || !strings.Contains(probe.Error.Message, "invalid_request_error") || !strings.Contains(probe.Error.Message, "U002") {
+		t.Fatalf("U002 envelope message must be request-scoped JSON with U002: %q", probe.Error.Message)
+	}
+	if envelopeHTTPStatusForError(message) != httpStatusBadRequest {
+		t.Fatalf("envelopeHTTPStatusForError(U002) = %d, want %d", envelopeHTTPStatusForError(message), httpStatusBadRequest)
 	}
 }

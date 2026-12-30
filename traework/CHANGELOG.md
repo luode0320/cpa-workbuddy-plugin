@@ -1,3 +1,14 @@
+## 1.0.11 (2026-12-29)
+
+### 修复：长上下文触发 U002 访问拒绝，且拒绝被宿主误判为账号/支付故障进入冷却
+
+背景：1.0.10 的 agent-v3 通道虽已恢复基本请求，但生产真实客户端的超长上下文请求仍会命中上游 `403 access_rejected [U002]`；插件返回的错误又可能被宿主按 403 支付/权限故障处理，导致后续短时 `503 auth_unavailable`。
+
+- `create_agent_task` 请求体预算改为按完整 `json.Marshal` 字节数约束（460 KiB），覆盖 prompt 在 `query` / `user_input.messages` / `render_context.variables` 的重复副本与换行、引号、反斜杠引起的 JSON 转义膨胀；超预算时按 UTF-8 安全边界保留 transcript 最新尾部。
+- 新增 `traeRequestScopedErrorBody`：U002 同步错误信封返回 `http_status=400` 并携带 `invalid_request_error` JSON；流式 `marshalStreamErrorEnvelope` 同步包装 `error` 为请求级 JSON，避免宿主把 403 当成支付/账号故障触发长冷却或凭据轮转。
+- U002 继续按 `failureScopeNone`、`isAccountFailure=false` 处理；新增请求体预算、尾部保留及同步/流式 U002 错误信封回归测试。
+- 涉及文件: agent_v3.go / agent_v3_test.go / rpc.go / stream.go / stream_error_envelope_test.go / VERSION / CHANGELOG.md
+
 ## 1.0.10 (2026-12-29)
 
 ### 修复：TraeWork 又不可用，切回官方 agent-v3 主通道 create_agent_task

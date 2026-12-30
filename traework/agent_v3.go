@@ -28,11 +28,15 @@ const (
 	traeAgentV3VersionCode       = "20261124"
 	traeAgentV3AppID             = "6eefa01c-1036-4c7e-9ca5-d891f63bfcd8"
 	traeAgentV3MinAvailableTools = 16
-	// traeAgentV3PromptMaxBytes 是上游对 prompt 文本的 UTF-8 字节硬上限（实测约 500.8 KB）。
-	traeAgentV3PromptMaxBytes = 460 * 1024
-	agentV3TranscriptHeader   = "## Conversation Transcript\n\n"
-	agentV3TranscriptSep      = "\n\n"
-	agentV3OmittedLine        = "[... {n} earlier message(s) omitted to stay under the upstream prompt size limit ...]"
+	// traeAgentV3BodyMaxBytes 是 create_agent_task 完整请求体的安全预算上限。
+	// 上游实测拒绝长上下文时返回 HTTP 403 + {"code":4011,"message":"access_rejected [U002]"}；
+	// 受限维度不是 prompt 原文，而是整个请求体里的 query 与 user_input 序列化副本：
+	// 换行、引号等 JSON 转义会放大 query，而 user_input / render_context 又重复携带 prompt。
+	// 以完整请求体字节数限制 transcript，才能同时覆盖纯文本、转义膨胀和多字节文本。
+	traeAgentV3BodyMaxBytes = 460 * 1024
+	agentV3TranscriptHeader = "## Conversation Transcript\n\n"
+	agentV3TranscriptSep    = "\n\n"
+	agentV3OmittedLine      = "[... {n} earlier message(s) omitted to stay under the upstream prompt size limit ...]"
 )
 
 // traeAgentV3Identity 是一次 agent-v3 请求使用的账号身份。
@@ -285,6 +289,28 @@ func agentV3TruncateUTF8(text string, maxBytes int) string {
 	return text[:lo]
 }
 
+// agentV3TailUTF8 取字符串末尾最多 maxBytes 个 UTF-8 字节，保留最新 transcript 尾部。
+// [参数] text：原文本；maxBytes：允许的最大字节数。
+// [返回] 合法 UTF-8 后缀；无法保留完整字符时返回空串。
+// 最近修改时间：2026-12-29；改动原因：请求体超预算时保留最新消息而不是旧消息开头。
+func agentV3TailUTF8(text string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(text) <= maxBytes {
+		return text
+	}
+	start := len(text) - maxBytes
+	// 起点落在多字节字符中间时前进到下一个完整字符起点，避免产生非法 UTF-8。
+	for start < len(text) && (text[start]&0xC0) == 0x80 {
+		start++
+	}
+	if start >= len(text) {
+		return ""
+	}
+	return text[start:]
+}
+
 // utf8ValidPrefix 报告字节前缀是否以完整 UTF-8 字符结束（不会以半个多字节字符收尾）。
 // [参数] s：字节前缀。
 // [返回] 完整时返回 true。
@@ -527,124 +553,144 @@ func buildTraeAgentV3Body(payload map[string]any, a *traeAuth) map[string]any {
 		}
 	}
 	systemPrompt := strings.Join(systemParts, "\n\n")
-	transcript := fitAgentV3Transcript(
-		agentV3FormatTranscript(messages),
-		maxInt(0, traeAgentV3PromptMaxBytes-len(agentV3TranscriptHeader)),
-	)
-	prompt := agentV3TranscriptHeader + transcript
 	now := time.Now().In(time.FixedZone("CST", 8*3600))
 	date := now.Format("2006-01-02")
 	weekday := now.Weekday().String()
-	variables := map[string]any{
-		"agent_name":                "Agent",
-		"agent_type":                "solo_agent",
-		"is_solo_mode":              true,
-		"is_in_chat_mode":           false,
-		"is_in_plan_v2":             true,
-		"finish_tool_name":          "finish",
-		"response_can_be_text":      true,
-		"native_function_call":      true,
-		"is_auto_mode":              false,
-		"powered_by":                model,
-		"date":                      date,
-		"current_time":              strings.ReplaceAll(date, "-", "") + " 00:00:00, " + weekday,
-		"user_timezone":             "Asia/Shanghai",
-		"workspace_folder":          "",
-		"workspace_folders":         "",
-		"workspace_rule":            "",
-		"global_rule":               "",
-		"left_turns":                nil,
-		"enable_multi_agent_reader": false,
-		"sub_agents":                nil,
-		"parent_agent_instruction":  nil,
-		"raw_input":                 prompt,
-		"input":                     prompt,
-		"user_input":                prompt,
-		"doc_type":                  "",
-		"sandbox_mode_enabled":      "true",
+	transcriptParts := agentV3FormatTranscript(messages)
+	// 先按原始 transcript 构造完整请求体；只要完整 body 不超过预算就原样保留。
+	// 超预算时按完整 body 的序列化字节数二分截断 transcript（仍保留最新消息的尾部），
+	// 因为 prompt 在 query / user_input.messages / variables 中会重复并经历 JSON 转义，
+	// 单纯限制 prompt 原文并不能约束上游看到的总大小。
+	buildBody := func(transcriptText string) map[string]any {
+		prompt := agentV3TranscriptHeader + transcriptText
+		variables := map[string]any{
+			"agent_name":                "Agent",
+			"agent_type":                "solo_agent",
+			"is_solo_mode":              true,
+			"is_in_chat_mode":           false,
+			"is_in_plan_v2":             true,
+			"finish_tool_name":          "finish",
+			"response_can_be_text":      true,
+			"native_function_call":      true,
+			"is_auto_mode":              false,
+			"powered_by":                model,
+			"date":                      date,
+			"current_time":              strings.ReplaceAll(date, "-", "") + " 00:00:00, " + weekday,
+			"user_timezone":             "Asia/Shanghai",
+			"workspace_folder":          "",
+			"workspace_folders":         "",
+			"workspace_rule":            "",
+			"global_rule":               "",
+			"left_turns":                nil,
+			"enable_multi_agent_reader": false,
+			"sub_agents":                nil,
+			"parent_agent_instruction":  nil,
+			"raw_input":                 prompt,
+			"input":                     prompt,
+			"user_input":                prompt,
+			"doc_type":                  "",
+			"sandbox_mode_enabled":      "true",
+		}
+		varJSON, _ := json.Marshal(variables)
+		queryItem, _ := json.Marshal([]map[string]any{{
+			"type": "text",
+			"data": map[string]any{"content": prompt},
+		}})
+		query := string(queryItem)
+		specs := buildAgentV3ToolSpecs(payload["tools"])
+		rawRules := []any{}
+		if systemPrompt != "" {
+			rawRules = append(rawRules, map[string]any{
+				"file_path": "SYSTEM_INSTRUCTIONS.md",
+				"content":   systemPrompt,
+				"rule_type": "always_apply",
+			})
+		}
+		return map[string]any{
+			"agent_id":              nil,
+			"tunnel_id":             nil,
+			"is_custom_model":       false,
+			"provider":              "",
+			"conversation_id":       randomHex(12),
+			"session_id":            randomHex(12),
+			"user_id":               id.UserID,
+			"device_id":             id.DeviceID,
+			"ide_version":           traeAgentV3IDEVersion,
+			"plugin_channel":        "stable_cn",
+			"agent_type":            "solo_agent",
+			"function":              "solo_agent",
+			"config_name":           model,
+			"model_name":            model,
+			"config_source":         1,
+			"agent_version":         "v3",
+			"mode_type":             2,
+			"is_solo_mode":          true,
+			"session_type":          "side_chat",
+			"permission_profile_id": "auto_approval",
+			"extra":                 map[string]any{"auth_token": id.AccessToken, "user_scope": "marscode"},
+			"query":                 query,
+			"user_input":            map[string]any{"id": randomHex(12), "messages": []map[string]any{{"type": "text", "text_content": prompt}}, "query": query},
+			"history_id_list":       []any{},
+			"missing_history":       nil,
+			"available_tool_list":   specs.Available,
+			"mcp_tool_list":         specs.Servers,
+			"mcp_tool_name":         specs.Names,
+			"render_context":        map[string]any{"variables": string(varJSON), "references": map[string]any{}},
+			"request_seq":           1,
+			"queue_id":              nil,
+			"custom_agent_list":     []any{},
+			"custom_subagent_info":  map[string]any{},
+			"extra_config": map[string]any{
+				"disable_parallel_agent":                    true,
+				"enable_todo_list":                          true,
+				"enable_core_memory":                        false,
+				"enable_ask_user_question_tool_user_config": true,
+				"enable_init_command_user_config":           false,
+				"enable_chat_memory_user_config":            false,
+				"enable_cloud_memory_client_config":         false,
+				"disable_exit_plan_mode_tool":               true,
+				"visible_session_ids":                       nil,
+				"hooks_configured":                          false,
+			},
+			"skill_list":                         []any{},
+			"skill_list_changed":                 false,
+			"access_type":                        0,
+			"is_remote_req":                      false,
+			"mcp_folder_base_path":               "",
+			"enable_decouple_model_extra_config": true,
+			"history_message_limit":              600,
+			"raw_rules":                          rawRules,
+		}
 	}
-	varJSON, _ := json.Marshal(variables)
-
-	queryItem, _ := json.Marshal([]map[string]any{{
-		"type": "text",
-		"data": map[string]any{"content": prompt},
-	}})
-	query := string(queryItem)
-	specs := buildAgentV3ToolSpecs(payload["tools"])
-	rawRules := []any{}
-	if systemPrompt != "" {
-		rawRules = append(rawRules, map[string]any{
-			"file_path": "SYSTEM_INSTRUCTIONS.md",
-			"content":   systemPrompt,
-			"rule_type": "always_apply",
-		})
+	fullTranscript := strings.Join(transcriptParts, agentV3TranscriptSep)
+	body := buildBody(fullTranscript)
+	raw, _ := json.Marshal(body)
+	if len(raw) <= traeAgentV3BodyMaxBytes {
+		return body
 	}
-	return map[string]any{
-		"agent_id":              nil,
-		"tunnel_id":             nil,
-		"is_custom_model":       false,
-		"provider":              "",
-		"conversation_id":       randomHex(12),
-		"session_id":            randomHex(12),
-		"user_id":               id.UserID,
-		"device_id":             id.DeviceID,
-		"ide_version":           traeAgentV3IDEVersion,
-		"plugin_channel":        "stable_cn",
-		"agent_type":            "solo_agent",
-		"function":              "solo_agent",
-		"config_name":           model,
-		"model_name":            model,
-		"config_source":         1,
-		"agent_version":         "v3",
-		"mode_type":             2,
-		"is_solo_mode":          true,
-		"session_type":          "side_chat",
-		"permission_profile_id": "auto_approval",
-		"extra":                 map[string]any{"auth_token": id.AccessToken, "user_scope": "marscode"},
-		"query":                 query,
-		"user_input":            map[string]any{"id": randomHex(12), "messages": []map[string]any{{"type": "text", "text_content": prompt}}, "query": query},
-		"history_id_list":       []any{},
-		"missing_history":       nil,
-		"available_tool_list":   specs.Available,
-		"mcp_tool_list":         specs.Servers,
-		"mcp_tool_name":         specs.Names,
-		"render_context":        map[string]any{"variables": string(varJSON), "references": map[string]any{}},
-		"request_seq":           1,
-		"queue_id":              nil,
-		"custom_agent_list":     []any{},
-		"custom_subagent_info":  map[string]any{},
-		"extra_config": map[string]any{
-			"disable_parallel_agent":                    true,
-			"enable_todo_list":                          true,
-			"enable_core_memory":                        false,
-			"enable_ask_user_question_tool_user_config": true,
-			"enable_init_command_user_config":           false,
-			"enable_chat_memory_user_config":            false,
-			"enable_cloud_memory_client_config":         false,
-			"disable_exit_plan_mode_tool":               true,
-			"visible_session_ids":                       nil,
-			"hooks_configured":                          false,
-		},
-		"skill_list":                         []any{},
-		"skill_list_changed":                 false,
-		"access_type":                        0,
-		"is_remote_req":                      false,
-		"mcp_folder_base_path":               "",
-		"enable_decouple_model_extra_config": true,
-		"history_message_limit":              600,
-		"raw_rules":                          rawRules,
+	// 极端超大 system/tool 场景下 body 固定开销本身可能超过预算，此时保留尽可能短但非空的 transcript。
+	lo, hi := 0, len(fullTranscript)
+	var best map[string]any
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		candidate := agentV3TailUTF8(fullTranscript, mid)
+		if mid > 0 && len(candidate) == 0 {
+			hi = mid - 1
+			continue
+		}
+		candBody := buildBody(candidate)
+		candRaw, _ := json.Marshal(candBody)
+		if len(candRaw) <= traeAgentV3BodyMaxBytes {
+			best = candBody
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
 	}
-}
-
-// maxInt 返回两个 int 中较大的一个。
-// [参数] a/b：比较值。
-// [返回] 较大值。
-// 最近修改时间：2026-12-29；改动原因：新增，prompt 预算计算辅助。
-func maxInt(a, b int) int {
-	if a > b {
-		return a
+	if best != nil {
+		return best
 	}
-	return b
+	return buildBody("")
 }
 
 // ---------- agent-v3 SSE -> SOLO SSE 回译 ----------

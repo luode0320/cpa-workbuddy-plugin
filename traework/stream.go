@@ -32,10 +32,14 @@ func streamEmit(streamID string, payload []byte) error {
 
 // marshalStreamErrorEnvelope 构造带 "error" 字段的 stream.emit 信封（纯函数，便于回归测试）。
 func marshalStreamErrorEnvelope(streamID, message string) ([]byte, error) {
-	return json.Marshal(map[string]any{
+	body := map[string]any{
 		"stream_id": streamID,
 		"error":     message,
-	})
+	}
+	if isTraeAccessRejected(0, message) {
+		body["error"] = traeRequestScopedErrorBody(message)
+	}
+	return json.Marshal(body)
 }
 
 // emitStreamErrorEnvelope 通过 host.stream.emit 信封的 "error" 字段发送终态错误。

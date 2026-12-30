@@ -216,7 +216,7 @@ type registrationCapability struct {
 // -----------------------------------------------------------------------------
 
 // version is injected at build time via -ldflags "-X main.version=...".
-var version = "1.0.10"
+var version = "1.0.11"
 
 func wbRegistration() registration {
 	return registration{
@@ -319,12 +319,37 @@ func okEnvelope(v any) ([]byte, error) {
 }
 
 func errorEnvelope(code, message string) []byte {
+	status := envelopeHTTPStatusForError(message)
+	envelopeMessage := message
+	if isTraeAccessRejected(0, message) {
+		envelopeMessage = traeRequestScopedErrorBody(message)
+	}
 	raw, _ := json.Marshal(envelope{OK: false, Error: &envelopeError{
 		Code:       code,
-		Message:    message,
-		HTTPStatus: envelopeHTTPStatusForError(message),
+		Message:    envelopeMessage,
+		HTTPStatus: status,
 	}})
 	return raw
+}
+
+// traeRequestScopedErrorBody 将 U002 访问拒绝包装成宿主可识别的请求级错误 JSON。
+// 宿主的非流式路径优先读取 http_status；流式路径只拿到纯文本 error，
+// 需要 error.code 命中 invalid_request_error 才会停止账号/模型冷却与凭据轮转。
+// [参数] message：已脱敏的失败文本。
+// [返回] 标准 OpenAI 请求级错误 JSON；序列化失败时原样返回 message。
+// 最近修改时间：2026-12-29；改动原因：新增，防止 U002 403 触发宿主 30 分钟冷却。
+func traeRequestScopedErrorBody(message string) string {
+	raw, err := json.Marshal(map[string]any{
+		"error": map[string]any{
+			"code":    "invalid_request_error",
+			"type":    "invalid_request_error",
+			"message": message,
+		},
+	})
+	if err != nil {
+		return message
+	}
+	return string(raw)
 }
 
 // envelopeHTTPStatusForError 决定失败信封对外携带的 HTTP 状态码。
@@ -336,6 +361,9 @@ func errorEnvelope(code, message string) []byte {
 // [返回] 请求级/模型级失败返回 400；其余返回 0，保持既有行为。
 // 最近修改时间：2026-11-08 21:00:00；改动原因：新增，堵住单请求扇出整池。
 func envelopeHTTPStatusForError(message string) int {
+	if isTraeAccessRejected(0, message) {
+		return httpStatusBadRequest
+	}
 	if isRequestShapeErrorBody(message) || isModelLevelFailure(message) {
 		return httpStatusBadRequest
 	}

@@ -57,6 +57,42 @@ func TestBuildTraeAgentV3Body(t *testing.T) {
 	}
 }
 
+// TestBuildTraeAgentV3BodyBudgetUsesSerializedBody 验证完整请求体预算同时约束
+// query/user_input/render_context 重复副本与 JSON 转义膨胀，并保留最新消息尾部。
+func TestBuildTraeAgentV3BodyBudgetUsesSerializedBody(t *testing.T) {
+	payload := map[string]any{
+		"messages": []map[string]any{
+			{"role": "user", "content": "旧问题\n" + strings.Repeat("x\\\"\t\n", 50000)},
+			{"role": "user", "content": "最新消息末尾标记"},
+		},
+		"model": "Doubao-Seed-Code",
+	}
+	a := &traeAuth{Token: "tok", UserID: "uid-123", DeviceID: "1234567890123456", MachineID: strings.Repeat("AB", 32)}
+	body := buildTraeAgentV3Body(payload, a)
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("marshal body: %v", err)
+	}
+	if len(raw) > traeAgentV3BodyMaxBytes {
+		t.Fatalf("serialized body size = %d, want <= %d", len(raw), traeAgentV3BodyMaxBytes)
+	}
+	if len(raw) < traeAgentV3BodyMaxBytes-8*1024 {
+		t.Fatalf("bounded body size = %d, unexpectedly far below budget %d", len(raw), traeAgentV3BodyMaxBytes)
+	}
+	query := body["query"].(string)
+	var queryItems []struct {
+		Data struct {
+			Content string `json:"content"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(query), &queryItems); err != nil || len(queryItems) != 1 {
+		t.Fatalf("parse query: %v items=%d", err, len(queryItems))
+	}
+	if !strings.Contains(queryItems[0].Data.Content, "最新消息末尾标记") {
+		t.Fatalf("bounded prompt lost latest message tail: %q", queryItems[0].Data.Content[len(queryItems[0].Data.Content)-80:])
+	}
+}
+
 // TestTraeAgentV3Translator 验证 agent-v3 事件回译为 SOLO 风格 SSE。
 // [参数] t: 当前测试。
 // [返回] 无。
