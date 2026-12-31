@@ -57,12 +57,12 @@ func TestBuildTraeAgentV3Body(t *testing.T) {
 	}
 }
 
-// TestBuildTraeAgentV3BodyBudgetUsesSerializedBody 验证完整请求体预算同时约束
-// query/user_input/render_context 重复副本与 JSON 转义膨胀，并保留最新消息尾部。
-func TestBuildTraeAgentV3BodyBudgetUsesSerializedBody(t *testing.T) {
+// TestBuildTraeAgentV3BodyPreservesFullTranscript 验证请求体不再截断 transcript，
+// 最早与最新消息都原样进入 query（即使序列化后超过旧的 460 KiB 上限）。
+func TestBuildTraeAgentV3BodyPreservesFullTranscript(t *testing.T) {
 	payload := map[string]any{
 		"messages": []map[string]any{
-			{"role": "user", "content": "旧问题\n" + strings.Repeat("x\\\"\t\n", 50000)},
+			{"role": "user", "content": "最早消息标记\n" + strings.Repeat("x\\\"\t\n", 50000)},
 			{"role": "user", "content": "最新消息末尾标记"},
 		},
 		"model": "Doubao-Seed-Code",
@@ -73,13 +73,10 @@ func TestBuildTraeAgentV3BodyBudgetUsesSerializedBody(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal body: %v", err)
 	}
-	if len(raw) > traeAgentV3BodyMaxBytes {
-		t.Fatalf("serialized body size = %d, want <= %d", len(raw), traeAgentV3BodyMaxBytes)
+	if len(raw) <= 460*1024 {
+		t.Fatalf("serialized body size = %d, want > 460 KiB to prove no truncation", len(raw))
 	}
-	if len(raw) < traeAgentV3BodyMaxBytes-8*1024 {
-		t.Fatalf("bounded body size = %d, unexpectedly far below budget %d", len(raw), traeAgentV3BodyMaxBytes)
-	}
-	query := body["query"].(string)
+	query, _ := body["query"].(string)
 	var queryItems []struct {
 		Data struct {
 			Content string `json:"content"`
@@ -88,8 +85,12 @@ func TestBuildTraeAgentV3BodyBudgetUsesSerializedBody(t *testing.T) {
 	if err := json.Unmarshal([]byte(query), &queryItems); err != nil || len(queryItems) != 1 {
 		t.Fatalf("parse query: %v items=%d", err, len(queryItems))
 	}
-	if !strings.Contains(queryItems[0].Data.Content, "最新消息末尾标记") {
-		t.Fatalf("bounded prompt lost latest message tail: %q", queryItems[0].Data.Content[len(queryItems[0].Data.Content)-80:])
+	content := queryItems[0].Data.Content
+	if !strings.Contains(content, "最早消息标记") {
+		t.Fatalf("full transcript lost earliest message")
+	}
+	if !strings.Contains(content, "最新消息末尾标记") {
+		t.Fatalf("full transcript lost newest message")
 	}
 }
 
@@ -171,24 +172,6 @@ func TestTraeAgentV3ReaderStreams(t *testing.T) {
 	out := string(data)
 	if !strings.Contains(out, `"response":"你"`) || !strings.Contains(out, `"response":"好"`) || !strings.Contains(out, "event: done") {
 		t.Fatalf("stream translation missing expected events: %s", out)
-	}
-}
-
-// TestFitAgentV3Transcript 验证超长历史按字节预算保留最新消息并折叠旧消息。
-// [参数] t: 当前测试。
-// [返回] 无。
-// 最近修改时间：2026-12-29；改动原因：新增，上游 prompt 有 460KB 硬上限。
-func TestFitAgentV3Transcript(t *testing.T) {
-	parts := []string{"User: " + strings.Repeat("旧", 1000), "User: 最后一条必须保留"}
-	out := fitAgentV3Transcript(parts, 600)
-	if len(out) > 600 {
-		t.Fatalf("len = %d, want <= 600", len(out))
-	}
-	if !strings.Contains(out, "最后一条必须保留") {
-		t.Errorf("newest message lost: %s", out)
-	}
-	if !strings.Contains(out, "earlier message(s) omitted") {
-		t.Errorf("missing omission marker: %s", out)
 	}
 }
 

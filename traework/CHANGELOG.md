@@ -1,3 +1,15 @@
+## 1.0.12 (2027-01-01)
+
+### 变更：移除上下文裁剪与请求体截断，完整历史透传上游
+
+背景：上下文裁剪与 agent-v3 请求体截断会丢失较早历史或截断 transcript，导致真实请求无法正确推理；用户要求彻底移除请求侧截断逻辑。
+
+- 删除 `context_budget.go` 及配套裁剪测试：移除 `trimMessagesToBudget`、头尾消息保留下限、工具调用配对清理以及 `context_char_budget` 配置解析和面板字段；`executor.go` 流式与非流式路径不再裁剪 `messages`，历史消息全量透传。
+- 删除 `agent_v3.go` 中全部 transcript/prompt 截断逻辑：移除 460 KiB 完整请求体预算二分截断、`fitAgentV3Transcript`、`agentV3TruncateUTF8`、`agentV3TailUTF8`、`utf8ValidPrefix` 与省略提示；`buildTraeAgentV3Body` 始终使用完整 transcript 构造请求体。
+- 新增 `TestBuildTraeAgentV3BodyPreservesFullTranscript`：锁定序列化超过旧 460 KiB 上限时最早与最新消息仍完整保留。
+- 仅保留用于日志/错误消息脱敏的 `truncateRedacted`，不涉及推理上下文。
+- 涉及文件: agent_v3.go / agent_v3_test.go / config.go / executor.go / rpc.go / context_budget.go（删除）/ context_budget_test.go（删除）/ head_clamp_test.go（删除）/ partial_pair_test.go（删除）/ VERSION / CHANGELOG.md / README.md
+
 ## 1.0.11 (2026-12-29)
 
 ### 修复：长上下文触发 U002 访问拒绝，且拒绝被宿主误判为账号/支付故障进入冷却

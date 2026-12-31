@@ -7,7 +7,7 @@
 | 插件 ID | 源码目录 | 服务商 / 目标服务 | 当前版本 |
 |---|---|---|:---:|
 | [`workbuddy-provider`](#workbuddy-provider--腾讯-codebuddy-provider) | [`workbuddy/`](workbuddy/) | 腾讯 CodeBuddy（CN + Global） | `v1.1.1` |
-| [`traework-provider`](#traework-provider--trae-solo-provider) | [`traework/`](traework/) | TRAE SOLO（字节跳动 AI IDE） | `v1.0.6` |
+| [`traework-provider`](#traework-provider--trae-solo-provider) | [`traework/`](traework/) | TRAE SOLO（字节跳动 AI IDE） | `v1.0.12` |
 | [`opencode-provider`](#opencode-provider--opencode-go--go-plus-provider) | [`opencode/`](opencode/) | OpenCode Go / Go Plus（opencode.ai） | `v1.0.15` |
 | [`minimax-provider`](#minimax-provider--minimax-provider) | [`minimax/`](minimax/) | MiniMax（M Plan 订阅 + 按量 API Key） | `v0.2.17` |
 | [`lobster-provider`](#lobster-provider--有道龙虾-lobsterai-provider) | [`lobster/`](lobster/) | 网易有道 LobsterAI（有道龙虾） | `v0.4.1` |
@@ -55,7 +55,7 @@
 - **实时流与闲置断开** — 实施 `liveBody: resp.Body` 实时直推，遇上游 `event: done` 立即返回哨兵退出大循环并主动切断连接，彻底根除 HTTP Keep-Alive 闲置挂起数十秒的问题。
 - **developer 角色归一化（1.0.5）** — 新增 `role_normalize.go`，在流式 / 非流式两条出站路径构造请求体前把 `developer` 归一为 `system`，消除 Codex 客户端的 HTTP 200 空响应重试风暴。
 - **探活提速与模型治理** — `/test-active` 改为流式首包即停 + Keep-Alive TLS 预热，消除思考模型整段思维链等待；支持 `oauth-excluded-models` 模型过滤与会话粘性路由。
-- **上下文预算** — **默认关闭**（`context_char_budget` 缺省为 0，messages 全量透传）；填正数才启用头尾裁剪，头部保留 2 条并 clamp 到首个工具调用之前；退化分支保留 system 与首轮需求。推荐启用值 290000 字符（约 512KB 请求体）。
+- **上下文完整透传（1.0.12）** — 已移除全部上下文裁剪与 agent-v3 请求体/transcript 截断，完整消息历史原样透传给上游；不再提供 `context_char_budget` 配置项（仅保留日志/错误文本脱敏截断）。
 - **真实 Token 用量** — 深入解析上游 `event:token_usage`，将真实 token、首字延迟（TTFT）与会话 Key 写入共享 feed。
 - **控制面板** — `/v0/resource/plugins/traework-provider/panel`（菜单名「TraeWork」）：积分与签到状态、启用/停用、故障禁用徽章与失败筛选口径、**token 授权到期时间**（1.0.6）。
 
