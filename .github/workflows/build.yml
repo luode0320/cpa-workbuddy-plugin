@@ -169,9 +169,10 @@ jobs:
           python3 - <<'PY'
           import json, os, sys
 
-          # Plugin id -> source directory. Every plugin shares the same five
-          # native targets plus one windows-arm64 cross target, so the matrix is
-          # derived from the target plugin instead of being hardcoded 60+12 times.
+          # Plugin id -> source directory. Every plugin shares the same four
+          # native targets plus two cross targets (windows-arm64, darwin-arm64),
+          # so the matrix is derived from the target plugin instead of being
+          # hardcoded 60+12 times.
           PLUGINS = {
               "workbuddy-provider": "workbuddy",
               "qoderwork-provider": "qoderwork",
@@ -206,10 +207,6 @@ jobs:
               ("linux", "amd64", "ubuntu-24.04", "so"),
               ("linux", "arm64", "ubuntu-24.04-arm", "so"),
               ("darwin", "amd64", "macos-15-intel", "dylib"),
-              # arm64 用 macos-14：macos-15 标签的运行器池近两轮排队 15 分钟仍拿不到
-              # runner（runner_id=0 后被系统取消），而 macos-14 同为 Apple Silicon
-              # 架构、镜像稳定。构建产物同为 arm64 dylib，只是镜像版本不同。
-              ("darwin", "arm64", "macos-14", "dylib"),
               ("windows", "amd64", "windows-2025", "dll"),
           ]
 
@@ -236,7 +233,10 @@ jobs:
               {"id": plugin, "src": src, "goos": goos, "goarch": goarch, "runner": runner, "ext": ext}
               for goos, goarch, runner, ext in NATIVE
           ]
-          cross = [{"id": plugin, "src": src, "target": "windows-arm64", "ext": "dll"}]
+          cross = [
+              {"id": plugin, "src": src, "target": "windows-arm64", "ext": "dll"},
+              {"id": plugin, "src": src, "target": "darwin-arm64", "ext": "dylib"},
+          ]
           if not native or not cross:
               sys.exit(f"目标插件 {plugin} 的构建矩阵为空")
 
@@ -412,7 +412,7 @@ jobs:
             if [ -f "$p" ]; then LIB="$p"; break; fi
           done
           if [ -z "$LIB" ]; then
-            echo "library not found"; find . -name '*.dll' -o -name '*.so' | head
+            echo "library not found"; find . -name '*.dll' -o -name '*.so' -o -name '*.dylib' | head
             exit 1
           fi
           go run ./.github/scripts/package-release.go \
