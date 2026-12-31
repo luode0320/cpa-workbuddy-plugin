@@ -1,3 +1,16 @@
+## 1.0.13 (2027-01-01)
+
+### 变更：默认开启 Trae Max 上下文，支持模型在 create_agent_task 切换 `__max` 档
+
+背景：此前模型目录中的 `display_config.max_mode` 与 `model_detail_list` 的 `__max` 档位未被使用，支持 Max 的模型仍按基础档位请求，拿不到更大上下文窗口。
+
+- 新增配置 `max_mode_enabled`（默认开启）；关闭后保持基础档位。配置缺省时保持当前值，不因无关 reconfigure 冲掉显式关闭。
+- 模型目录解析 `display_config.max_mode`，仅在标记为 true 时登记 `__max` 档位名；优先取 `model_detail_list` 的 `__max` 明细，缺失时按 `config_name__max` 约定回退。
+- `buildTraeAgentV3Body` 在开关开启且目录命中 `__max` 映射时，将 `create_agent_task` 请求体的 `model_name` 切到 `__max` 档，`config_name` 保持不变；未命中或关闭开关时沿用原行为。
+- `rpc.go` 面板配置字段与根 `README.md` 配置示例补充 `max_mode_enabled` 说明。
+- 新增 `max_mode_test.go`：覆盖默认开启、显式关闭、目录映射门控、`__max` 档位切换与未支持模型回落。
+- 涉及文件: models.go / agent_v3.go / config.go / rpc.go / rawchat_test.go / max_mode_test.go / CHANGELOG.md / VERSION / README.md
+
 ## 1.0.12 (2027-01-01)
 
 ### 变更：移除上下文裁剪与请求体截断，完整历史透传上游

@@ -43,6 +43,8 @@ type traeConfig struct {
 	// 写进宿主路由真相源（MySQL 存储下直写物理文件会被 persist 覆盖）。
 	CPAManagementURL string
 	CPAManagementKey string
+	// MaxModeEnabled 控制支持 Max 上下文的模型在 agent-v3 请求中切到 __max 档。
+	MaxModeEnabled bool
 }
 
 // Defaults mirror the verified gateway configuration (trae-gateway-go).
@@ -55,16 +57,17 @@ type traeConfig struct {
 // Stored credentials normally carry their own host — defaults are only the
 // fallback when neither config nor credential carries one.
 const (
-	defaultChatAPIHost   = "https://trae-api-cn.mchost.guru"
-	defaultAPIHost       = "https://api.trae.cn"
-	defaultAppID         = "6eefa01c-1036-4c7e-9ca5-d891f63bfcd8"
-	defaultDeviceModel   = "83DG"
-	defaultOSName        = "windows"
-	defaultOSVersion     = "Windows 11 Pro"
-	defaultCheckinAuto   = true
-	schedulerModeOff     = "off"
-	schedulerModeCredits = "credits"
-	schedulerModeSession = "session"
+	defaultChatAPIHost    = "https://trae-api-cn.mchost.guru"
+	defaultAPIHost        = "https://api.trae.cn"
+	defaultAppID          = "6eefa01c-1036-4c7e-9ca5-d891f63bfcd8"
+	defaultDeviceModel    = "83DG"
+	defaultOSName         = "windows"
+	defaultOSVersion      = "Windows 11 Pro"
+	defaultCheckinAuto    = true
+	defaultMaxModeEnabled = true
+	schedulerModeOff      = "off"
+	schedulerModeCredits  = "credits"
+	schedulerModeSession  = "session"
 )
 
 var (
@@ -76,13 +79,14 @@ func defaultTraeConfig() *traeConfig {
 	return &traeConfig{
 		// APIHost is consumed only by the chat path (apiHostFor); the
 		// check-in path resolves via checkinHost() -> defaultAPIHost.
-		APIHost:       defaultChatAPIHost,
-		AppID:         defaultAppID,
-		DeviceModel:   defaultDeviceModel,
-		OSName:        defaultOSName,
-		OSVersion:     defaultOSVersion,
-		SchedulerMode: schedulerModeSession,
-		CheckinAuto:   defaultCheckinAuto,
+		APIHost:        defaultChatAPIHost,
+		AppID:          defaultAppID,
+		DeviceModel:    defaultDeviceModel,
+		OSName:         defaultOSName,
+		OSVersion:      defaultOSVersion,
+		SchedulerMode:  schedulerModeSession,
+		CheckinAuto:    defaultCheckinAuto,
+		MaxModeEnabled: defaultMaxModeEnabled,
 	}
 }
 
@@ -245,6 +249,10 @@ func applyConfigLines(cfg *traeConfig, lines []string) {
 		case "checkin_auto":
 			if b, ok := parseYAMLBool(val); ok {
 				cfg.CheckinAuto = b
+			}
+		case "max_mode_enabled":
+			if b, ok := parseYAMLBool(val); ok {
+				cfg.MaxModeEnabled = b
 			}
 		case "management_key":
 			if v := strings.TrimSpace(val); v != "" {

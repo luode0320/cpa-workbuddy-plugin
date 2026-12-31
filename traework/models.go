@@ -36,6 +36,10 @@ var traeModelFunctions sync.Map
 // 客户端按品牌大小写请求时，上游只认目录里的原始写法。
 var traeCanonicalModelNames sync.Map
 
+// traeMaxModelNames 记录 小写 config_name → 目录登记的 __max 档位 model_name。
+// 仅在目录标记 display_config.max_mode 时写入；开关开启后由 create_agent_task 使用。
+var traeMaxModelNames sync.Map
+
 // traeModelDetailRequest 对齐 Trae get_detail_param 的模型发现请求结构。
 type traeModelDetailRequest struct {
 	Function          string   `json:"function"`            // 模型池功能类型，取 traeCatalogFunctions 中的通道。
@@ -81,14 +85,14 @@ type traeModelDisplayConfig struct {
 
 // traeInternalModelUsage 是内部用途标签集合，带这些标签的模型不可作为聊天模型暴露。
 var traeInternalModelUsage = map[string]struct{}{
-	"summary":           {},
-	"fast_apply":        {},
-	"fast_apply_new":    {},
-	"title_generation":  {},
+	"summary":            {},
+	"fast_apply":         {},
+	"fast_apply_new":     {},
+	"title_generation":   {},
 	"input_optimization": {},
-	"compact_prompt":    {},
-	"query_rewrite":     {},
-	"custom_model":      {},
+	"compact_prompt":     {},
+	"query_rewrite":      {},
+	"custom_model":       {},
 }
 
 // traeInternalModelPrefixes 是内部模型的前缀黑名单。
@@ -389,6 +393,7 @@ type traeCatalogEntry struct {
 	model        pluginapi.ModelInfo
 	function     string
 	rawModelName string
+	maxModelName string
 }
 
 // fetchTraeModels 并行拉取 chat_v3 / solo_agent 两条通道的账号模型目录，
@@ -447,6 +452,7 @@ func fetchTraeModels(auth *traeAuth) ([]pluginapi.ModelInfo, error) {
 			if canonical := strings.TrimSpace(entry.model.ID); canonical != "" {
 				traeCanonicalModelNames.Store(key, canonical)
 				storeTraeRawModelName(canonical, entry.rawModelName)
+				storeTraeMaxModelName(canonical, entry.maxModelName)
 			}
 		}
 	}
@@ -510,6 +516,13 @@ func fetchTraeCatalog(auth *traeAuth, function string) ([]traeCatalogEntry, erro
 		if rawFunction := strings.TrimSpace(item.RawChatFunction); rawFunction != "" {
 			functionForModel = rawFunction
 		}
+		maxModelName := ""
+		if item.DisplayConfig.MaxMode {
+			maxModelName = rawMaxModelName(item.ModelDetailList)
+			if maxModelName == "" {
+				maxModelName = strings.TrimSpace(item.ConfigName) + "__max"
+			}
+		}
 		entries = append(entries, traeCatalogEntry{
 			model: pluginapi.ModelInfo{
 				ID:                         item.ConfigName,
@@ -519,6 +532,7 @@ func fetchTraeCatalog(auth *traeAuth, function string) ([]traeCatalogEntry, erro
 			},
 			function:     functionForModel,
 			rawModelName: rawDevModelName(item.ModelDetailList),
+			maxModelName: maxModelName,
 		})
 	}
 	if len(entries) == 0 {
@@ -621,4 +635,63 @@ func handleModelsQuery(req pluginapi.ManagementRequest) map[string]any {
 	}
 	go prewarmStreamHTTPClient(apiHostFor(nil))
 	return map[string]any{"models": authModelsForIndex(authIndex)}
+}
+
+// rawMaxModelName 从目录 model_detail_list 中提取 __max 档位的 model_name。
+// [参数] details：上游 model_detail_list 明细。
+// [返回] 以 __max 结尾的模型名；不存在时返回空串。
+// 最近修改时间：2027-01-01；改动原因：新增，create_agent_task 的 Max 档切换需使用目录登记的真实档位名。
+func rawMaxModelName(details []traeModelDetailItem) string {
+	for _, item := range details {
+		name := strings.TrimSpace(item.ModelName)
+		if strings.HasSuffix(name, "__max") {
+			return name
+		}
+	}
+	return ""
+}
+
+// traeMaxModelForConfig 查询 config_name 对应的 __max 档位 model_name。
+// [参数] configName：目录登记的精确 config_name。
+// [返回] 已登记的 __max 模型名；未登记时返回空串。
+// 最近修改时间：2027-01-01；改动原因：新增，供 create_agent_task 请求构造判断是否使用 Max 档。
+func traeMaxModelForConfig(configName string) string {
+	key := strings.ToLower(strings.TrimSpace(configName))
+	if key == "" {
+		return ""
+	}
+	value, ok := traeMaxModelNames.Load(key)
+	if !ok {
+		return ""
+	}
+	name, _ := value.(string)
+	return strings.TrimSpace(name)
+}
+
+// storeTraeMaxModelName 登记 config_name → __max 模型名映射；空值用于清除旧档位。
+// [参数] configName：目录登记的精确 config_name；maxModelName：__max 模型名。
+// [返回] 无。
+// 最近修改时间：2027-01-01；改动原因：新增，目录合并时同步写入 Max 档位映射。
+func storeTraeMaxModelName(configName, maxModelName string) {
+	key := strings.ToLower(strings.TrimSpace(configName))
+	if key == "" {
+		return
+	}
+	raw := strings.TrimSpace(maxModelName)
+	if raw == "" {
+		traeMaxModelNames.Delete(key)
+		return
+	}
+	traeMaxModelNames.Store(key, raw)
+}
+
+// resetTraeMaxModelNames 清空全局 Max 档位映射，供测试隔离使用。
+// [参数] 无。
+// [返回] 无。
+// 最近修改时间：2027-01-01；改动原因：新增，避免测试用例间全局状态污染。
+func resetTraeMaxModelNames() {
+	traeMaxModelNames.Range(func(key, _ any) bool {
+		traeMaxModelNames.Delete(key)
+		return true
+	})
 }

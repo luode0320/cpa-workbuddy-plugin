@@ -381,12 +381,18 @@ func agentV3KnownTools(payload map[string]any) map[string]bool {
 // buildTraeAgentV3Body 把 SOLO 形态 payload 转为 create_agent_task 请求体。
 // [参数] payload：buildTraePayload 生成的上游请求体；a：Trae 账号凭据。
 // [返回] 请求体 map；序列化由调用方完成。
-// 最近修改时间：2026-12-29；改动原因：新增，替代 raw_chat 通道。
+// 最近修改时间：2027-01-01；改动原因：支持按目录登记在 Max 开关开启时切换 model_name 到 __max 档位。
 func buildTraeAgentV3Body(payload map[string]any, a *traeAuth) map[string]any {
 	id := agentV3IdentityFor(a)
 	model := payloadStringField(payload, "config_name")
 	if model == "" {
 		model = payloadStringField(payload, "model")
+	}
+	modelName := model
+	if cfg := loadedConfig(); cfg.MaxModeEnabled {
+		if maxModel := traeMaxModelForConfig(model); maxModel != "" {
+			modelName = maxModel
+		}
 	}
 	messages := agentV3PayloadMessages(payload)
 	systemParts := make([]string, 0, 4)
@@ -465,7 +471,7 @@ func buildTraeAgentV3Body(payload map[string]any, a *traeAuth) map[string]any {
 			"agent_type":            "solo_agent",
 			"function":              "solo_agent",
 			"config_name":           model,
-			"model_name":            model,
+			"model_name":            modelName,
 			"config_source":         1,
 			"agent_version":         "v3",
 			"mode_type":             2,

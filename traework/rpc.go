@@ -199,16 +199,16 @@ type streamResponse struct {
 }
 
 type registrationCapability struct {
-	ModelProvider         bool                          `json:"model_provider"`
-	AuthProvider          bool                          `json:"auth_provider"`
-	FrontendAuthProvider  bool                          `json:"frontend_auth_provider"`
-	Executor              bool                          `json:"executor"`
+	ModelProvider         bool                         `json:"model_provider"`
+	AuthProvider          bool                         `json:"auth_provider"`
+	FrontendAuthProvider  bool                         `json:"frontend_auth_provider"`
+	Executor              bool                         `json:"executor"`
 	ExecutorModelScope    pluginapi.ExecutorModelScope `json:"executor_model_scope"`
-	ExecutorInputFormats  []string                      `json:"executor_input_formats,omitempty"`
-	ExecutorOutputFormats []string                      `json:"executor_output_formats,omitempty"`
-	Scheduler             bool                          `json:"scheduler"`
-	ManagementAPI         bool                          `json:"management_api"`
-	UsagePlugin           bool                          `json:"usage_plugin"`
+	ExecutorInputFormats  []string                     `json:"executor_input_formats,omitempty"`
+	ExecutorOutputFormats []string                     `json:"executor_output_formats,omitempty"`
+	Scheduler             bool                         `json:"scheduler"`
+	ManagementAPI         bool                         `json:"management_api"`
+	UsagePlugin           bool                         `json:"usage_plugin"`
 }
 
 // -----------------------------------------------------------------------------
@@ -216,7 +216,7 @@ type registrationCapability struct {
 // -----------------------------------------------------------------------------
 
 // version is injected at build time via -ldflags "-X main.version=...".
-var version = "1.0.12"
+var version = "1.0.13"
 
 func wbRegistration() registration {
 	return registration{
@@ -232,6 +232,7 @@ func wbRegistration() registration {
 				{Name: "app_id", Type: pluginapi.ConfigFieldTypeString, Description: "x-app-id 请求头取值（默认共享的 Trae 客户端 ID）。"},
 				{Name: "scheduler_mode", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: []string{schedulerModeSession, schedulerModeCredits, schedulerModeOff}, Description: "多账号选择策略：session（按会话轮询，同一会话 1 小时内固定同一账号；默认）／credits（插件按面板活跃账号选择健康账号）／off（交给内置逻辑）。"},
 				{Name: "checkin_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用自动签到（每4小时一次，本地时间 00:00/04:00/08:00/12:00/16:00/20:00，默认开启）。"},
+				{Name: "max_mode_enabled", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用 Trae Max 上下文档位（默认开启）：目录中支持 display_config.max_mode 的模型，在 create_agent_task 中自动使用 __max 模型档位；关闭时沿用基础档位。"},
 				{Name: "models", Type: pluginapi.ConfigFieldTypeArray, Description: "可选模型列表。每个条目可为模型 id 字符串或 {id, name, ...} 对象；未配置时使用内置默认列表。"},
 				{Name: "retry_on_4xx", Type: pluginapi.ConfigFieldTypeString, Description: "账号级 4xx 时每次请求的换号重试预算（0-10，默认 10）。"},
 				{Name: "failover_disable_enabled", Type: pluginapi.ConfigFieldTypeBoolean, Description: "失败写盘禁用总开关（默认 false = 关闭）。关闭时上游失败只写内存阶梯冷却：账号在冷却窗口内让位，到期自动恢复，不会写 disabled、不会退出路由；历史遗留的失败禁用会在启动后自动解除。填 true 恢复「连续失败达门限写盘禁用 + 10 分钟探活恢复」的旧行为。"},
@@ -244,7 +245,7 @@ func wbRegistration() registration {
 				{Name: "usage_feed_enabled", Type: pluginapi.ConfigFieldTypeBoolean, Description: "将每次请求的 token 用量追加写入共享 NDJSON 数据流，供 token-usage-tracker 插件消费（默认开启）。"},
 				{Name: "usage_feed_path", Type: pluginapi.ConfigFieldTypeString, Description: "可选：共享用量数据流路径（默认 <CLIProxyAPI 根目录>/data/token-usage-feed.ndjson）。必须与 token-usage-tracker 的 usage_feed_path 保持一致。"},
 				{Name: "token_keepalive", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用 token 保号刷新（默认开启）：每小时一个续期检查点，距上次成功续期满 keepalive_interval_hours（默认 8 小时，实际刷新间隔稳定在 7~8 小时）或 access token 临近过期（24 小时内）时通过 ExchangeToken 自动续期；刷新令牌失效的账号仅记录过期备注不停用（停用需面板手动操作），路由层靠失败冷却自动避开。"},
-			{Name: "keepalive_interval_hours", Type: pluginapi.ConfigFieldTypeInteger, Description: "主动续期的承诺间隔（小时，默认 8）：距上次成功续期满这个时长即续期一次，不等令牌临近过期。实际刷新间隔 = 该值减去 1 小时（判定每小时一次），所以填 8 时实际间隔稳定在 7~8 小时。填 0 使用缺省值；超过 8 会被夹到 8（每 8 小时至少主动续一次是红线，配置不能突破）；调小更激进（刷得更早、上游调用更多）。"},
+				{Name: "keepalive_interval_hours", Type: pluginapi.ConfigFieldTypeInteger, Description: "主动续期的承诺间隔（小时，默认 8）：距上次成功续期满这个时长即续期一次，不等令牌临近过期。实际刷新间隔 = 该值减去 1 小时（判定每小时一次），所以填 8 时实际间隔稳定在 7~8 小时。填 0 使用缺省值；超过 8 会被夹到 8（每 8 小时至少主动续一次是红线，配置不能突破）；调小更激进（刷得更早、上游调用更多）。"},
 				{Name: "lifecycle_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用积分生命周期巡检（默认关闭）：账号积分耗尽（remain<=0）自动停用并标记 exhausted_disable；每 4 小时签到刷新积分，恢复>0 自动重新启用；手动停用（manual_disable）永不自动覆盖。"},
 				{Name: "auth_flag_guard", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用禁用标记守护（默认开启）：每 5 分钟核对已停用账号的物理文件，若宿主自动刷新重建时抹掉了 disabled 标记则自动写回，防止停用账号悄悄回到路由池。"},
 				{Name: "device_model", Type: pluginapi.ConfigFieldTypeString, Description: "设备指纹-机型（x-device-brand）。一般无需修改；仅在账号频繁触发设备风控时才考虑调整。"},
