@@ -529,16 +529,17 @@ func runTraeAsyncStream(initialAuth *traeAuth, initialAuthID string, ctx traeAsy
 				defer upstream.Close()
 			}
 			return pumpTraeStreamAttempt(upstream.Reader, traeStreamPumpContext{
-				StreamID:       ctx.StreamID,
-				Model:          ctx.Model,
-				UpstreamModel:  ctx.UpstreamModel,
-				StatusCode:     statusCode,
-				AuthID:         curAuthID,
-				AuthUID:        curAuthUID,
-				Started:        ctx.Started,
-				AttemptStarted: attemptStarted,
-				InputChars:     ctx.InputChars,
-				SessionKey:     ctx.SessionKey,
+				StreamID:          ctx.StreamID,
+				Model:             ctx.Model,
+				UpstreamModel:     ctx.UpstreamModel,
+				StatusCode:        statusCode,
+				AuthID:            curAuthID,
+				AuthUID:           curAuthUID,
+				Started:           ctx.Started,
+				AttemptStarted:    attemptStarted,
+				InputChars:        ctx.InputChars,
+				SessionKey:        ctx.SessionKey,
+				DisablePseudoGate: ctx.Budget <= 0,
 			}, requestID, func(payload []byte) error {
 				return deps.Emit(ctx.StreamID, payload)
 			})

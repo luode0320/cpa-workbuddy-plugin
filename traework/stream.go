@@ -791,6 +791,11 @@ type traeStreamPumpContext struct {
 	AttemptStarted time.Time
 	InputChars     int    // 请求输入估算字符数，用于伪完成检测的输入长度判据。
 	SessionKey     string // 会话亲和键，写入 usage feed 的 session_key 列（空表示无会话信号）。
+	// DisablePseudoGate disables the buffered pseudo-completion gate when the
+	// caller has zero retry budget (e.g. retry_on_4xx=0). Without a retry path,
+	// withholding a valid short reply drops real output and triggers a false
+	// pool-exhausted error + account failure count.
+	DisablePseudoGate bool
 }
 
 // ttftNSBetween 返回 started → firstOutputAt 的纳秒差（首字延迟 TTFT）。
@@ -956,7 +961,7 @@ type traeStreamEmitter func(payload []byte) error
 // isPseudoCompletion 已豁免为健康，放行 reasoning 不构成伪完成泄漏。
 func pumpTraeStreamAttempt(r io.Reader, ctx traeStreamPumpContext, requestID string, emit traeStreamEmitter) traeStreamAttemptResult {
 	result := traeStreamAttemptResult{RequestID: requestID}
-	gateOpen := ctx.InputChars < pseudoCompletionMinInputChars
+	gateOpen := ctx.DisablePseudoGate || ctx.InputChars < pseudoCompletionMinInputChars
 	healthChars := 0
 	pending := make([][]byte, 0)
 	// gateOpenedAt 记录闸门打开（首帧下发）时刻，用于观测闸门对首字延迟的贡献。
@@ -1087,7 +1092,7 @@ func pumpTraeStreamAttempt(r io.Reader, ctx traeStreamPumpContext, requestID str
 		return result
 	}
 	result.HasToolCalls = terminal.hasToolCalls
-	if result.Termination == terminationDone && isPseudoCompletion(result.Chunks, ctx.InputChars, terminal.hasToolCalls) {
+	if !ctx.DisablePseudoGate && result.Termination == terminationDone && isPseudoCompletion(result.Chunks, ctx.InputChars, terminal.hasToolCalls) {
 		result.Pseudo = true
 		return result
 	}
