@@ -1,0 +1,22 @@
+name: Probe MacOS Runners
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macos-14
+            arch: arm64
+          - label: macos-15
+            arch: arm64
+          - label: macos-latest
+            arch: arm64
+          - label: macos-15-intel
+            arch: amd64
+    runs-on: ${{ matrix.label }}
+    steps:
+      - run: uname -a && uname -m
