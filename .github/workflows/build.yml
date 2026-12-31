@@ -387,6 +387,7 @@ jobs:
           echo "LIB_NAME=${PLUGIN}.${{ matrix.ext }}" >> "${GITHUB_ENV}"
 
       - name: Build cross shared library
+        if: matrix.target != 'darwin-arm64'
         timeout-minutes: 45
         uses: go-cross/cgo-actions@v1
         env:
@@ -399,6 +400,39 @@ jobs:
           output: ${{ env.LIB_NAME }}
           flags: -ldflags=-s -w
           x-flags: main.version=${{ steps.meta.outputs.version }}
+
+      # cgo-actions 的 xgo 引擎会在带 -buildmode=c-shared 的 GOFLAGS 下执行
+      # go install xgo@latest 失败，且不会给 macOS 产物保留 .dylib 后缀；
+      # 因此 darwin-arm64 单独安装并调用 xgo，把带后缀的产物移动到 dist。
+      - name: Build cross shared library (darwin-arm64)
+        if: matrix.target == 'darwin-arm64'
+        timeout-minutes: 45
+        env:
+          GOFLAGS: ""
+        run: |
+          set -euo pipefail
+          GOBIN="$(go env GOPATH)/bin"
+          export GOBIN
+          mkdir -p "$GOBIN"
+          (cd /tmp && go install github.com/crazy-max/xgo@latest)
+          cd "${{ matrix.src }}"
+          "$GOBIN/xgo" \
+            -targets=darwin/arm64 \
+            -out go-cross-bin \
+            -trimpath \
+            -buildmode=c-shared \
+            -ldflags="-s -w -X main.version=${VERSION}" \
+            .
+          OUT="go-cross-bin-darwin-arm64.dylib"
+          if [ ! -f "$OUT" ]; then
+            echo "xgo output not found: $OUT"
+            find . -maxdepth 2 -name 'go-cross-bin*' -ls
+            exit 1
+          fi
+          mkdir -p "dist/${{ matrix.target }}"
+          mv "$OUT" "dist/${{ matrix.target }}/${LIB_NAME}"
+          rm -f go-cross-bin*.h || true
+          file "dist/${{ matrix.target }}/${LIB_NAME}" || true
 
       - name: Package plugin
         run: |
