@@ -62,43 +62,43 @@
 
 ## 当前状态
 
-- 目标：TraeWork 长上下文请求修复并发布到生产 1.0.11，消除 403 U002 及随后 503 auth_unavailable。
-- 状态：v1.0.11 代码、测试、Release、registry 与生产热重载部署均已闭环；生产 `traework-provider` 运行 `1.0.11`（`plugins/linux/amd64/traework-provider-v1.0.11.so`，`installed_version=1.0.11`、`update_available=false`、`enabled=true`、`effective_enabled=true`）。
+- 目标：按用户要求移除 TraeWork 请求侧全部上下文裁剪/截断逻辑，恢复完整历史透传并发布到生产。
+- 状态：v1.0.12 代码、测试、Release、registry 与生产热重载部署均已闭环；生产 `traework-provider` 运行 `1.0.12`（`plugins/linux/amd64/traework-provider-v1.0.12.so`，`installed_version=1.0.12`、`update_available=false`、`enabled=true`、`effective_enabled=true`）。
 - 非范围：CLIProxyAPI 宿主本体；其它插件。
 
 ## 已完成
 
-- 修复 agent-v3 请求体预算：`traework/agent_v3.go` 改为按完整序列化 body 做 `460 KiB` 字节预算（二分截断 `fullTranscript`，保留 UTF-8 安全的最新 transcript 尾部），覆盖 `query` / `user_input` / `render_context` 重复副本与 JSON 转义膨胀。
-- 修复 U002 请求级分类：`traework/rpc.go` 将 U002 错误信封包装为 `invalid_request_error` JSON 并返回 HTTP 400；`traework/stream.go` 同步包装流式错误信封，避免宿主按账号级 403 触发冷却与后续 503 auth_unavailable。
-- 新增测试：`TestBuildTraeAgentV3BodyBudgetUsesSerializedBody`、`TestMarshalStreamErrorEnvelopeU002RequestScopedJSON`、`TestErrorEnvelopeU002RequestScoped`。
-- 单测与隔离构建：`cd traework && go test ./...` 通过（83.096s）；`python3 scripts/cgo-shim-build.py traework` 全绿（go build / go vet / go test）。
-- Release：`traework-provider-v1.0.11`（id 504524847），手动发布 4 平台资产（linux/windows amd64+arm64）+ checksums；因 GitHub Actions hosted runner 长时间排队，采用本地交叉编译生成资产并手动创建 Release，4 个平台与 1.0.10 保持一致，darwin 仍缺（publish-assets 使用 `--allow-missing` 并保留同 1.0.10 平台范围）。
-- registry 已指向 Release URL 并推送（提交 `e63aad9`）；远端 raw registry 核对 `version=1.0.11`、4 平台 URL/size/sha256 全部匹配，Release asset HEAD 均 200。
-- 生产部署：`POST /v0/management/plugin-store/traework-provider/install?version=1.0.11&source=source-636fa01121af` 返回 `status=installed`、`restart_required=false`、path=`plugins/linux/amd64/traework-provider-v1.0.11.so`；生产 `/v0/management/plugins` 复核 `configured=true / registered=true / enabled=true / effective_enabled=true`，`/v0/management/plugin-store` 显示 `installed_version=1.0.11`。
-- 生产复核（2027-01-01）：同步长换行请求 HTTP 200（3.1s，content=OK）；随后短请求 HTTP 200（1.8s）；长流式请求 HTTP 200（257.8s，132 行）；短流式请求 HTTP 200（1.8s，24 行）；均无 403 U002 或 503 auth_unavailable。
+- 删除 `traework/context_budget.go` 及裁剪专用测试（`context_budget_test.go` / `head_clamp_test.go` / `partial_pair_test.go`）：移除 `trimMessagesToBudget`、头尾保留、工具调用成对清理、`context_char_budget` 配置解析与面板字段；`executor.go` 流式/非流式不再裁剪 `messages`，历史全量透传。
+- 删除 `traework/agent_v3.go` 中全部请求截断逻辑：移除 460 KiB 完整请求体预算二分截断、`fitAgentV3Transcript`、`agentV3TruncateUTF8`、`agentV3TailUTF8`、`utf8ValidPrefix`、省略提示；`buildTraeAgentV3Body` 始终用完整 transcript 构造请求体。
+- 新增 `TestBuildTraeAgentV3BodyPreservesFullTranscript`：验证序列化超过旧 460 KiB 上限时最早与最新消息仍完整保留。
+- 单测与隔离构建：`python3 scripts/cgo-shim-build.py traework` 全绿（`go test ./...` 85.333s）。
+- Release：`traework-provider-v1.0.12`（id 505635994），官方 GitHub Actions run `53005159379` 构建发布成功（28 job success，darwin/arm64 runner 被取消，`allow_partial=true`），资产为 5 平台（linux amd64/arm64、windows amd64/arm64、darwin amd64）+ checksums，checksums 全匹配。
+- registry 已指向 Release URL 并推送（提交 `de86b8d`）；远端 raw registry 核对 `version=1.0.12`、5 平台 URL/size 全部匹配且 HEAD 200。
+- 生产部署：`POST /v0/management/plugin-store/traework-provider/install?version=1.0.12&source=source-636fa01121af` 返回 `status=installed`、`restart_required=false`、path=`plugins/linux/amd64/traework-provider-v1.0.12.so`；生产 `/v0/management/plugins` 复核启用态全 true，`/v0/management/plugin-store` 显示 `installed_version=1.0.12`，`context_char_budget` 已从 `config_fields` 与插件配置中消失。
+- 生产复核（2027-01-01，当前可用 traework 别名模型 `GPT-6-Luna1`）：短请求 HTTP 200（1.7s / 2.1s）、流式短请求 HTTP 200（12 行、`[DONE]`）、带早期暗号的 13k token 普通长历史请求 HTTP 200 且 `content='蓝色凤凰'`（完整上下文可用）；29 个 traework 账号仍全 active。
+- 移除截断后的长请求边界：`x\n` 重复 38,000 次（CLI 请求体 114,120 bytes，agent-v3 完整请求体约 4 倍）被上游返回 U002，插件按 400 `invalid_request_error` 返回（不进入账号冷却）；随后短请求与短流式均 HTTP 200，无 503。
 
 ## 待办
 
-- 无（用户要求发布到生产并验证已闭环）。
+- 无（用户要求的移除截断逻辑已上线并完成验证）。
 
 ## 阻断
 
-- 管理面日志文件功能关闭（`/v0/management/logs` 返回 `logging to file disabled`），无法在本机取 `docker logs | grep "hot reloaded"` 证据；以安装响应、生产版本/路径复核与真实 `/v1` 请求行为作为等效生效证据。
-- 主机 SSH 22 与 18998 端口当前鉴权失败（公钥未授权），本机无法登主机读取容器内 `.so` sha256 或 RestartCount；生产管理面与 8317 端口可达。
-- GitHub Actions 该仓库 hosted runner 调度阻塞：tag CI run `52832817723` 全程 queued 后已取消，避免后续覆盖手动 Release 同名资产；已发布 registry 与 Release 当前资产核对一致。
-- 生产 `/v1/models` 当前不含 traework 模型（traework 模型不在全局模型目录中，属既有目录配置形态）；真实推理通过 `/v1/chat/completions` 指定模型验证。
+- 管理面日志文件功能关闭，无法在本机取 `docker logs | grep "hot reloaded"` 证据；以安装响应、生产版本/路径/配置字段复核与真实 `/v1` 请求行为作为生效证据。
+- 主机 SSH 不可用，本机无法读取容器内 `.so` sha256 或 RestartCount；生产管理面与 8317 端口可达。
+- 本次 `darwin/arm64` runner 被取消，Release 暂无该平台资产（registry 不保留该槽位）；其余 5 平台已产出并校验。
+- 移除截断后超过上游上限的超长请求会返回 `400 invalid_request_error`（上游 U002），不再静默裁剪历史。
 
 ## 验证
 
-- 构建与静态检查：`python3 scripts/cgo-shim-build.py traework` 输出 `OK: go build ./...`、`OK: go vet ./...`、`OK: go test ./...`，all green。
-- 生产部署核对：`/v0/management/plugin-store` 显示 `installed_version=1.0.11`、`version=1.0.11`、`update_available=false`、`path=plugins/linux/amd64/traework-provider-v1.0.11.so`。
-- 生产启用态：`/v0/management/plugins` 中 `traework-provider` 为 `configured=true / registered=true / enabled=true / effective_enabled=true`，`path` 为 1.0.11。
-- 生产真实 `/v1/chat/completions`：长换行上下文同步 HTTP 200；短请求 HTTP 200；长流式 HTTP 200（132 行）；短流式 HTTP 200（24 行）；无 U002 / 503。
-- 账号池状态：29 个 traework 账号均为 active（`status=active`，未处于 disabled/cooldown）。
+- 构建与静态检查：`python3 scripts/cgo-shim-build.py traework` 输出 `OK: go build ./...`、`OK: go vet ./...`、`OK: go test ./...`（85.333s），all green。
+- 生产部署核对：`/v0/management/plugin-store` 显示 `installed_version=1.0.12`、`path=plugins/linux/amd64/traework-provider-v1.0.12.so`；`/v0/management/plugins` 启用态全 true。
+- 生产真实 `/v1/chat/completions`：短请求 200；带早期暗号的长历史请求 200 且正确召回；短流式 200 完成；长换行超限请求返回请求级 400（无账号冷却），随后短请求恢复 200。
+- 账号池状态：29 个 traework 账号均为 active。
 
 ## 交接点
 
-- 本轮提交（均已推送 `origin/main`）：`bcaf7a2`（长上下文 body 预算 + U002 请求级错误信封）、`e63aad9`（registry 1.0.11 指向 Release 资产）。
-- 发布链路：Release `traework-provider-v1.0.11`（id 504524847，4 平台资产 + checksums）、tag `traework-provider-v1.0.11`、registry commit `e63aad9`、生产 install 返回 `restart_required=false`。
-- 未完成/受限项：生产 `docker logs | grep "hot reloaded"` 因管理面 `logging to file disabled` 且 SSH 鉴权不可用无法直接取证；官方 tag CI 无 runner 调度，已取消排队 run 并以手动 Release 完成发布。
-- 本轮未执行任何容器重启操作，只走 plugin-store install 热重载路径。
+- 本轮提交（均已推送 `origin/main`）：`4b6346c`（移除上下文裁剪与 transcript 截断、版本 1.0.12）、`de86b8d`（registry 1.0.12 指向 Release 资产）。
+- 发布链路：Release `traework-provider-v1.0.12`（id 505635994，5 平台资产 + checksums）、官方 CI run `53005159379`、生产 install 返回 `restart_required=false`。
+- 未完成/受限项：官方 CI 的 `darwin/arm64` runner 被取消（allow_partial 发布），Release 无该平台资产；生产 `docker logs` 因日志文件关闭且 SSH 不可用无法直接取证。
+- 本轮未执行容器重启，只走 plugin-store install 热重载路径。
