@@ -4,6 +4,12 @@
 
 ## 事件
 
+- 2027-01-03 15:35：doubao-provider 插件按用户要求从项目移除 —— 停止维护并清理源码、注册表、CI 接入点与专属文档：
+  - 用户裁定：不再维护豆包插件，从项目中删除 `doubao-provider`。
+  - 仓库清理：删除 `doubao/` 源码与测试目录、`test/doubao/`、`assets/icons/Doubao.png`、`registry.json` 中 `doubao-provider` 条目（插件 21→20）、`.github/workflows/build.yml` 接入点（头部注释、tag 触发、dispatch 选项、测试矩阵、PLUGINS 映射、Release 条件、tag 解析、DISPLAY 映射、仅 doubao 的 race 步骤）、`doc/` 下 118 份 doubao/豆包专属历史文档与本地 `release-assets/doubao-provider-*` 缓存。
+  - 校验：`python3 scripts/validate-registry.py` 输出 `OK registry.json: 20 plugin(s), schema_version=2`；工作流 YAML 可解析；`.github/workflows/build.yml` 与 `registry.json` 无 doubao 命中；工作树无其他活动接入点。
+  - 生产：`PUT /v0/management/plugins/doubao-provider/config` 将 `enabled` 置 `false` 并回读成功；`/v0/management/plugins` 返回 `configured=true`、`registered=false`、`enabled=false`、`effective_enabled=false`、`path=plugins/linux/amd64/doubao-provider-v3.0.1.so`；未调用 DELETE、未删除落盘 `.so` 与 10 个豆包账号文件、未重启容器；GitHub 历史 tags/Release 保留。
+
 - 2027-01-03 15:20：doubao-provider 3.0.1 面板授权时间、授权过期时间与测试响应时间 —— 用户反馈账号卡缺少授权时间与授权过期时间、测试弹窗缺少响应时间：
   - 实现：`StoredAuth` 新增 `authorized_at`、`expires_at`；直连登录回调解析 `Set-Cookie` 的 `Max-Age`/`Expires` 并落盘主会话 Cookie 过期时间；旧账号授权时间回退 `created_at`，过期时间从旧版 `cookies` 快照的 `sessionid`、`sessionid_ss`、`sid_tt` 取最晚非零 `Expires`；`/accounts` 返回新字段；`/test-active` 返回真实耗时 `duration_ms`；面板账号卡改为展示授权时间与授权过期时间、排序改为授权时间，测试结果显示响应时间。
   - 本地验证：`CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./...`、`python3 scripts/cgo-shim-build.py doubao --timeout 900` 均通过；`gofmt -l doubao/*.go` 无输出；`CODE RULES GATE`、`POLLUTION` PASS；风格路由 `STYLE: PASS`；6-review 与计划文档门禁通过。

@@ -62,15 +62,18 @@
 
 ## 当前状态
 
-- 目标：`doubao-provider` 在 3.0.0 直连改造基础上补齐面板账号授权时间、授权过期时间与测试模型响应时间展示，并完成 3.0.1 发布与生产验收。
-- 状态：`3.0.1` 已完成代码、测试、Release 资产、registry 与生产热重载部署；生产 `doubao-provider` 在线路径 `plugins/linux/amd64/doubao-provider-v3.0.1.so`，`configured`、`registered`、`enabled`、`effective_enabled` 全 `true`，`restart_required=false`，未重启容器。
-- 生产验证：`/v0/management/plugins/doubao-provider/overview` 返回 `mode=direct`、`version=3.0.1`、账号 10 个全部可用、`models_count=21`；`/accounts` 10 个账号均返回非空 `authorized_at` 与 `expires_at`（示例账号 `doubao-58ecea3943b0fbe4`：授权时间 `2026-12-15T22:25:51+08:00`，授权过期时间 `2027-01-26T07:35:49+08:00`）；`/test-active` 返回 `ok=true`、`duration_ms=3011`；面板资源页 200 且包含「授权时间」「授权过期时间」「响应时间」「duration_ms」。
-- 回滚槽位：`registry.json` 的 `versions` 保留 `3.0.1`、`3.0.0`、`2.0.0`、`1.5.8`、`1.3.0`、`1.2.1`、`1.2.0`、`1.1.2`，旧账号文件字段保留兼容。
-- 证据缺口：生产日志文件功能关闭且宿主机 SSH 不可用，无法读取 `docker logs` 的 `hot reloaded` 行与落盘 `.so` 的 `sha256`。
-- 非范围：CLIProxyAPI 宿主本体；其它插件。
+- 目标：按用户要求从项目移除 `doubao-provider` 插件，不再维护豆包插件。
+- 状态：已删除仓库内 `doubao/` 源码与测试、`test/doubao/`、`assets/icons/Doubao.png`、`registry.json` 中的 `doubao-provider` 条目（插件 21→20）、`.github/workflows/build.yml` 中全部接入点、`doc/` 下 118 份 doubao/豆包专属历史文档，以及本地 `release-assets/doubao-provider-*` 缓存；生产端已停用插件（`enabled=false`、`registered=false`、`effective_enabled=false`），未调用 DELETE、未删除落盘 `.so` 与账号文件、未重启容器。
+- 校验：`python3 scripts/validate-registry.py` 输出 `OK registry.json: 20 plugin(s), schema_version=2`；`registry.json` 与 `.github/workflows/build.yml` 语法校验通过；仓库内无 `doubao` 活动接入点残留。
+- 非范围：CLIProxyAPI 宿主本体；其他插件；GitHub 历史 Release/tag 与生产落盘文件清理。
 
 ## 已完成
 
+- 2027-01-03：按用户要求移除 `doubao-provider` 插件：
+  - 仓库删除：`doubao/` 源码与测试目录、`test/doubao/`、`assets/icons/Doubao.png`、`registry.json` 中 `doubao-provider` 条目（21→20）、`.github/workflows/build.yml` 的标签触发、dispatch 选项、测试矩阵、PLUGINS 映射、Release 条件与 tag 解析、DISPLAY 映射、头部注释和仅针对 doubao 的 race 步骤、118 份 `doc/**/*doubao*|*豆包*` 专属文档、本地 `release-assets/doubao-provider-*` 缓存。
+  - 校验：`python3 scripts/validate-registry.py` 输出 `OK registry.json: 20 plugin(s), schema_version=2`；`.github/workflows/build.yml` YAML 可解析；`grep -rn -i doubao .github/workflows/build.yml registry.json` 无命中；预提交门禁通过。
+  - 生产：`PUT /v0/management/plugins/doubao-provider/config` 将 `enabled` 置为 `false` 并回读成功；`/v0/management/plugins` 返回 `configured=true`、`registered=false`、`enabled=false`、`effective_enabled=false`、`path=plugins/linux/amd64/doubao-provider-v3.0.1.so`；未调用 DELETE，未删除落盘 `.so` 与 10 个豆包账号文件，未重启容器。
+  - 保留项：GitHub `doubao-provider-v*` 历史 tag/Release 未删除；如需彻底清理生产落盘 `.so` 与账号文件需另行确认。
 - 2027-01-03：doubao-provider `3.0.1` 面板授权时间、授权过期时间与测试响应时间：
   - 代码：`StoredAuth` 新增 `authorized_at` 与 `expires_at`；直连登录回调解析 `Set-Cookie` 的 `Max-Age`/`Expires` 并记录会话主 Cookie 过期时间；旧账号以 `created_at` 回退授权时间、从旧 `cookies` 快照的 `sessionid`/`sessionid_ss`/`sid_tt` 取最晚非零 `Expires`；`/accounts` 返回两个新字段；`/test-active` 返回 `duration_ms`；面板账号卡展示授权时间与授权过期时间、排序改为授权时间，测试结果显示响应时间。
   - 本地验证：`CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./...`、`cgo-shim-build.py doubao` 通过；`gofmt -l doubao/*.go` 无输出；`CODE RULES GATE`、`POLLUTION` 与风格路由 `STYLE: PASS`；6-review 与计划文档门禁通过。
@@ -96,26 +99,24 @@
 - registry 已指向 Release URL 并推送（提交 `de86b8d`）；远端 raw registry 核对 `version=1.0.12`、5 平台 URL/size 全部匹配且 HEAD 200。
 - 生产部署：`POST /v0/management/plugin-store/traework-provider/install?version=1.0.12&source=source-636fa01121af` 返回 `status=installed`、`restart_required=false`、path=`plugins/linux/amd64/traework-provider-v1.0.12.so`；生产 `/v0/management/plugins` 复核启用态全 true，`/v0/management/plugin-store` 显示 `installed_version=1.0.12`，`context_char_budget` 已从 `config_fields` 与插件配置中消失。
 - 生产复核（2027-01-01，当前可用 traework 别名模型 `GPT-6-Luna1`）：短请求 HTTP 200（1.7s / 2.1s）、流式短请求 HTTP 200（12 行、`[DONE]`）、带早期暗号的 13k token 普通长历史请求 HTTP 200 且 `content='蓝色凤凰'`（完整上下文可用）；29 个 traework 账号仍全 active。
-- 移除截断后的长请求边界：`x\n` 重复 38,000 次（CLI 请求体 114,120 bytes，agent-v3 完整请求体约 4 倍）被上游返回 U002，插件按 400 `invalid_request_error` 返回（不进入账号冷却）；随后短请求与短流式均 HTTP 200，无 503。
+- 移除截断后的长请求边界：`x
+` 重复 38,000 次（CLI 请求体 114,120 bytes，agent-v3 完整请求体约 4 倍）被上游返回 U002，插件按 400 `invalid_request_error` 返回（不进入账号冷却）；随后短请求与短流式均 HTTP 200，无 503。
 
 ## 待办
 
-- 无必需待办；后续按线上请求观测 `3.0.1` 稳定性与需要时按回滚路径退回 `3.0.0` 或 `2.0.0`。
+- 无必需待办；`doubao-provider` 已移除，其他插件不受影响。
 
 ## 阻断
 
-- 管理面日志文件功能关闭且宿主机 SSH 不可用，无法在本机取 `docker logs | grep "hot reloaded"` 证据与落盘 `.so` sha256；以安装响应、`path` 切换、运行态 `version` 与真实接口结果作为生效证据。
-- 本机无法访问豆包域名，扫码登录新链路仅在本进程假 passport 服务完成协议测试；生产旧账号 Cookie 实测可用，尚无真实扫码登录动作验收。
+- 无；生产 `doubao-provider` 的落盘 `.so` 与历史 Release 保留未清理，彻底清除需另行确认。
 
 ## 验证
 
-- 本地：`CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./...`、`python3 scripts/cgo-shim-build.py doubao --timeout 900` 全绿；`gofmt -l doubao/*.go` 无输出；`CODE RULES GATE` 与 `POLLUTION` PASS；风格路由 `STYLE: PASS`。
-- 发布：CI run `53184821916` success；6 平台资产 `ALL CHECKSUMS OK`；`validate-registry.py` OK；远端 raw registry 与 linux zip 均 200；槽位保留 3.0.1/3.0.0/2.0.0/1.5.8。
-- 生产：`plugin-store install` 返回 `installed` / `restart_required=false` / `path=plugins/linux/amd64/doubao-provider-v3.0.1.so`；overview `mode=direct`、`version=3.0.1`、10 账号可用、21 模型；`/accounts` 10 个账号均返回非空 `authorized_at` 与 `expires_at`；`/test-active` 返回 `ok=true`、`duration_ms=3011`；面板资源页 200 含新增文案。
+- 仓库清理：`python3 scripts/validate-registry.py` 输出 `OK registry.json: 20 plugin(s), schema_version=2`；`.github/workflows/build.yml` YAML 解析通过；`.github/workflows/build.yml` 与 `registry.json` 内无 `doubao` 命中；118 份 `doc/**/*doubao*|*豆包*` 专属文档与 `doubao/` 源码目录已移入回收站；`git diff` 无残留活动接入点。
+- 生产停用：`PUT /v0/management/plugins/doubao-provider/config` 返回 `{"status":"ok"}`，回读 `enabled=false`；`/v0/management/plugins` 返回 `configured=true`、`registered=false`、`enabled=false`、`effective_enabled=false`；未重启容器。
 
 ## 交接点
 
-- 本轮提交（均已推送 `origin/main`）：`7c7e539`（doubao 3.0.1 面板授权时间、授权过期时间与测试响应时间）、`2ac6761`（registry 指向 3.0.1 Release 资产并保留 3.0.0/2.0.0/1.5.8 槽位）。
-- 发布链路：GitHub Actions run `53184821916`（6 平台资产 + checksums）；生产 `plugin-store install` 已热加载 `3.0.1`，未重启容器。
-- 未完成/受限项：`hot reloaded` 日志行与落盘 `.so` sha256 因 SSH 不可用无法取证；新扫码登录真实动作未执行；文档更新待本轮收口提交。
-- 回滚方式：需要时 `POST /v0/management/plugin-store/doubao-provider/install?version=3.0.0&source=source-636fa01121af` 或 `version=2.0.0`，槽位与旧账号字段均保留。
+- 本轮提交：移除 `doubao-provider` 插件（源码、测试、图标、注册表条目、CI 接入点、专属文档与项目状态更新），见当前 `HEAD`。
+- 生产状态：`doubao-provider` 已停用但插件文件与账号文件保留；如需彻底清理落盘 `plugins/linux/amd64/doubao-provider-v3.0.1.so` 与 10 个 `doubao-*.json` 账号文件，请明确确认后再处理。
+- 删除详情：118 份专属文档与 doubao 源码已通过 `/root/.minimax/bin/mavis-trash` 移入回收站，必要时可从回收站恢复；Git 历史与 GitHub 历史 Release 未改写。
