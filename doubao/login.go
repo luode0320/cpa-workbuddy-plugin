@@ -213,6 +213,12 @@ func completeDirectScanLogin(ctx context.Context, session *scanLoginSession, coo
 		return nil, fmt.Errorf("无法生成账号标识")
 	}
 	now := time.Now().Format(time.RFC3339)
+	expiresAt := ""
+	if session.protocol != nil {
+		if expires := session.protocol.Jar.sessionExpiry(); !expires.IsZero() {
+			expiresAt = expires.Format(time.RFC3339)
+		}
+	}
 	sa := &StoredAuth{
 		Type:          providerName,
 		Provider:      providerName,
@@ -227,6 +233,8 @@ func completeDirectScanLogin(ctx context.Context, session *scanLoginSession, coo
 		BotID:         directBotID,
 		Label:         strings.TrimSpace(session.label),
 		CreatedAt:     now,
+		AuthorizedAt:  now,
+		ExpiresAt:     expiresAt,
 		UpdatedAt:     now,
 	}
 	if info != nil {

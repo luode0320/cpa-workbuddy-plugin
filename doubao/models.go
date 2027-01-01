@@ -895,8 +895,8 @@ func handleModelsQuery(req pluginapi.ManagementRequest) map[string]any {
 
 // handleTestActive 对单个账号发起一次真实文本请求。
 // [参数] req: 宿主管理请求（body 含 auth_index 与可选 model）。
-// [返回] 含 ok 与说明的结果对象。
-// 最近修改时间：2027-01-03 10:00:00；改动原因：账号与模型解析适配直连路径。
+// [返回] 含 ok、说明与 duration_ms 的结果对象。
+// 最近修改时间：2027-01-03 13:00:00；改动原因：补充真实请求耗时 duration_ms。
 func handleTestActive(req pluginapi.ManagementRequest) map[string]any {
 	authID := strings.TrimSpace(extractAuthID(req.Body))
 	if authID == "" {
@@ -935,11 +935,13 @@ func handleTestActive(req pluginapi.ManagementRequest) map[string]any {
 	if errExec != nil {
 		return map[string]any{"ok": false, "error": errExec.Error()}
 	}
+	started := time.Now()
 	out, errExec := executorExecute(raw)
+	durationMs := time.Since(started).Milliseconds()
 	if errExec != nil {
-		return map[string]any{"ok": false, "error": errExec.Error()}
+		return map[string]any{"ok": false, "error": errExec.Error(), "duration_ms": durationMs}
 	}
-	return map[string]any{"ok": true, "result": json.RawMessage(out)}
+	return map[string]any{"ok": true, "result": json.RawMessage(out), "duration_ms": durationMs}
 }
 
 // directWorkspaceDir 返回请求体 general_task_param 使用的工作目录。

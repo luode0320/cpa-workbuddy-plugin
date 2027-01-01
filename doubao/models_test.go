@@ -214,3 +214,33 @@ func TestFilterExcludedModels(t *testing.T) {
 		t.Fatalf("未配置排除项时应原样返回：%+v", got)
 	}
 }
+
+// TestHandleTestActiveReturnsDurationMs 校验测试接口返回真实请求耗时字段。
+// [参数] t: 测试上下文。
+// [返回] 无。
+// 最近修改时间：2027-01-03 13:00:00；改动原因：新增，覆盖测试响应时间返回。
+func TestHandleTestActiveReturnsDurationMs(t *testing.T) {
+	isolateAccounts(t)
+	useFakeDirectClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/alice/slot/action_bar_v3/brief_list":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(testBriefModelsBody))
+		case "/chat/completion":
+			writeSSEResponse(w, testDirectTextSSE)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	writeTestDirectAccount(t, "doubao-testactive01", "耗时测试账号")
+	res := handleTestActive(pluginapi.ManagementRequest{
+		Body: []byte(`{"auth_index":"doubao-testactive01","model":"doubao/deepseek-v4.1-flash"}`),
+	})
+	if ok, _ := res["ok"].(bool); !ok {
+		t.Fatalf("测试接口应成功：%+v", res)
+	}
+	durationMs, hasDuration := res["duration_ms"].(int64)
+	if !hasDuration || durationMs < 0 {
+		t.Fatalf("测试接口应返回非负 duration_ms：%+v", res)
+	}
+}

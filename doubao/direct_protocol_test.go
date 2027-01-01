@@ -189,22 +189,36 @@ func TestDirectChatRequestQueryAndHeaders(t *testing.T) {
 // TestDirectAbsorbCookiesSkipsCSRF 校验登录 Cookie 罐跳过 passport_csrf_token 并处理删除。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2027-01-03 10:00:00；改动原因：新增，覆盖 Cookie 收集规则。
+// 最近修改时间：2027-01-03 13:00:00；改动原因：新增，覆盖 Cookie 收集与过期时间解析规则。
 func TestDirectAbsorbCookiesSkipsCSRF(t *testing.T) {
 	jar := &directCookieJar{}
 	resp := &http.Response{Header: http.Header{}}
-	resp.Header.Add("Set-Cookie", "sessionid=abc; Path=/; HttpOnly")
+	resp.Header.Add("Set-Cookie", "sessionid=abc; Path=/; HttpOnly; Max-Age=3600")
 	resp.Header.Add("Set-Cookie", "passport_csrf_token=csrf; Path=/")
 	resp.Header.Add("Set-Cookie", "ttwid=tt1; Path=/")
 	directAbsorbResponseCookies(jar, resp)
 	if jar.String() != "sessionid=abc; ttwid=tt1" {
 		t.Fatalf("Cookie 罐内容不符：%q", jar.String())
 	}
+	expires := jar.sessionExpiry()
+	if !expires.After(time.Now().Add(30*time.Minute)) || expires.After(time.Now().Add(90*time.Minute)) {
+		t.Fatalf("会话主 Cookie 过期时间应约为一小时后：%v", expires)
+	}
 	resp2 := &http.Response{Header: http.Header{}}
 	resp2.Header.Add("Set-Cookie", "ttwid=; Path=/")
 	directAbsorbResponseCookies(jar, resp2)
 	if jar.String() != "sessionid=abc" {
 		t.Fatalf("空值 Set-Cookie 应删除 Cookie：%q", jar.String())
+	}
+	resp3 := &http.Response{Header: http.Header{}}
+	resp3.Header.Add("Set-Cookie", "sessionid_ss=ss2; Path=/; Expires=Wed, 21 Oct 2027 07:28:00 GMT")
+	directAbsorbResponseCookies(jar, resp3)
+	want, errParse := http.ParseTime("Wed, 21 Oct 2027 07:28:00 GMT")
+	if errParse != nil {
+		t.Fatalf("解析测试时间失败：%v", errParse)
+	}
+	if got := jar.sessionExpiry(); !got.Equal(want) {
+		t.Fatalf("Expires 过期时间解析不符：got=%v want=%v", got, want)
 	}
 }
 

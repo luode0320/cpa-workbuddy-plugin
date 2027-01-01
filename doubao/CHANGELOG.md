@@ -1,3 +1,22 @@
+## 3.0.1 (2027-01-03)
+
+### 新增与变更
+
+- 面板账号卡改为展示「授权时间」与「授权过期时间」：新扫码登录写入 `authorized_at` 与 `expires_at`；旧账号缺失 `authorized_at` 时回退 `created_at`，过期时间兼容读取旧版 `cookies` 快照中 `sessionid`、`sessionid_ss`、`sid_tt` 的最晚非零 `Expires`；账号排序按钮与排序依据同步改为授权时间。
+- 扫码回调 Cookie 收集改为解析完整 `Set-Cookie`，记录 `Max-Age` 与 `Expires` 并在登录成功时落盘会话过期时间；`/login` 回调与账号文件结构保持兼容。
+- 管理接口 `/accounts` 新增 `authorized_at`、`expires_at` 字段；`/test-active` 新增 `duration_ms` 真实请求耗时。
+- 面板「测试模型」结果展示响应时间（毫秒），接口未返回耗时或请求异常时以客户端计时兜底。
+
+### 涉及文件
+
+- 修改：`doubao/authfile.go`、`doubao/direct_auth.go`、`doubao/login.go`、`doubao/management.go`、`doubao/models.go`、`doubao/panel.html`、`doubao/VERSION`、`doubao/main.go`、`doubao/CHANGELOG.md`。
+- 测试：`doubao/direct_protocol_test.go`、`doubao/login_test.go`、`doubao/main_test.go`、`doubao/models_test.go`、`doubao/panel_contract_test.go`。
+
+### 验证
+
+- 本地 `CGO_ENABLED=1 go test -count=1 ./...` 与 `CGO_ENABLED=1 go test -race -count=1 ./...` 通过。
+- 后续补齐构建门禁、发布与生产验收记录。
+
 ## 3.0.0 (2027-01-03)
 
 ### 破坏性变更

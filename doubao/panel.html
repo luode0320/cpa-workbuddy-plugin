@@ -188,7 +188,7 @@ button.sec .spin{border-color:var(--fg);border-top-color:transparent}
   <div class="bar">
     <button id="loginBtn" onclick="openLoginModal()">扫码登录</button>
     <button class="sec" id="refreshModelsBtn" onclick="refreshModelCatalog(this)">刷新模型目录</button>
-    <button class="sec sort-btn" id="sortBtn" onclick="toggleSort(this)" title="当前：创建时间倒序（新→旧），点击切账号标识升序">创建 ↓</button>
+    <button class="sec sort-btn" id="sortBtn" onclick="toggleSort(this)" title="当前：授权时间倒序（新→旧），点击切账号标识升序">授权 ↓</button>
   </div>
   <div class="filter-bar" id="filterBar">
     <button type="button" class="ftag active" data-region="all" onclick="filterRegion('all',this)">全部 <span class="cnt" id="cntAll">0</span></button>
@@ -506,12 +506,12 @@ async function loadOverview(){
 let currentFilter="all";
 let currentSort="created_desc"; // "created_desc" | "auth_asc" | "label_asc"
 let lastAccounts=[];
-const SORT_LABELS={created_desc:"创建 ↓",auth_asc:"标识 ↑",label_asc:"名称 ↑"};
+const SORT_LABELS={created_desc:"授权 ↓",auth_asc:"标识 ↑",label_asc:"名称 ↑"};
 const SORT_NEXT={created_desc:"auth_asc",auth_asc:"label_asc",label_asc:"created_desc"};
 const SORT_TITLE={
-  created_desc:"当前：创建时间倒序（新→旧），点击切账号标识升序",
+  created_desc:"当前：授权时间倒序（新→旧），点击切账号标识升序",
   auth_asc:"当前：账号标识升序，点击切标签升序",
-  label_asc:"当前：标签升序，点击切创建时间倒序"
+  label_asc:"当前：标签升序，点击切授权时间倒序"
 };
 function toggleSort(btn){
   currentSort=SORT_NEXT[currentSort]||"created_desc";
@@ -526,8 +526,8 @@ function sortedAccounts(accounts){
   const list=accounts||[];
   if(currentSort==="created_desc"){
     return [...list].sort((x,y)=>{
-      const xt=x&&x.created_at?Date.parse(x.created_at):0;
-      const yt=y&&y.created_at?Date.parse(y.created_at):0;
+      const xt=x&&(x.authorized_at||x.created_at)?Date.parse(x.authorized_at||x.created_at):0;
+      const yt=y&&(y.authorized_at||y.created_at)?Date.parse(y.authorized_at||y.created_at):0;
       return yt-xt;
     });
   }
@@ -584,8 +584,8 @@ function card(a){
     '<div class="uid" title="'+(a.auth_id||"")+'">'+esc(a.auth_id||"")+'</div>'+
     '<div class="row"><span class="k">用户标识</span><span class="v">'+esc(userText)+'</span></div>'+
     '<div class="row"><span class="k">登录状态</span><span class="v '+(state==="expired"?"err":(state==="enabled"?"ok":"warn"))+'">'+(state==="expired"?"已过期":(state==="disabled"?"已禁用":"有效"))+'</span></div>'+
-    '<div class="row"><span class="k">创建时间</span><span class="v">'+esc(fmtCST(a.created_at)||"-")+'</span></div>'+
-    '<div class="row"><span class="k">更新时间</span><span class="v">'+esc(fmtCST(a.updated_at)||"-")+'</span></div>'+
+    '<div class="row"><span class="k">授权时间</span><span class="v">'+esc(fmtCST(a.authorized_at||a.created_at)||"-")+'</span></div>'+
+    '<div class="row"><span class="k">授权过期时间</span><span class="v">'+esc(fmtCST(a.expires_at)||"未记录")+'</span></div>'+
     '<div class="actions">'+
     '<button class="sec" data-action="test" data-auth-index="'+idx+'">测试</button>'+
     disableBtn+
@@ -973,18 +973,22 @@ async function runTestModel(btn){
   if(buttons)buttons.forEach(b=>{b.disabled=true;});
   const res=document.getElementById("testResult");
   if(res){res.className="test-result show";res.innerHTML='<div class="r-hd">测试中…</div>';}
+  const started=Date.now();
   try{
     const d=await api("/test-active",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({auth_index:authIndex, model:model})});
     const ok=!!(d&&d.ok);
+    const ms=(d&&typeof d.duration_ms==="number")?d.duration_ms:(Date.now()-started);
+    const durText=isFinite(ms)?" · 响应时间 "+Math.max(0,Math.round(ms))+" ms":"";
     if(res){
       res.className="test-result show";
       res.innerHTML='<div class="r-hd '+(ok?"ok":"err")+'">'+(ok?"测试成功":"测试失败")+'</div>'+
-        '<div class="r-item"><span class="r-name">'+esc(model)+'</span><span class="'+(ok?"":"r-err")+'">'+esc(ok?"模型已响应":((d&&d.error)||"未知错误"))+'</span></div>';
+        '<div class="r-item"><span class="r-name">'+esc(model)+'</span><span class="'+(ok?"":"r-err")+'">'+esc((ok?"模型已响应":((d&&d.error)||"未知错误"))+durText)+'</span></div>';
     }
     if(ok)toast("测试成功","ok","模型："+model);
     else toast("测试失败","err",(d&&d.error)||"未知错误");
   }catch(e){
-    if(res){res.className="test-result show";res.innerHTML='<div class="r-hd err">测试失败</div><div class="r-item"><span class="r-name">'+esc(model)+'</span><span class="r-err">'+esc(e.message||String(e))+'</span></div>';}
+    const ms=Date.now()-started;
+    if(res){res.className="test-result show";res.innerHTML='<div class="r-hd err">测试失败</div><div class="r-item"><span class="r-name">'+esc(model)+'</span><span class="r-err">'+esc((e.message||String(e))+" · 响应时间 "+Math.max(0,Math.round(ms))+" ms")+'</span></div>';}
     toast("测试失败","err",e.message||String(e));
   }finally{
     if(buttons)buttons.forEach(b=>{b.disabled=false;});

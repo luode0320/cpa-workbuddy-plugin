@@ -63,6 +63,10 @@ type StoredAuth struct {
 	MsToken       string          `json:"ms_token,omitempty"`
 	Cookies       json.RawMessage `json:"cookies,omitempty"`
 	LastRenewAt   string          `json:"last_renew_at,omitempty"`
+	// AuthorizedAt 是最近一次授权（扫码登录）的时间；旧账号缺失时以 CreatedAt 兜底。
+	AuthorizedAt string `json:"authorized_at,omitempty"`
+	// ExpiresAt 是会话主 Cookie 的过期时间（RFC3339）；无法从旧快照或登录回调取得时为空。
+	ExpiresAt string `json:"expires_at,omitempty"`
 	// AuthInvalid 标记登录态失效、待重新扫码登录。
 	AuthInvalid  bool   `json:"auth_invalid,omitempty"`
 	Label        string `json:"label"`
@@ -488,6 +492,69 @@ func maskIdentifier(id string) string {
 		return "******"
 	}
 	return id[:4] + "...." + id[len(id)-4:]
+}
+
+// legacyCookieSnapshot 是旧版 cookies 字段中用于过期时间解析的最小快照片段。
+type legacyCookieSnapshot struct {
+	Cookie struct {
+		Name    string
+		Expires time.Time
+	} `json:"cookie"`
+}
+
+// legacySessionExpiresAt 从旧版 cookies 快照中读取会话主 Cookie 的最晚过期时间。
+// [参数] raw: 旧账号文件的 cookies 字段。
+// [返回] 非零过期时间；无法解析或没有带过期时间的会话 Cookie 时返回零值。
+// 最近修改时间：2027-01-03 13:00:00；改动原因：新增，兼容旧账号展示授权过期时间。
+func legacySessionExpiresAt(raw json.RawMessage) time.Time {
+	if len(raw) == 0 {
+		return time.Time{}
+	}
+	var snapshots []legacyCookieSnapshot
+	if err := json.Unmarshal(raw, &snapshots); err != nil {
+		return time.Time{}
+	}
+	var latest time.Time
+	for _, snapshot := range snapshots {
+		if !isDirectSessionCookieName(snapshot.Cookie.Name) || snapshot.Cookie.Expires.IsZero() {
+			continue
+		}
+		if latest.IsZero() || snapshot.Cookie.Expires.After(latest) {
+			latest = snapshot.Cookie.Expires
+		}
+	}
+	return latest
+}
+
+// accountAuthorizedAt 返回账号对外展示的授权时间。
+// [参数] acc: 账号。
+// [返回] 授权时间；旧账号缺失时返回创建时间，账号为空时返回空串。
+// 最近修改时间：2027-01-03 13:00:00；改动原因：新增，统一新旧账号授权时间口径。
+func accountAuthorizedAt(acc *StoredAuth) string {
+	if acc == nil {
+		return ""
+	}
+	if strings.TrimSpace(acc.AuthorizedAt) != "" {
+		return acc.AuthorizedAt
+	}
+	return acc.CreatedAt
+}
+
+// accountExpiresAt 返回账号对外展示的授权过期时间。
+// [参数] acc: 账号。
+// [返回] RFC3339 过期时间；账号显式记录优先，其次解析旧 cookies 快照，未知时返回空串。
+// 最近修改时间：2027-01-03 13:00:00；改动原因：新增，统一新旧账号过期时间口径。
+func accountExpiresAt(acc *StoredAuth) string {
+	if acc == nil {
+		return ""
+	}
+	if strings.TrimSpace(acc.ExpiresAt) != "" {
+		return acc.ExpiresAt
+	}
+	if expires := legacySessionExpiresAt(acc.Cookies); !expires.IsZero() {
+		return expires.Format(time.RFC3339)
+	}
+	return ""
 }
 
 // findAccountByID 按账号标识查找账号。

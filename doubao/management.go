@@ -314,20 +314,22 @@ func makeJSONResponse(payload map[string]any) ([]byte, error) {
 
 // accountSummary 是面板账号列表项。
 type accountSummary struct {
-	AuthID    string `json:"auth_id"`
-	AuthIndex string `json:"auth_index"`
-	Label     string `json:"label"`
-	UserID    int64  `json:"user_id,omitempty"`
-	Disabled  bool   `json:"disabled"`
-	AuthState string `json:"auth_state"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	AuthID       string `json:"auth_id"`
+	AuthIndex    string `json:"auth_index"`
+	Label        string `json:"label"`
+	UserID       int64  `json:"user_id,omitempty"`
+	Disabled     bool   `json:"disabled"`
+	AuthState    string `json:"auth_state"`
+	AuthorizedAt string `json:"authorized_at"`
+	ExpiresAt    string `json:"expires_at"`
+	CreatedAt    string `json:"created_at"`
+	UpdatedAt    string `json:"updated_at"`
 }
 
-// handleListAccounts 返回全部豆包命令行账号摘要。
+// handleListAccounts 返回全部豆包直连账号摘要。
 // [参数] 无。
 // [返回] 管理响应。
-// 最近修改时间：2027-01-01 22:30:00；改动原因：登录失效标记在账号列表显示为 expired 待重新登录状态。
+// 最近修改时间：2027-01-03 13:00:00；改动原因：补充授权时间与授权过期时间字段。
 func handleListAccounts() ([]byte, error) {
 	accounts, errList := listAllAuthFiles()
 	if errList != nil {
@@ -343,14 +345,16 @@ func handleListAccounts() ([]byte, error) {
 			state = "expired"
 		}
 		list = append(list, accountSummary{
-			AuthID:    acc.AuthID,
-			AuthIndex: acc.AuthID,
-			Label:     acc.Label,
-			UserID:    acc.UserID,
-			Disabled:  acc.Disabled,
-			AuthState: state,
-			CreatedAt: acc.CreatedAt,
-			UpdatedAt: acc.UpdatedAt,
+			AuthID:       acc.AuthID,
+			AuthIndex:    acc.AuthID,
+			Label:        acc.Label,
+			UserID:       acc.UserID,
+			Disabled:     acc.Disabled,
+			AuthState:    state,
+			AuthorizedAt: accountAuthorizedAt(acc),
+			ExpiresAt:    accountExpiresAt(acc),
+			CreatedAt:    acc.CreatedAt,
+			UpdatedAt:    acc.UpdatedAt,
 		})
 	}
 	body, _ := json.Marshal(map[string]any{

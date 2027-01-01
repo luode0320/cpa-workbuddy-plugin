@@ -200,6 +200,38 @@ func TestHandleManagementAccountsRoute(t *testing.T) {
 	if first["auth_id"] != "doubao-accountlist01" || first["auth_state"] != "ok" {
 		t.Fatalf("账号摘要不符：%+v", first)
 	}
+	if first["authorized_at"] != "2027-01-01T00:00:00Z" || first["expires_at"] != "" {
+		t.Fatalf("旧账号摘要应回退创建时间且过期时间为空：authorized=%v expires=%v", first["authorized_at"], first["expires_at"])
+	}
+}
+
+// TestHandleManagementAccountsLegacyExpiry 校验旧账号从 cookies 快照读取授权过期时间。
+// [参数] t: 测试上下文。
+// [返回] 无。
+// 最近修改时间：2027-01-03 13:00:00；改动原因：新增，覆盖旧 Cookie 快照过期时间展示。
+func TestHandleManagementAccountsLegacyExpiry(t *testing.T) {
+	isolateAccounts(t)
+	path := writeTestDirectAccount(t, "doubao-legacyexpiry01", "旧账号过期")
+	acc, errRead := readAuthFile(path)
+	if errRead != nil {
+		t.Fatalf("读取测试账号失败：%v", errRead)
+	}
+	acc.Cookies = json.RawMessage(`[{"source":"https://www.doubao.com/","cookie":{"Name":"sessionid","Value":"v1","Expires":"2027-01-26T07:35:49.123456789+08:00"}},{"source":"https://www.doubao.com/","cookie":{"Name":"sessionid","Value":"v2","Expires":"0001-01-01T00:00:00Z"}}]`)
+	if errWrite := writeAuthFileDirect(path, acc); errWrite != nil {
+		t.Fatalf("写入旧 Cookie 快照失败：%v", errWrite)
+	}
+	raw, errList := handleManagement(mustJSON(t, pluginapi.ManagementRequest{
+		Method: http.MethodGet,
+		Path:   "/v0/management/plugins/" + providerName + "/accounts",
+	}))
+	if errList != nil {
+		t.Fatalf("账号路由失败：%v", errList)
+	}
+	_, body := decodeManagementBody(t, raw)
+	first := directAsMap(directAsSlice(body["accounts"])[0])
+	if first["expires_at"] != "2027-01-26T07:35:49+08:00" {
+		t.Fatalf("应读取旧 Cookie 快照中的会话过期时间：%+v", first)
+	}
 }
 
 // TestHandleManagementUnknownRoute 校验未知路由返回 404。

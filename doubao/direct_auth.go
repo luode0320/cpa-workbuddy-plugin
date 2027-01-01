@@ -76,27 +76,61 @@ type directDevice struct {
 
 // directCookiePair 是 Cookie 罐里的一条 Cookie。
 type directCookiePair struct {
-	Name  string
-	Value string
+	Name    string
+	Value   string
+	Expires time.Time
 }
+
+// directExpiryCookieNames 是用于展示授权过期时间的会话主 Cookie 名。
+// sid_guard 通常远长于主会话，不参与展示，避免把辅助凭据到期时间误当成授权过期。
+var directExpiryCookieNames = map[string]bool{"sessionid": true, "sessionid_ss": true, "sid_tt": true}
 
 // directCookieJar 是按插入顺序保存 Cookie 的简单罐。
 type directCookieJar struct {
 	entries []directCookiePair
 }
 
-// directSet 写入或更新一条 Cookie。
-// [参数] name: Cookie 名；value: Cookie 值。
+// isDirectSessionCookieName 判断 Cookie 是否属于会话主 Cookie。
+// [参数] name: Cookie 名。
+// [返回] 属于会话主组时返回 true。
+// 最近修改时间：2027-01-03 13:00:00；改动原因：新增，统一旧快照与登录 Cookie 的过期口径。
+func isDirectSessionCookieName(name string) bool {
+	return directExpiryCookieNames[strings.TrimSpace(name)]
+}
+
+// set 写入或更新一条 Cookie 及其过期时间。
+// [参数] name: Cookie 名；value: Cookie 值；expires: 过期时间，零值表示会话 Cookie。
 // [返回] 无。
-// 最近修改时间：2027-01-03 10:00:00；改动原因：新增，按插入顺序维护登录 Cookie 罐。
-func (j *directCookieJar) set(name, value string) {
+// 最近修改时间：2027-01-03 13:00:00；改动原因：记录 Set-Cookie 过期属性供授权过期展示。
+func (j *directCookieJar) set(name, value string, expires time.Time) {
 	for i := range j.entries {
 		if j.entries[i].Name == name {
 			j.entries[i].Value = value
+			j.entries[i].Expires = expires
 			return
 		}
 	}
-	j.entries = append(j.entries, directCookiePair{Name: name, Value: value})
+	j.entries = append(j.entries, directCookiePair{Name: name, Value: value, Expires: expires})
+}
+
+// sessionExpiry 返回会话主 Cookie 的最晚过期时间。
+// [参数] 无。
+// [返回] 最晚非零过期时间；没有带过期时间的主会话 Cookie 时返回零值。
+// 最近修改时间：2027-01-03 13:00:00；改动原因：新增，供给账号授权过期时间落盘。
+func (j *directCookieJar) sessionExpiry() time.Time {
+	if j == nil {
+		return time.Time{}
+	}
+	var latest time.Time
+	for _, entry := range j.entries {
+		if !isDirectSessionCookieName(entry.Name) || entry.Expires.IsZero() {
+			continue
+		}
+		if latest.IsZero() || entry.Expires.After(latest) {
+			latest = entry.Expires
+		}
+	}
+	return latest
 }
 
 // directDelete 删除一条 Cookie。
@@ -133,30 +167,40 @@ func (j *directCookieJar) String() string {
 // 一旦被回传，passport 会以缺少配对 CSRF 头判 2035 非法请求。
 // [参数] jar: 目标 Cookie 罐；resp: HTTP 响应。
 // [返回] 无。
-// 最近修改时间：2027-01-03 10:00:00；改动原因：新增，登录回包 Cookie 收集。
+// 最近修改时间：2027-01-03 13:00:00；改动原因：同时解析 Max-Age 与 Expires 记录会话过期时间。
 func directAbsorbResponseCookies(jar *directCookieJar, resp *http.Response) {
 	if jar == nil || resp == nil {
 		return
 	}
-	for _, raw := range resp.Header.Values("Set-Cookie") {
-		first := strings.SplitN(raw, ";", 2)[0]
-		index := strings.Index(first, "=")
-		if index <= 0 {
+	now := time.Now()
+	for _, cookie := range resp.Cookies() {
+		if cookie == nil {
 			continue
 		}
-		name := strings.TrimSpace(first[:index])
-		value := strings.TrimSpace(first[index+1:])
+		name := strings.TrimSpace(cookie.Name)
+		value := strings.TrimSpace(cookie.Value)
 		if name == "" {
 			continue
 		}
 		if name == "passport_csrf_token" || name == "passport_csrf_token_default" {
 			continue
 		}
+		if cookie.MaxAge < 0 {
+			jar.directDelete(name)
+			continue
+		}
 		if value == "" {
 			jar.directDelete(name)
 			continue
 		}
-		jar.set(name, value)
+		var expires time.Time
+		switch {
+		case cookie.MaxAge > 0:
+			expires = now.Add(time.Duration(cookie.MaxAge) * time.Second)
+		case !cookie.Expires.IsZero():
+			expires = cookie.Expires
+		}
+		jar.set(name, value, expires)
 	}
 }
 

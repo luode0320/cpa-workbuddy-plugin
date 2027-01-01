@@ -6,7 +6,7 @@ source_ids: [SRC-doubao-cli-20270101]
 status: confirmed
 version: 3.0
 current_slice: CYCLE-06
-updated_at: 2027-01-03 12:30
+updated_at: 2027-01-03 15:00
 template_version: 4
 complexity: 6 周期 29 任务 27 生产文件（含 6 新增） 22 测试条目
 baseline_commit: 08d751be6486e4ac49e95574e9f4d6413283292f
@@ -110,6 +110,10 @@ appendix_policy: preserve_existing_or_one_terminal_appendix
 - 模型目录刷新：`POST /v0/management/plugins/doubao-provider/models/refresh` 返回 200，`ok=true`、`refreshed=10`、`models=21`、`errors=[]`，证明直连 `brief_list` 真实上游调用成功。
 - 真实推理：`POST /test-active`（`auth_index=doubao-58ecea3943b0fbe4`、`model=doubao/auto`）返回 200 且 `ok=true`；`/v1/models` 暴露 21 个 `doubao/` 模型；`/v1/chat/completions` 非流式 `doubao/auto` 返回 200，正文回答 1+1 等于 2，`prompt_tokens=12`、`completion_tokens=4`；流式 `doubao/deepseek-v4.1-flash` 返回 200 与 `text/event-stream`，14 行 SSE 后以 `[DONE]` 结束，正文为「我是豆包，由字节跳动基于 Seed 大模型基座独立研发的 AI 助手，可以帮你答疑、创作、分析和处理各类信息。」；两轮请求后 `overview` 仍为 10 个账号全部可用。
 - 证据缺口：本环境无宿主机 SSH 与容器文件读取通道，`/v0/management/logs` 因 `logging to file disabled` 不可用，无法直接读取 `docker logs` 中的 `hot reloaded` 行与落盘 `.so` 的 `sha256`；以 install 响应、`path` 切换、运行态 `version=3.0.0` 与 `mode=direct`、`brief_list` 刷新成功及真实非流式与流式请求结果作为生效证据。
+
+**2027-01-03 3.0.1 面板字段补充记录**
+
+用户反馈面板账号卡缺少授权时间和授权过期时间、测试模型弹窗缺少响应时间。按最小改动补充：账号结构新增 `authorized_at` 与 `expires_at`，新扫码登录写入授权时间并从回调 Cookie 的 `Max-Age`/`Expires` 记录会话过期时间；旧账号以 `created_at` 回退授权时间，并从旧版 `cookies` 快照中 `sessionid`、`sessionid_ss`、`sid_tt` 的最晚非零 `Expires` 读取授权过期时间；`/accounts` 返回两个新字段并保留旧字段；`/test-active` 返回真实请求耗时 `duration_ms`；面板账号卡展示「授权时间」「授权过期时间」，排序改为按授权时间，测试模型结果展示响应时间。版本推进到 `3.0.1`，本地全量测试、竞态测试、shim 构建、静态规则与污染门禁均通过，风格回归见 `doc/6-review/2027-01-03_150000_doubao面板授权时间与测试响应时间_3.0.1_6-review.md`。发布与生产展示验收在完成后继续补充记录。
 
 ## 2. 基本信息
 

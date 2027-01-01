@@ -37,6 +37,8 @@ type fakePassportServer struct {
 	infoBody       string
 	modelStatus    int
 	redirectCookie string
+	// redirectCookieMaxAge 是登录回调 sessionid Cookie 的 Max-Age 秒数，0 表示会话 Cookie。
+	redirectCookieMaxAge int
 }
 
 // record 记录一次请求。
@@ -111,6 +113,16 @@ func (f *fakePassportServer) popPoll() string {
 	return next
 }
 
+// setRedirectCookieMaxAge 设置登录回调 sessionid Cookie 的 Max-Age 秒数。
+// [参数] seconds: Max-Age 秒数。
+// [返回] 无。
+// 最近修改时间：2027-01-03 13:00:00；改动原因：新增，测试登录落盘过期时间。
+func (f *fakePassportServer) setRedirectCookieMaxAge(seconds int) {
+	f.mu.Lock()
+	f.redirectCookieMaxAge = seconds
+	f.mu.Unlock()
+}
+
 // ServeHTTP 分发假 passport 接口请求。
 // [参数] w: 响应写入器；r: 请求。
 // [返回] 无。
@@ -145,7 +157,10 @@ func (f *fakePassportServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(f.infoBody))
 	case "/chat/":
 		if f.redirectCookie != "" {
-			http.SetCookie(w, &http.Cookie{Name: "sessionid", Value: f.redirectCookie, Path: "/"})
+			f.mu.Lock()
+			maxAge := f.redirectCookieMaxAge
+			f.mu.Unlock()
+			http.SetCookie(w, &http.Cookie{Name: "sessionid", Value: f.redirectCookie, Path: "/", MaxAge: maxAge})
 		}
 		_, _ = w.Write([]byte("ok"))
 	case "/alice/slot/action_bar_v3/brief_list":
@@ -248,6 +263,7 @@ func TestLoginStartReturnsQRCode(t *testing.T) {
 // 最近修改时间：2027-01-03 10:00:00；改动原因：新增，覆盖完整扫码登录三态与账号落盘。
 func TestLoginPollPendingThenConfirmWritesAccount(t *testing.T) {
 	fake, _ := newFakePassport(t)
+	fake.setRedirectCookieMaxAge(3600)
 	started, errStart := beginScanLogin("扫码测试账号")
 	if errStart != nil {
 		t.Fatalf("启动扫码登录失败：%v", errStart)
@@ -288,6 +304,17 @@ func TestLoginPollPendingThenConfirmWritesAccount(t *testing.T) {
 	}
 	if saved.SecUserID != secUserID || saved.UserID != 42424242 || saved.ScreenName != "测试豆包用户" || saved.Label != "扫码测试账号" {
 		t.Fatalf("账号身份字段不符：%+v", saved)
+	}
+	if saved.AuthorizedAt == "" || saved.ExpiresAt == "" {
+		t.Fatalf("登录应写入授权时间与授权过期时间：authorized=%q expires=%q", saved.AuthorizedAt, saved.ExpiresAt)
+	}
+	authorizedAt, errParseAuth := time.Parse(time.RFC3339, saved.AuthorizedAt)
+	if errParseAuth != nil || time.Since(authorizedAt) > 2*time.Minute {
+		t.Fatalf("授权时间应为本次登录时间：%q err=%v", saved.AuthorizedAt, errParseAuth)
+	}
+	expiresAt, errParseExpires := time.Parse(time.RFC3339, saved.ExpiresAt)
+	if errParseExpires != nil || expiresAt.Before(time.Now().Add(30*time.Minute)) || expiresAt.After(time.Now().Add(90*time.Minute)) {
+		t.Fatalf("授权过期时间应约为一小时后：%q err=%v", saved.ExpiresAt, errParseExpires)
 	}
 	pollCalls := fake.requestsFor(directQRPollPath)
 	if len(pollCalls) != 3 {

@@ -84,6 +84,11 @@ func TestPanelDirectAndMFAElements(t *testing.T) {
 		`api("/login/send-code"`,
 		`api("/login/verify-code"`,
 		"直连 Passport 登录",
+		"授权时间",
+		"授权过期时间",
+		"未记录",
+		"响应时间",
+		"duration_ms",
 	} {
 		if !strings.Contains(html, marker) {
 			t.Errorf("面板应包含 %q", marker)
