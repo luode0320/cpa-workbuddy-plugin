@@ -381,18 +381,19 @@ func agentV3KnownTools(payload map[string]any) map[string]bool {
 // buildTraeAgentV3Body 把 SOLO 形态 payload 转为 create_agent_task 请求体。
 // [参数] payload：buildTraePayload 生成的上游请求体；a：Trae 账号凭据。
 // [返回] 请求体 map；序列化由调用方完成。
-// 最近修改时间：2027-01-01；改动原因：支持按目录登记在 Max 开关开启时切换 model_name 到 __max 档位。
+// 最近修改时间：2027-01-01；改动原因：支持按目录登记在 Max 开关开启时下发完整 Max 会话协议字段。
 func buildTraeAgentV3Body(payload map[string]any, a *traeAuth) map[string]any {
 	id := agentV3IdentityFor(a)
 	model := payloadStringField(payload, "config_name")
 	if model == "" {
 		model = payloadStringField(payload, "model")
 	}
+	maxConfig, maxRegistered := traeMaxModeForConfig(model)
+	maxActive := maxRegistered && loadedConfig().MaxModeEnabled
 	modelName := model
-	if cfg := loadedConfig(); cfg.MaxModeEnabled {
-		if maxModel := traeMaxModelForConfig(model); maxModel != "" {
-			modelName = maxModel
-		}
+	if maxActive {
+		// Max 会话的 model_name 取基础模型名（去掉目录档位后缀），Max 语义由下方协议字段表达。
+		modelName = strings.SplitN(model, "__", 2)[0]
 	}
 	messages := agentV3PayloadMessages(payload)
 	systemParts := make([]string, 0, 4)
@@ -457,7 +458,7 @@ func buildTraeAgentV3Body(payload map[string]any, a *traeAuth) map[string]any {
 				"rule_type": "always_apply",
 			})
 		}
-		return map[string]any{
+		body := map[string]any{
 			"agent_id":              nil,
 			"tunnel_id":             nil,
 			"is_custom_model":       false,
@@ -512,6 +513,19 @@ func buildTraeAgentV3Body(payload map[string]any, a *traeAuth) map[string]any {
 			"history_message_limit":              600,
 			"raw_rules":                          rawRules,
 		}
+		if maxActive {
+			body["mode_type"] = traeMaxModeType
+			body["model_selection_strategy"] = "max"
+			body["model_auto_selection"] = map[string]any{
+				"strategy":                  "max",
+				"fallback_to_advance_model": nil,
+				"entitlement_id":            nil,
+			}
+			body["context_window_size"] = maxConfig.ContextWindow
+			body["prompt_max_tokens"] = defaultTraeMaxPromptTokens
+			body["max_tokens"] = maxConfig.MaxOutputTokens
+		}
+		return body
 	}
 	fullTranscript := strings.Join(transcriptParts, agentV3TranscriptSep)
 	return buildBody(fullTranscript)

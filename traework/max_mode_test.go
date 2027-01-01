@@ -88,27 +88,39 @@ func TestTraeMaxModeConfigDefaultAndSwitch(t *testing.T) {
 	}
 }
 
-// TestRawMaxModelName 验证仅提取 __max 档位并忽略 __dev 档位。
+// TestRawTraeMaxModeConfig 验证目录条目到 Max 会话参数的解析与缺省回退。
 // [参数] t：当前测试。
 // [返回] 无。
-// 最近修改时间：2027-01-01；改动原因：新增，确保 Max 档位来自目录真实明细。
-func TestRawMaxModelName(t *testing.T) {
-	details := []traeModelDetailItem{
-		{ModelName: "doubao__dev", MaxTokens: 32000},
-		{ModelName: "doubao__max", MaxTokens: 128000},
+// 最近修改时间：2027-01-01；改动原因：新增，覆盖 __max 明细、context_window_tokens.max 与默认常量回退。
+func TestRawTraeMaxModeConfig(t *testing.T) {
+	item := traeModelConfigInfo{
+		ConfigName: "doubao",
+		ModelDetailList: []traeModelDetailItem{
+			{ModelName: "doubao__dev", MaxTokens: 32000},
+			{ModelName: "doubao__max", MaxTokens: 128000},
+		},
+		ContextWindowTokens: traeModelContextWindowTokens{Dev: 200000, Max: 1000000},
 	}
-	if got := rawMaxModelName(details); got != "doubao__max" {
-		t.Fatalf("rawMaxModelName = %q, want doubao__max", got)
+	cfg := rawTraeMaxModeConfig(item)
+	if cfg.ModelName != "doubao__max" || cfg.ContextWindow != 1000000 || cfg.MaxOutputTokens != 128000 {
+		t.Fatalf("rawTraeMaxModeConfig = %+v, want name=doubao__max ctx=1000000 max_tokens=128000", cfg)
 	}
-	if got := rawMaxModelName([]traeModelDetailItem{{ModelName: "doubao__dev"}}); got != "" {
-		t.Fatalf("rawMaxModelName without max = %q, want empty", got)
+	fallback := rawTraeMaxModeConfig(traeModelConfigInfo{ConfigName: "fallback"})
+	if fallback.ModelName != "fallback__max" {
+		t.Fatalf("无 __max 明细时 ModelName = %q, want fallback__max", fallback.ModelName)
+	}
+	if fallback.ContextWindow != defaultTraeMaxContextTokens {
+		t.Fatalf("无 context_window_tokens.max 时 ContextWindow = %d, want %d", fallback.ContextWindow, defaultTraeMaxContextTokens)
+	}
+	if fallback.MaxOutputTokens != defaultTraeMaxOutputTokens {
+		t.Fatalf("无 __max 明细 max_tokens 时 MaxOutputTokens = %d, want %d", fallback.MaxOutputTokens, defaultTraeMaxOutputTokens)
 	}
 }
 
-// TestFetchTraeModelsStoresMaxModeMapping 验证目录拉取只在 max_mode 标记时登记 __max 档位。
+// TestFetchTraeModelsStoresMaxModeMapping 验证目录拉取只在 max_mode 标记时登记 Max 会话参数。
 // [参数] t：当前测试。
 // [返回] 无。
-// 最近修改时间：2027-01-01；改动原因：新增，覆盖 fetchTraeModels 的 Max 档位映射与标记门控。
+// 最近修改时间：2027-01-01；改动原因：更新，覆盖 fetchTraeModels 的 Max 参数登记与 max_mode 标记门控。
 func TestFetchTraeModelsStoresMaxModeMapping(t *testing.T) {
 	resetRawChatTestState(t)
 	preserveTraeConfig(t)
@@ -128,34 +140,40 @@ func TestFetchTraeModelsStoresMaxModeMapping(t *testing.T) {
 			]}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"config_info_list":[{"config_name":"Doubao-Seed-2.1-Pro","display_config":{"display_name":"Seed 2.1 Pro","max_mode":true},"model_detail_list":[{"model_name":"Doubao-Seed-2.1-Pro__max","max_tokens":128000},{"model_name":"Doubao-Seed-2.1-Pro__dev","max_tokens":32000}]}]}`))
+		_, _ = w.Write([]byte(`{"config_info_list":[{"config_name":"Doubao-Seed-2.1-Pro","display_config":{"display_name":"Seed 2.1 Pro","max_mode":true},"context_window_tokens":{"dev":200000,"max":1000000},"model_detail_list":[{"model_name":"Doubao-Seed-2.1-Pro__max","max_tokens":128000},{"model_name":"Doubao-Seed-2.1-Pro__dev","max_tokens":32000}]}]}`))
 	})
 	if _, err := fetchTraeModels(&traeAuth{Token: "test-token", UserID: "test-user"}); err != nil {
 		t.Fatalf("fetchTraeModels: %v", err)
 	}
-	if got := traeMaxModelForConfig("Doubao-Seed-2.1-Pro"); got != "Doubao-Seed-2.1-Pro__max" {
-		t.Fatalf("Max 模型映射 = %q, want Doubao-Seed-2.1-Pro__max", got)
+	cfg, ok := traeMaxModeForConfig("Doubao-Seed-2.1-Pro")
+	if !ok || cfg.ModelName != "Doubao-Seed-2.1-Pro__max" || cfg.ContextWindow != 1000000 || cfg.MaxOutputTokens != 128000 {
+		t.Fatalf("Max 会话参数 = %+v ok=%v, want name=Doubao-Seed-2.1-Pro__max ctx=1000000 max_tokens=128000", cfg, ok)
 	}
-	if got := traeMaxModelForConfig("solo-fallback-model"); got != "solo-fallback-model__max" {
-		t.Fatalf("max_mode 无明细回退 = %q, want solo-fallback-model__max", got)
+	fallback, ok := traeMaxModeForConfig("solo-fallback-model")
+	if !ok || fallback.ModelName != "solo-fallback-model__max" || fallback.ContextWindow != defaultTraeMaxContextTokens || fallback.MaxOutputTokens != defaultTraeMaxOutputTokens {
+		t.Fatalf("max_mode 回退参数 = %+v ok=%v, want 名称回退+默认窗口与输出上限", fallback, ok)
 	}
-	if got := traeMaxModelForConfig("solo-only-model"); got != "" {
-		t.Fatalf("未标记 max_mode 的模型 = %q, want empty", got)
+	if _, ok := traeMaxModeForConfig("solo-only-model"); ok {
+		t.Fatal("未标记 max_mode 的模型不应登记 Max 参数")
 	}
-	if got := traeMaxModelForConfig("no-max-detail-model"); got != "" {
-		t.Fatalf("未标记 max_mode 但明细含 __max 的模型 = %q, want empty", got)
+	if _, ok := traeMaxModeForConfig("no-max-detail-model"); ok {
+		t.Fatal("未标记 max_mode 但明细含 __max 的模型不应登记 Max 参数")
 	}
 }
 
-// TestBuildTraeRequestSpecSwitchesMaxModel 验证 create_agent_task 按开关切换 __max 档位且不改 config_name。
+// TestBuildTraeRequestSpecSwitchesMaxModel 验证开启 Max 时 create_agent_task 下发完整 Max 会话字段。
 // [参数] t：当前测试。
 // [返回] 无。
-// 最近修改时间：2027-01-01；改动原因：新增，锁定 Max 开关、__max 模型名与未支持模型回落行为。
+// 最近修改时间：2027-01-01；改动原因：更新，锁定 Max 协议字段组合、基础 model_name 与未支持模型回落行为。
 func TestBuildTraeRequestSpecSwitchesMaxModel(t *testing.T) {
 	resetRawChatTestState(t)
 	preserveTraeConfig(t)
 	setTraeMaxModeTest(true)
-	storeTraeMaxModelName("Doubao-Seed-Code", "Doubao-Seed-Code__max")
+	storeTraeMaxModeConfig("Doubao-Seed-Code", traeMaxModeConfig{
+		ModelName:       "Doubao-Seed-Code__max",
+		ContextWindow:   1000000,
+		MaxOutputTokens: 128000,
+	})
 	auth := &traeAuth{Token: "tok", UserID: "uid-123"}
 	payload := map[string]any{
 		"messages":    []map[string]any{{"role": "user", "content": "hi"}},
@@ -174,14 +192,30 @@ func TestBuildTraeRequestSpecSwitchesMaxModel(t *testing.T) {
 	if err := json.Unmarshal(spec.Body, &body); err != nil {
 		t.Fatalf("decode body: %v", err)
 	}
-	if body["config_name"] != "Doubao-Seed-Code" {
-		t.Fatalf("config_name = %v, want Doubao-Seed-Code", body["config_name"])
+	if body["config_name"] != "Doubao-Seed-Code" || body["model_name"] != "Doubao-Seed-Code" {
+		t.Fatalf("config_name/model_name = %v/%v, want Doubao-Seed-Code/Doubao-Seed-Code", body["config_name"], body["model_name"])
 	}
-	if body["model_name"] != "Doubao-Seed-Code__max" {
-		t.Fatalf("model_name = %v, want Doubao-Seed-Code__max", body["model_name"])
+	if got, _ := body["mode_type"].(float64); got != traeMaxModeType {
+		t.Fatalf("mode_type = %v, want %d", body["mode_type"], traeMaxModeType)
+	}
+	if body["model_selection_strategy"] != "max" {
+		t.Fatalf("model_selection_strategy = %v, want max", body["model_selection_strategy"])
+	}
+	selection, _ := body["model_auto_selection"].(map[string]any)
+	if selection == nil || selection["strategy"] != "max" {
+		t.Fatalf("model_auto_selection = %v, want strategy=max", body["model_auto_selection"])
+	}
+	if got, _ := body["context_window_size"].(float64); got != 1000000 {
+		t.Fatalf("context_window_size = %v, want 1000000", body["context_window_size"])
+	}
+	if got, _ := body["prompt_max_tokens"].(float64); got != defaultTraeMaxPromptTokens {
+		t.Fatalf("prompt_max_tokens = %v, want %d", body["prompt_max_tokens"], defaultTraeMaxPromptTokens)
+	}
+	if got, _ := body["max_tokens"].(float64); got != 128000 {
+		t.Fatalf("max_tokens = %v, want 128000", body["max_tokens"])
 	}
 
-	// 显式关闭 Max 开关时保持基础档位。
+	// 显式关闭 Max 开关时保持基础档位与既有字段。
 	setTraeMaxModeTest(false)
 	spec, err = buildTraeRequestSpec(auth, payload, "https://example.test")
 	if err != nil {
@@ -194,8 +228,16 @@ func TestBuildTraeRequestSpecSwitchesMaxModel(t *testing.T) {
 	if body["model_name"] != "Doubao-Seed-Code" {
 		t.Fatalf("关闭开关后 model_name = %v, want Doubao-Seed-Code", body["model_name"])
 	}
+	if got, _ := body["mode_type"].(float64); got != 2 {
+		t.Fatalf("关闭开关后 mode_type = %v, want 2", body["mode_type"])
+	}
+	for _, key := range []string{"model_selection_strategy", "model_auto_selection", "context_window_size", "prompt_max_tokens", "max_tokens"} {
+		if _, exists := body[key]; exists {
+			t.Fatalf("关闭开关后不应携带 %s", key)
+		}
+	}
 
-	// 开启开关但模型不支持 Max 时仍保持基础档位。
+	// 开启开关但模型不支持 Max 时仍保持基础档位与既有字段。
 	setTraeMaxModeTest(true)
 	noMaxPayload := map[string]any{
 		"messages":    []map[string]any{{"role": "user", "content": "hi"}},
@@ -212,5 +254,8 @@ func TestBuildTraeRequestSpecSwitchesMaxModel(t *testing.T) {
 	}
 	if body["model_name"] != "No-Max-Model" {
 		t.Fatalf("不支持 Max 的模型 model_name = %v, want No-Max-Model", body["model_name"])
+	}
+	if got, _ := body["mode_type"].(float64); got != 2 {
+		t.Fatalf("不支持 Max 的模型 mode_type = %v, want 2", body["mode_type"])
 	}
 }

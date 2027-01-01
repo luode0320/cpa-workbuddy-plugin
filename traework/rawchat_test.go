@@ -21,7 +21,7 @@ var rawChatUUIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{
 func resetRawChatTestState(t *testing.T) {
 	t.Helper()
 	resetTraeModelFunctions()
-	resetTraeMaxModelNames()
+	resetTraeMaxModeConfigs()
 	traeCanonicalModelNames.Range(func(key, _ any) bool {
 		traeCanonicalModelNames.Delete(key)
 		return true
@@ -31,7 +31,7 @@ func resetRawChatTestState(t *testing.T) {
 	traeRawCatalogRefreshMu.Unlock()
 	t.Cleanup(func() {
 		resetTraeModelFunctions()
-		resetTraeMaxModelNames()
+		resetTraeMaxModeConfigs()
 		traeCanonicalModelNames.Range(func(key, _ any) bool {
 			traeCanonicalModelNames.Delete(key)
 			return true

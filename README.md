@@ -275,7 +275,7 @@ plugins:
     traework-provider:
       enabled: true
       scheduler_mode: "session"
-      max_mode_enabled: true        # 默认开启：支持 Max 的模型在 create_agent_task 使用 __max 档
+      max_mode_enabled: true        # 默认开启：支持 Max 的模型在 create_agent_task 下发 Max 会话字段（__max 明细）
       retry_on_4xx: 3
     minimax-provider:
       enabled: true

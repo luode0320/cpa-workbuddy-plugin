@@ -216,7 +216,7 @@ type registrationCapability struct {
 // -----------------------------------------------------------------------------
 
 // version is injected at build time via -ldflags "-X main.version=...".
-var version = "1.0.13"
+var version = "1.0.14"
 
 func wbRegistration() registration {
 	return registration{
@@ -232,7 +232,7 @@ func wbRegistration() registration {
 				{Name: "app_id", Type: pluginapi.ConfigFieldTypeString, Description: "x-app-id 请求头取值（默认共享的 Trae 客户端 ID）。"},
 				{Name: "scheduler_mode", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: []string{schedulerModeSession, schedulerModeCredits, schedulerModeOff}, Description: "多账号选择策略：session（按会话轮询，同一会话 1 小时内固定同一账号；默认）／credits（插件按面板活跃账号选择健康账号）／off（交给内置逻辑）。"},
 				{Name: "checkin_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用自动签到（每4小时一次，本地时间 00:00/04:00/08:00/12:00/16:00/20:00，默认开启）。"},
-				{Name: "max_mode_enabled", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用 Trae Max 上下文档位（默认开启）：目录中支持 display_config.max_mode 的模型，在 create_agent_task 中自动使用 __max 模型档位；关闭时沿用基础档位。"},
+				{Name: "max_mode_enabled", Type: pluginapi.ConfigFieldTypeBoolean, Description: "启用 Trae Max 上下文（默认开启）：目录标记 display_config.max_mode 的模型在 create_agent_task 中下发完整 Max 会话字段（mode_type=1、strategy=max、context_window_size、prompt_max_tokens、max_tokens 取 __max 明细）；关闭时沿用基础档位。"},
 				{Name: "models", Type: pluginapi.ConfigFieldTypeArray, Description: "可选模型列表。每个条目可为模型 id 字符串或 {id, name, ...} 对象；未配置时使用内置默认列表。"},
 				{Name: "retry_on_4xx", Type: pluginapi.ConfigFieldTypeString, Description: "账号级 4xx 时每次请求的换号重试预算（0-10，默认 10）。"},
 				{Name: "failover_disable_enabled", Type: pluginapi.ConfigFieldTypeBoolean, Description: "失败写盘禁用总开关（默认 false = 关闭）。关闭时上游失败只写内存阶梯冷却：账号在冷却窗口内让位，到期自动恢复，不会写 disabled、不会退出路由；历史遗留的失败禁用会在启动后自动解除。填 true 恢复「连续失败达门限写盘禁用 + 10 分钟探活恢复」的旧行为。"},

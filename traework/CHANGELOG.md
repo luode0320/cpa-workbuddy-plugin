@@ -1,3 +1,15 @@
+## 1.0.14 (2027-01-01)
+
+### 修复：Max 模式仅改 model_name 未触发生效，补齐 create_agent_task Max 会话协议字段
+
+背景：1.0.13 只在 `create_agent_task` 把 `model_name` 改成 `__max` 档位名，未下发上游判定 Max 会话所需的协议字段。上游仍按普通会话校验请求，长上下文（实测约 42K 中文字符或 130K 英文字符、请求体约 768KiB 以上）返回 `HTTP 403 access_rejected [U002]`；错误信封又命中宿主 `request-scoped-errors` 的 400 invalid_request `continue-and-cooldown` 规则，一次请求遍历并冷却整池账号，放大为全池 503。
+
+- 模型目录解析 `context_window_tokens.max` 与 `model_detail_list` 的 `__max` 明细 `max_tokens`，连同档位名存入 `traeMaxModeConfig`（缺省 1,000,000 窗口 / 64,000 输出上限）。
+- `buildTraeAgentV3Body` 在 `max_mode_enabled` 开启且目录登记 Max 时，下发完整 Max 会话字段：`mode_type: 1`、`model_selection_strategy: "max"`、`model_auto_selection`（`strategy: "max"`）、`context_window_size`、`prompt_max_tokens: 936000`、`max_tokens`（取 `__max` 明细值）；`model_name` 与 `config_name` 保持基础模型名（去掉 `__max` 后缀）。关闭开关或未支持 Max 的模型沿用既有字段与 `mode_type: 2`。
+- 宿主 229 生产 `request-scoped-errors.traework-provider` 的 `400 invalid_request` 规则改为 `stop`，避免 U002 请求级错误触发全池凭据轮转与冷却（该修复同时止血）。
+- 测试更新：目录解析、`__max` 上限与 `context_window_tokens.max` 提取、Max 字段下发与关闭/未支持回落全覆盖。
+- 涉及文件: models.go / agent_v3.go / max_mode_test.go / rawchat_test.go / rpc.go / CHANGELOG.md / VERSION / README.md
+
 ## 1.0.13 (2027-01-01)
 
 ### 变更：默认开启 Trae Max 上下文，支持模型在 create_agent_task 切换 `__max` 档
