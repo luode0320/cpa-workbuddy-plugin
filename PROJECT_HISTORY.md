@@ -4,6 +4,14 @@
 
 ## 事件
 
+- 2027-01-03 12:30：doubao-provider 3.0.0 直连改造发布与生产热加载 —— 从官方命令行子进程改为插件内 Passport 扫码登录并直连豆包 CLI 账号模型接口：
+  - 背景：2.0.0 依赖生产容器安装官方 `doubao` 命令行程序，生产未安装导致登录与推理全部阻断；按用户裁定改为插件内直连，目标版本 3.0.0。
+  - 实现：新增 `doubao/direct_auth.go`、`direct_api.go`、`direct_exec.go`、`direct_error.go`；重写 `authfile.go`、`models.go`、`login.go`、`executor.go`、`executor_stream.go`、`main.go`、`management.go`、`panel.html` 及直连测试；删除九个命令行源文件与对应旧测试；账号复用 `cookie_header` 与设备字段并兼容旧 Cookie 账号，配置只保留 `default_effort`、`timeout_seconds`、`stream_timeout_seconds`、`model_cache_seconds`、`max_output_bytes`。
+  - 验证：`CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./...`、`python3 scripts/cgo-shim-build.py doubao --timeout 900` 全绿；`gofmt -l doubao/*.go` 无输出；编码扫描 41 文件无问题；`CODE RULES GATE` 与 `POLLUTION` PASS；计划文档与 6-review 文档门禁通过。
+  - 发布：代码提交 `ecaba71` → 推送 → GitHub Actions run `53171503117` success（29 作业）→ 下载 7 资产 `ALL CHECKSUMS OK` → 注册表提交 `02ca1d2`（`publish-assets.py` 写入 6 平台资产，手动补回 `2.0.0` 回滚槽位，保留 `3.0.0`、`2.0.0`、`1.5.8` 等最近 8 个；描述与 tags 更新为直连）→ `validate-registry.py` OK、远端 raw 与 linux zip 均 200。
+  - 生产：`POST /v0/management/plugin-store/doubao-provider/install?version=3.0.0&source=source-636fa01121af` 返回 200 `installed`、`restart_required=false`、`path=plugins/linux/amd64/doubao-provider-v3.0.0.so`；`/v0/management/plugins` 启用态全 true；overview 返回 `mode=direct`、`version=3.0.0`、10 个旧账号全部可用、21 模型；`/models/refresh` 返回 `ok=true`、`refreshed=10`、`errors=[]`；`/test-active` `ok=true`；`/v1/models` 暴露 21 个 `doubao/` 模型；非流式 `/v1/chat/completions` 返回「1+1等于2。」且 200；流式 `doubao/deepseek-v4.1-flash` 返回 200 `text/event-stream`、14 行 SSE 后 `[DONE]`；请求后账号仍 10/10 可用。
+  - 缺口：生产日志文件功能关闭且宿主机 SSH 不可用，无法读取 `hot reloaded` 日志行与落盘 `.so` sha256；未重启容器；新扫码登录真实动作尚未执行（旧 Cookie 账号实测可用）。
+
 - 2027-01-02 00:50：minimax-provider 0.2.31 发布与生产热重载 —— 修复生产 `minimax-oauth` / `MiniMax-M3.1-Flash` 成片 HTTP 400（账号级临时功能限制文案）：
   - 根因判据：生产监控 400 呈账号级波次（成功账号与 400 账号不重合、多账号数分钟内连续 400 后自行恢复），本机探测复现上游 400「当前功能被限制，请联系客服获取详情」；原分类器按普通 400 不可重试透传，客户端重试轮换无法触发宿主冷却。
   - 修复：`minimax/internal/errclass/upstream.go` 将 HTTP 400 + 该文案归类 `ClassRateLimit` / 429 / Retryable=true；`minimax_test.go` 增加用例；`invalid params (2013)` 仍不可重试。

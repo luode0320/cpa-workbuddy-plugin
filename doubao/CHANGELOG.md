@@ -35,7 +35,12 @@
 - 本地 `CGO_ENABLED=1 go test -count=1 ./...`：通过。
 - 本地 `CGO_ENABLED=1 go test -race -count=1 ./...`：通过。
 - 本地 `python3 scripts/cgo-shim-build.py doubao --timeout 900`：`go build ./...`、`go vet ./...` 与 `go test ./...` 全部通过，输出 `all green (doubao)`。
-- 生产版本与真实请求验收记录在发布完成后补充。
+- 代码提交 `ecaba71` 与注册表提交 `02ca1d2` 已推送 `origin/main`；GitHub Actions run `53171503117` 全部作业 `success`，产出 6 平台压缩包与 `checksums.txt`，`scripts/download-release-assets.py 3.0.0 doubao-provider` 输出 `ALL CHECKSUMS OK`。
+- 注册表 `scripts/validate-registry.py` 输出 `OK`，`versions` 保留 `3.0.0`、`2.0.0`、`1.5.8` 等最近 8 个槽位；远端 `registry.json` 与 `doubao-provider_3.0.0_linux_amd64.zip` 均可访问（HTTP 200）。
+- 生产 `POST /v0/management/plugin-store/doubao-provider/install?version=3.0.0&source=source-636fa01121af` 返回 200，`status=installed`、`restart_required=false`、`path=plugins/linux/amd64/doubao-provider-v3.0.0.so`；`/v0/management/plugins` 中 `configured`、`registered`、`enabled`、`effective_enabled` 保持全 `true`，未重启容器。
+- 生产 `/v0/management/plugins/doubao-provider/overview` 返回 `mode=direct`、`version=3.0.0`、账号 10 个全部可用、`models_count=21`；`/accounts` 读取到 10 个旧 `cookie_header` 账号；`POST /models/refresh` 返回 `ok=true`、`refreshed=10`、`models=21`、`errors=[]`。
+- 生产真实请求：`POST /test-active`（`auth_index=doubao-58ecea3943b0fbe4`、`model=doubao/auto`）`ok=true`；`/v1/models` 暴露 21 个 `doubao/` 模型；`/v1/chat/completions` 非流式 `doubao/auto` 返回 200 与「1+1等于2。」；流式 `doubao/deepseek-v4.1-flash` 返回 200、`text/event-stream`，14 行 SSE 后以 `[DONE]` 结束；请求后账号状态仍为 10 个全部可用。
+- 证据缺口：生产宿主日志文件功能关闭且 SSH 不可用，无法读取 `hot reloaded` 日志行与落盘 `.so` 的 `sha256`；以安装响应、`path` 更新、运行态版本与真实请求结果作为生效证据。
 
 ## 2.0.0 (2027-01-02)
 

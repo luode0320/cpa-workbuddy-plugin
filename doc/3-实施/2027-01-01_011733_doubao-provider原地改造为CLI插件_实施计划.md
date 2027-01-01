@@ -6,7 +6,7 @@ source_ids: [SRC-doubao-cli-20270101]
 status: confirmed
 version: 3.0
 current_slice: CYCLE-06
-updated_at: 2027-01-03 09:30
+updated_at: 2027-01-03 12:30
 template_version: 4
 complexity: 6 周期 29 任务 27 生产文件（含 6 新增） 22 测试条目
 baseline_commit: 08d751be6486e4ac49e95574e9f4d6413283292f
@@ -75,7 +75,7 @@ appendix_policy: preserve_existing_or_one_terminal_appendix
 | TASK-26 | 实现插件内登录会话、2046 二次验证与账号回写 | 重写 `doubao/login.go` | 已完成 | AC-23、AC-26 |
 | TASK-27 | 迁移管理面、配置项与面板 | 修改 `doubao/management.go`、`doubao/main.go`、`doubao/panel.html`；删除九个命令行源文件与对应旧测试 | 已完成 | AC-26、AC-27 |
 | TASK-28 | 重写直连测试并执行构建、静态检查、格式与污染门禁 | `doubao/*_test.go` 与仓库门禁脚本 | 已完成 | AC-27 |
-| TASK-29 | 发布 `3.0.0` 到生产并完成热加载、真实请求与回滚验收 | `doubao/VERSION`、`doubao/main.go`、`registry.json`、发布资产 | 待执行 | AC-28 |
+| TASK-29 | 发布 `3.0.0` 到生产并完成热加载、真实请求与回滚验收 | `doubao/VERSION`、`doubao/main.go`、`registry.json`、发布资产 | 已完成 | AC-28 |
 
 **CYCLE-06 验收条件与验证方式**
 
@@ -100,6 +100,17 @@ appendix_policy: preserve_existing_or_one_terminal_appendix
 
 回滚路径：生产 `plugin-store install` 安装 `3.0.0` 后若真实请求连续失败，重新安装 `2.0.0` 槽位并验证版本回退；不删除 `2.0.0` 与 `1.5.8` 的注册表记录与资产。停止条件：生产热加载无该插件加载记录且无其它可用证据时不继续重试；需要重启生产容器时停止并等待用户明确确认；新版本发布后若账号 Cookie 全部失效且无法完成扫码登录，停止继续变更并回报状态。
 
+**2027-01-03 发布与生产验收记录**
+
+- 代码与注册表提交：代码提交 `ecaba71`（`doubao/` 直连改造与文档），注册表提交 `02ca1d2`（`registry.json` 指向 `3.0.0` 六平台资产并更新描述与标签），均已推送 `origin/main`。
+- CI 与资产：GitHub Actions run `53171503117` 完成且 `success`（29 个作业全部成功），产出 6 平台压缩包与 `checksums.txt`；`scripts/download-release-assets.py 3.0.0 doubao-provider` 下载 7 个资产并输出 `ALL CHECKSUMS OK`。
+- 注册表：`scripts/publish-assets.py doubao-provider 3.0.0` 写入 6 平台 `sha256` 与 `size`；由于脚本按字符串排序截断会挤掉 `2.0.0` 槽位，已手动补回并保留 `versions` 为 `3.0.0`、`2.0.0`、`1.1.1`、`1.1.2`、`1.2.0`、`1.2.1`、`1.3.0`、`1.5.8`；`scripts/validate-registry.py` 输出 `OK`；远端 `main` 分支 `registry.json` 返回 200 且 `version=3.0.0`、含 `2.0.0` 槽位，`doubao-provider_3.0.0_linux_amd64.zip` 的 HEAD 返回 200。
+- 生产安装：`POST /v0/management/plugin-store/doubao-provider/install?version=3.0.0&source=source-636fa01121af` 返回 200，`status=installed`、`restart_required=false`、`path=plugins/linux/amd64/doubao-provider-v3.0.0.so`；`/v0/management/plugins` 中 `configured`、`registered`、`enabled`、`effective_enabled` 保持全 `true`，与安装前启用态快照一致；未重启生产容器。
+- 生产运行态：`/v0/management/plugins/doubao-provider/overview` 返回 `mode=direct`、`version=3.0.0`、账号总数 10 且可用 10、`models_count=21`；`/accounts` 列出 10 个旧 `cookie_header` 账号；`/config` 显示 `store` 已指向 `3.0.0` 资产描述。
+- 模型目录刷新：`POST /v0/management/plugins/doubao-provider/models/refresh` 返回 200，`ok=true`、`refreshed=10`、`models=21`、`errors=[]`，证明直连 `brief_list` 真实上游调用成功。
+- 真实推理：`POST /test-active`（`auth_index=doubao-58ecea3943b0fbe4`、`model=doubao/auto`）返回 200 且 `ok=true`；`/v1/models` 暴露 21 个 `doubao/` 模型；`/v1/chat/completions` 非流式 `doubao/auto` 返回 200，正文回答 1+1 等于 2，`prompt_tokens=12`、`completion_tokens=4`；流式 `doubao/deepseek-v4.1-flash` 返回 200 与 `text/event-stream`，14 行 SSE 后以 `[DONE]` 结束，正文为「我是豆包，由字节跳动基于 Seed 大模型基座独立研发的 AI 助手，可以帮你答疑、创作、分析和处理各类信息。」；两轮请求后 `overview` 仍为 10 个账号全部可用。
+- 证据缺口：本环境无宿主机 SSH 与容器文件读取通道，`/v0/management/logs` 因 `logging to file disabled` 不可用，无法直接读取 `docker logs` 中的 `hot reloaded` 行与落盘 `.so` 的 `sha256`；以 install 响应、`path` 切换、运行态 `version=3.0.0` 与 `mode=direct`、`brief_list` 刷新成功及真实非流式与流式请求结果作为生效证据。
+
 ## 2. 基本信息
 
 | 项 | 内容 |
@@ -113,7 +124,7 @@ appendix_policy: preserve_existing_or_one_terminal_appendix
 | 注册信息 | `registry.json:1351` 条目 `id` 为 `doubao-provider`；当前发布资产指向 `doubao-provider-v1.5.8` 的六个平台压缩包 |
 | 本轮范围 | 第一阶段环境与旧号闸门、第二阶段最小文本插件、第三阶段并发与失败语义、第四阶段会话复用通道与工具桥、第五阶段面板迁移删旧码与 `2.0.0` 发布 |
 | 非范围 | 视频生成、图片输入、配额查询、签到、旧网页 Cookie 续期与导入导出、独立插件标识、随插件分发的官方二进制、生产容器重启（非必要不执行） |
-| 当前优先闭环 | CYCLE-06 的 TASK-29，完成 `3.0.0` 发布、生产热加载与真实请求验收 |
+| 当前优先闭环 | CYCLE-06 已全部收口（TASK-22 至 TASK-29 完成），`3.0.0` 已发布并完成生产热加载与真实请求验收；后续只需保持运行观测与按需回滚 |
 | 关键假设 | 官方命令行程序可在生产容器运行并被插件启动；旧账号可通过导入或同账号重新扫码获得命令行登录态；多账号可用独立数据目录隔离 |
 | 假设登记 | FEAS-N/A + 原因：改造方向已由用户裁定且可行性资料已取证，没有会改变方向的方向级假设；证据：§1 的用户裁定与来源文档的包元数据、能力清单结论。所有待实测事实按 GAP-C0 系列登记，见 §6.1 与 §9.3 |
 | 开放项登记 | unresolved_decisions：无。原因：插件身份、版本号、旧能力下线、旧号保留策略均已锁定；CYCLE-01 待核实事实以 GAP-C0 系列登记并附核实命令与判定标准，不需要外部裁决 |
@@ -807,7 +818,7 @@ GAP-C0 当前状态（2027-01-01 18:26）：GAP-C0-01 至 GAP-C0-06 全部取得
 | 风险与回滚 | 通过 | 风险、回滚、失败识别与停止规则齐全，旧版本与旧账号快照保留可回退 |
 | 图形与图片决策 | 通过 | 三张 Mermaid 图均带图形目的与关联 ID；图片决策为明确声明 |
 | 外部引用与复用 | 通过 | EXT-001 至 EXT-008 登记地址、时点、许可、可达性与只读边界；复用资产与反 demo 结论已写 |
-| 直连架构调整复审 | 通过 | 直连方案在保留历史计划的前提下以 §1.1 追加记录，CYCLE-06 的 TASK-22 至 TASK-28 已完成，TASK-29 发布与验收待执行；风险、回滚与停止条件已登记 |
+| 直连架构调整复审 | 通过 | 直连方案在保留历史计划的前提下以 §1.1 追加记录，CYCLE-06 的 TASK-22 至 TASK-29 已完成；风险、回滚与停止条件已登记，`3.0.0` 已完成发布、生产热加载与真实请求验收 |
 | 计划门禁自检 | 通过 | 收口实跑：`check_plan_readiness.py --explain` 输出 `PLAN READINESS: READY (tier=full)` 退出码 0；`validate_engineering_docs.py --profile implementation_overview` 输出 `valid=true`、`status=PASS`、错误与告警均为空、退出码 0；`check_punctuation.py --lang zh` 输出 `punctuation: ok` 退出码 0 |
 
 门禁复核记录：本计划文档在收口时依次运行 `check_plan_readiness.py --explain`（READY，退出码 0）、`validate_engineering_docs.py --profile implementation_overview`（有效且 PASS，退出码 0）、`check_punctuation.py --lang zh`（`punctuation: ok`，退出码 0）。文档质量校验的标题基线检查要求已跟踪文档保留 `HEAD` 标题，本文按正式实施总览补齐必需章节后，经用户授权对本文档单独提交一次刷新基线，随后三项门禁全部通过；该提交未推送，未改动其它文件。

@@ -62,14 +62,20 @@
 
 ## 当前状态
 
-- 目标：定位并修复生产 `minimax-oauth` / `minimax/MiniMax-M3.1-Flash` 推理流量成片 HTTP 400，并完成发布与生产验证闭环。
-- 状态：0.2.31 代码、测试、Release、registry 与生产热重载部署均已上线；生产 `minimax-provider` 在线版本 `0.2.31`（`path=plugins/linux/amd64/minimax-provider-v0.2.31.so`、`/v0/management/plugins/minimax-provider/accounts` 返回 `version=0.2.31`、`installed_version=0.2.31`，`configured/registered/enabled/effective_enabled` 保持全 true，install 返回 `restart_required=false`、未重启容器）。
-- 修复：`minimax/internal/errclass/upstream.go` 的 `UpstreamStatusError` 将 HTTP 400「当前功能被限制」文案归类为 `ClassRateLimit` / `StatusCode=429` / `Retryable=true`，由宿主冷却受限账号并换号重试；`invalid params (2013)` 等真实 400 保持不可重试。
-- 生产验证：热重载后插件 accounts 200、panel 200、installed_version=0.2.31；本环境无宿主机 SSH/docker logs 通道（172.81.101.229:18998 连接被关闭、`/v0/management/logs` 返回 `logging to file disabled`），无法直接取 `hot reloaded` 日志与落盘 `.so` sha256，以运行中版本接口 + path 更新 + 启用态快照一致为证据；流量侧持续监控观察 400 是否消除。
+- 目标：把 `doubao-provider` 从依赖官方命令行子进程的 `2.0.0` 改为插件内 Passport 扫码登录直连豆包 CLI 账号接口的 `3.0.0`，完成发布、生产热加载与真实请求验收。
+- 状态：`3.0.0` 已完成代码、测试、Release 资产、registry 与生产热重载部署；生产 `doubao-provider` 在线路径 `plugins/linux/amd64/doubao-provider-v3.0.0.so`，`configured`、`registered`、`enabled`、`effective_enabled` 全 `true`，`restart_required=false`，未重启容器。
+- 生产验证：`/v0/management/plugins/doubao-provider/overview` 返回 `mode=direct`、`version=3.0.0`、账号 10 个全部可用、`models_count=21`；`POST /models/refresh` 真实调用返回 `ok=true`、`refreshed=10`、`errors=[]`；`/test-active` 返回 `ok=true`；`/v1/models` 暴露 21 个 `doubao/` 模型；`/v1/chat/completions` 非流式与流式均返回 200 且正文正常。
+- 回滚槽位：`registry.json` 的 `versions` 保留 `3.0.0`、`2.0.0`、`1.1.1`、`1.1.2`、`1.2.0`、`1.2.1`、`1.3.0`、`1.5.8`，旧账号文件字段保留兼容。
+- 证据缺口：生产日志文件功能关闭且宿主机 SSH 不可用，无法读取 `docker logs` 的 `hot reloaded` 行与落盘 `.so` 的 `sha256`。
 - 非范围：CLIProxyAPI 宿主本体；其它插件。
 
 ## 已完成
 
+- 2027-01-03：doubao-provider `3.0.0` 直连改造与发布闭环：
+  - 代码：新增 `doubao/direct_auth.go`、`doubao/direct_api.go`、`doubao/direct_exec.go`、`doubao/direct_error.go`，重写 `authfile.go`、`models.go`、`login.go`、`executor.go`、`executor_stream.go`、`main.go`、`management.go`、`panel.html` 与直连测试，删除旧命令行源文件与测试；代码提交 `ecaba71`。
+  - 验证：`CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./...`、`cgo-shim-build.py doubao` 全绿；`gofmt -l` 无输出；编码扫描 41 文件无问题；`CODE RULES GATE`、`POLLUTION` 均 PASS；计划文档与 6-review 文档三门禁通过。
+  - 发布：CI run `53171503117` success（29 作业），6 平台 zip + checksums，下载校验 `ALL CHECKSUMS OK`；registry 提交 `02ca1d2`，`validate-registry.py` OK，远端 raw 与资产 URL 均 200。
+  - 生产：`plugin-store install` 返回 `installed`、`restart_required=false`、落盘 `doubao-provider-v3.0.0.so`；overview `direct`/`3.0.0`/10 账号可用/21 模型；模型刷新与 test-active 成功；非流式与流式真实请求 HTTP 200；未重启容器。
 - 2027-01-02：minimax-provider 0.2.31 —— 生产 `minimax-oauth` / `MiniMax-M3.1-Flash` 成片 HTTP 400 修复与发布闭环：
   - 根因判据：生产监控显示 400 呈账号级波次（15:52–15:56 成功账号 7 个与 400 账号 22 个不重合；16:14–16:17 又有 16 个不同账号连续 400 后恢复）；本机探测复现上游 HTTP 400 `当前功能被限制，请联系客服获取详情`，按普通 400 不可重试透传会让客户端反复重试、无法触发宿主冷却。
   - 代码改动（2 文件 +12 行）：`minimax/internal/errclass/upstream.go` 识别「当前功能被限制」并映射 `ClassRateLimit`/429/`Retryable=true`；`minimax/internal/errclass/minimax_test.go` 增加该场景用例。
@@ -89,25 +95,22 @@
 
 ## 待办
 
-- 无（用户要求的移除截断逻辑已上线并完成验证）。
+- 无必需待办；后续按线上请求观测 `3.0.0` 稳定性与需要时按回滚路径退回 `2.0.0`。
 
 ## 阻断
 
-- 管理面日志文件功能关闭，无法在本机取 `docker logs | grep "hot reloaded"` 证据；以安装响应、生产版本/路径/配置字段复核与真实 `/v1` 请求行为作为生效证据。
-- 主机 SSH 不可用，本机无法读取容器内 `.so` sha256 或 RestartCount；生产管理面与 8317 端口可达。
-- 本次 `darwin/arm64` runner 被取消，Release 暂无该平台资产（registry 不保留该槽位）；其余 5 平台已产出并校验。
-- 移除截断后超过上游上限的超长请求会返回 `400 invalid_request_error`（上游 U002），不再静默裁剪历史。
+- 管理面日志文件功能关闭且宿主机 SSH 不可用，无法在本机取 `docker logs | grep "hot reloaded"` 证据与落盘 `.so` sha256；以安装响应、`path` 切换、运行态 `version` 与真实 `/v1` 请求结果作为生效证据。
+- 本机无法访问豆包域名，扫码登录新链路仅在本进程假 passport 服务完成协议测试；生产旧账号 Cookie 实测可用，尚无真实扫码登录动作验收。
 
 ## 验证
 
-- 构建与静态检查：`python3 scripts/cgo-shim-build.py traework` 输出 `OK: go build ./...`、`OK: go vet ./...`、`OK: go test ./...`（85.333s），all green。
-- 生产部署核对：`/v0/management/plugin-store` 显示 `installed_version=1.0.12`、`path=plugins/linux/amd64/traework-provider-v1.0.12.so`；`/v0/management/plugins` 启用态全 true。
-- 生产真实 `/v1/chat/completions`：短请求 200；带早期暗号的长历史请求 200 且正确召回；短流式 200 完成；长换行超限请求返回请求级 400（无账号冷却），随后短请求恢复 200。
-- 账号池状态：29 个 traework 账号均为 active。
+- 本地：`CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./...`、`python3 scripts/cgo-shim-build.py doubao --timeout 900` 全绿；`gofmt -l doubao/*.go` 无输出；`CODE RULES GATE` 与 `POLLUTION` PASS。
+- 发布：CI run `53171503117` success；6 平台资产 `ALL CHECKSUMS OK`；`validate-registry.py` OK；远端 raw registry 与 linux zip 均 200。
+- 生产：`plugin-store install` 返回 `installed` / `restart_required=false` / `path=plugins/linux/amd64/doubao-provider-v3.0.0.so`；overview `mode=direct`、`version=3.0.0`、10 账号可用、21 模型；`/models/refresh` 返回 `refreshed=10`、`errors=[]`；`/test-active` `ok=true`；`/v1/models` 21 个 `doubao/` 模型；非流式与流式 `/v1/chat/completions` 均 200。
 
 ## 交接点
 
-- 本轮提交（均已推送 `origin/main`）：`4b6346c`（移除上下文裁剪与 transcript 截断、版本 1.0.12）、`de86b8d`（registry 1.0.12 指向 Release 资产）。
-- 发布链路：Release `traework-provider-v1.0.12`（id 505635994，5 平台资产 + checksums）、官方 CI run `53005159379`、生产 install 返回 `restart_required=false`。
-- 未完成/受限项：官方 CI 的 `darwin/arm64` runner 被取消（allow_partial 发布），Release 无该平台资产；生产 `docker logs` 因日志文件关闭且 SSH 不可用无法直接取证。
-- 本轮未执行容器重启，只走 plugin-store install 热重载路径。
+- 本轮提交（均已推送 `origin/main`）：`ecaba71`（doubao 直连改造与文档、版本 3.0.0）、`02ca1d2`（registry 指向 3.0.0 Release 资产并保留 2.0.0 槽位）。
+- 发布链路：GitHub Actions run `53171503117`（6 平台资产 + checksums）；生产 `plugin-store install` 已热加载 `3.0.0`，未重启容器。
+- 未完成/受限项：`hot reloaded` 日志行与落盘 `.so` sha256 因 SSH 不可用无法取证；新扫码登录真实动作未执行；文档更新待本轮收口提交。
+- 回滚方式：需要时 `POST /v0/management/plugin-store/doubao-provider/install?version=2.0.0&source=source-636fa01121af`，槽位与旧账号字段均保留。
