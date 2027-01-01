@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.32 (2027-01-02)
+
+### Fix - 流收尾先关下游流，消除经中转层时已完成请求被宿主误记为 499
+
+- 触发来源：持续监控生产 `minimax-oauth` / `minimax/MiniMax-M3.1-Flash` 的 499 失败；用户明确反馈「我们从来没有主动断开过」。经 `api.luode.vip`（New-API）实测 12 条短探针客户端全部收到完整 `response.completed` 并正常 EOF，但 CPA 用量统计仍把其中 3 条记为 499；直连 `cpa.luode.vip` 的同形态探针全部为成功。
+- 缺陷根因：插件流收尾先关上游 HTTP 流再关下游流；中转层收到终结事件后立即断开下游连接，宿主适配器在看到下游流关闭前先收到请求上下文取消，于是把已完成的流按 `context.Canceled`（499）记账。适配器消费终结 chunk 时已记录 usage，故 499 记录常带正常 token 数。
+- 修复：`pumpStreamContext` 的 `closeStreams` 改为先 `StreamCloseDownstream` 再 `StreamClose(upstreamID)`，缩短下游流结束到宿主适配器结算之间的窗口，消除取消先到导致的误记 499。
+- 测试：`TestExecuteStreamHappyPathClaudeSource` 增加收尾调用顺序断言（下游关必须先于上游关）；旧顺序下该断言失败，修复后通过。
+- 验证：`go build ./...`、`go vet ./...`、`go test ./... -count=1`、`go test -race ./... -count=1`、`python3 scripts/cgo-shim-build.py minimax`、STYLE 6-review、HEADER/HARDCODE/POLLUTION 全通过。
+- 涉及文件：`minimax/internal/plugin/executor.go`、`minimax/internal/plugin/executor_test.go`、`minimax/VERSION`、`minimax/CHANGELOG.md`。
+
 ## 0.2.31 (2027-01-02)
 
 ### Fix - 上游账号级 400「当前功能被限制」按可重试 429 交给宿主冷却换号

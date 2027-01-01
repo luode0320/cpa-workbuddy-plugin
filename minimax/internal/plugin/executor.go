@@ -642,8 +642,11 @@ func (m *Manager) pumpStreamContext(ctx context.Context, downID, upstreamID, out
 	var closeOnce sync.Once
 	closeStreams := func(downErrMsg string) {
 		closeOnce.Do(func() {
-			_ = m.bridge.StreamClose(upstreamID)
+			// 先关下游流：宿主适配器看到流通道关闭就结算用量；若先关上游 HTTP 流，
+			// 中转层收到终结事件后会立刻断开下游连接，宿主可能在流关闭前取消请求
+			// 上下文，把已完成请求误记为 499。
 			_ = m.bridge.StreamCloseDownstream(downID, downErrMsg)
+			_ = m.bridge.StreamClose(upstreamID)
 		})
 	}
 	defer closeStreams("")

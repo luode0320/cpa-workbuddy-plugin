@@ -575,6 +575,18 @@ func TestExecuteStreamHappyPathClaudeSource(t *testing.T) {
 	if strings.Contains(string(downCloses[0].payload), `"error"`) {
 		t.Fatalf("clean close must not carry error: %s", downCloses[0].payload)
 	}
+	upIdx, downIdx := -1, -1
+	for i, c := range f.recorded() {
+		if c.method == pluginabi.MethodHostHTTPStreamClose && upIdx < 0 {
+			upIdx = i
+		}
+		if c.method == pluginabi.MethodHostStreamClose && downIdx < 0 {
+			downIdx = i
+		}
+	}
+	if downIdx < 0 || upIdx < 0 || downIdx > upIdx {
+		t.Fatalf("downstream close (index %d) must precede upstream close (index %d)", downIdx, upIdx)
+	}
 }
 
 func TestExecuteStreamEOFWithoutTerminalFails(t *testing.T) {
