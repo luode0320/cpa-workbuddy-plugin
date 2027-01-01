@@ -62,8 +62,9 @@
 
 ## 当前状态
 
-- 目标：按用户要求移除 TraeWork 请求侧全部上下文裁剪/截断逻辑，恢复完整历史透传并发布到生产。
-- 状态：v1.0.12 代码、测试、Release、registry 与生产热重载部署均已闭环；生产 `traework-provider` 运行 `1.0.12`（`plugins/linux/amd64/traework-provider-v1.0.12.so`，`installed_version=1.0.12`、`update_available=false`、`enabled=true`、`effective_enabled=true`）。
+- 目标：修复 229 生产 `traework-provider` 长上下文大面积 403 U002 报错，并完成发布与生产验证闭环。
+- 状态：v1.0.16 代码、测试、Release、registry 与生产热重载部署均已闭环；生产 `traework-provider` 运行 `1.0.16`（`path=plugins/linux/amd64/traework-provider-v1.0.16.so`、`metadata.version=1.0.16`、`installed_version=1.0.16`、`registered=true`、`enabled=true`、`effective_enabled=true`），宿主 `request-scoped-errors.traework-provider` 保持 400 `invalid_request` → `stop`。
+- 生产 229 验证（2027-01-01）：短请求 200；135k 英文暗号请求 200 且回答「紫色凤凰」；46k 中文暗号请求 200「翡翠鲸鱼」；250k 英文暗号请求 200「琥珀麒麟」；135k 流式请求 200（221 行）「青玉蝴蝶」；29 个 traework 账号全程 0 冷却。
 - 非范围：CLIProxyAPI 宿主本体；其它插件。
 
 ## 已完成
