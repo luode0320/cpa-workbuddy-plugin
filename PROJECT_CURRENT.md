@@ -10,6 +10,7 @@
 ## 项目概况
 
 <!-- 2026-12-14 主线取证续：HTTP 499 通道锁定，Goal 保持 active
+- 【2027-01-02 更正】上段「倾向 499 为客户端/用户主动中断」的定性已被证伪：经 api.luode.vip（New-API）的探针客户端全部正常收到 `response.completed`，但旧宿主 a372e61 在 New-API 提前关闭上游连接时把已交付终结 chunk 的请求误记为 499；直连 cpa.luode.vip 全部成功。根因与证据见 `## 当前状态` 与 `doc/4-bugs/` 499 记录。
 - 会话突然断开主线（权威 Goal tg_mjnhx280izmxlph6ov）本轮取得新证据：tracker 24h minimax-oauth 14017 条中 499=125（客户端主动断连），全部原生流量、15+ 会话、54 条 output=0，集中 12-13 05/17/18 时；CPA 侧对 499 不记任何 error/warn，用户会话 ID mvs_b02f8849b7ff4d48b8a1096d588dbda5 在 CPA 日志查不到——直接解释「日志无报错但突然停止」。
 - 静态核对 0.2.28 双修复完整（wire_profile send/open 全覆盖、terminalSeen 截断判定全覆盖），「截断被当成功」「HTTP/2 漏隔离」两条协议假设在当前代码路径证伪；修复后形态由 connection reset 变为 host.http.do_stream timed out（12-14 仍有 64 条 upstream execution failed）。
 - 定性：499 为最可能通道，但触发源（客户端超时/用户中断 vs 上游劣化传导）无法从 CPA 单侧区分，因果未闭环；需客户端 pi-turn-runner/nginx 日志对齐。已追加到 doc/4-bugs/2026-12-13_231500_...md §8。
@@ -62,13 +63,23 @@
 
 ## 当前状态
 
-- 目标：按用户要求从项目移除 `doubao-provider` 插件，不再维护豆包插件。
-- 状态：已删除仓库内 `doubao/` 源码与测试、`test/doubao/`、`assets/icons/Doubao.png`、`registry.json` 中的 `doubao-provider` 条目（插件 21→20）、`.github/workflows/build.yml` 中全部接入点、`doc/` 下 118 份 doubao/豆包专属历史文档，以及本地 `release-assets/doubao-provider-*` 缓存；生产端已停用插件（`enabled=false`、`registered=false`、`effective_enabled=false`），未调用 DELETE、未删除落盘 `.so` 与账号文件、未重启容器。
-- 校验：`python3 scripts/validate-registry.py` 输出 `OK registry.json: 20 plugin(s), schema_version=2`；`registry.json` 与 `.github/workflows/build.yml` 语法校验通过；仓库内无 `doubao` 活动接入点残留。
+- 目标：持续监控生产 `minimax-oauth` / `minimax/MiniMax-M3.1-Flash` 的失败流量并解决 499 失败；当前焦点是旧宿主 adapter 的 499 记账误判。
+- 生产插件：`minimax-provider` 已上线 `0.2.32`（close 顺序改为先关下游流再关上游流，带测试断言），启用态 `configured/registered/enabled/effective_enabled` 全 true，未重启容器，`logging-to-file=false`。
+- 生产宿主：实际运行 commit `a372e61d5de4bdd3286956a8019e2e319633f5cb`（`X-Cpa-Build-Date=2026-11-27T13:47:56Z`），早于上游 `terminalDelivered` 修复；仓库 go.mod 的 v8.0.32 不能当作生产版本。
+- 499 根因（已验证）：旧宿主 `internal/pluginhost/adapters_executors.go` 的 `observeAndTranslateExecutorStream` 在 `ctx.Err()!=nil` 时无条件 `PublishFailure(ctx, ctx.Err())`（`context.Canceled` → 499）；经 New-API（api.luode.vip）转发时，New-API 收到 `response.completed` 后立刻关闭到 CPA 的上游连接，CPA handler 取消 attemptCtx，触发旧逻辑误记失败；客户端实际已收到完整 200 + `response.completed`。
+- 误判证据：经 api.luode.vip 的 12 条探针客户端 12/12 正常 completed，CPA 同期 12 条记录中 5 条 499；直连 cpa.luode.vip 同形态探针（包括读到 completed 即关闭）全部成功、0 个 499；0.2.32 前后同形态 api 探针均出现 25%–40% 随机 499，说明 0.2.32 不足以消除。
+- 现状（2027-01-02 03:50 CST 只读查询最近 2 小时）：minimax/MiniMax-M3.1-Flash 500 条中成功 317、失败 429=111、失败 499=69，499 误记仍在发生。
+- 修复层面：上游 CLIProxyAPI v8.1.20+（v8.1.44/v8.2.0/main 已确认）在 `adapters_executors.go` / `handlers_stream.go` 引入 `terminalDelivered`、`ObservePluginExecutorTerminalChunk`、`SupportStreamDelivery`，终结 chunk 已交付后的取消改为按成功记账；生产 `a372e61` 不含该修复。需要升级生产 CPA 宿主或等价补丁，本仓库（仅插件）无法修改宿主二进制。
 - 非范围：CLIProxyAPI 宿主本体；其他插件；GitHub 历史 Release/tag 与生产落盘文件清理。
 
 ## 已完成
 
+- 2027-01-02：minimax-provider 0.2.32 发布与 499 根因取证：
+  - 代码改动（0.2.32）：`minimax/internal/plugin/executor.go` 的 `closeStreams` 改为先 `StreamCloseDownstream` 再 `StreamClose(upstream)`，附中文原因注释；`minimax/internal/plugin/executor_test.go` 在 `TestExecuteStreamHappyPathClaudeSource` 末尾增加 close 顺序断言（旧代码失败、新代码通过）；`minimax/VERSION=0.2.32`、`minimax/CHANGELOG.md` 更新。
+  - 门禁与发布：`go build/vet/test/race`、`scripts/cgo-shim-build.py minimax`、`gofmt`、STYLE `6-review`、HEADER/HARDCODE/POLLUTION/CODE RULES GATE 均通过；代码提交 `3019798` → CI run `53187871732` success（6 平台 + Release job）→ Release `minimax-provider-v0.2.32` 7 资产、下载校验 `ALL CHECKSUMS OK` → `publish-assets.py minimax-provider 0.2.32` → registry 提交 `a94f7f7` → 远端 raw 6 平台 size+sha 全通过。
+  - 生产部署：`POST /v0/management/plugin-store/minimax-provider/install?version=0.2.32&source=source-636fa01121af`（首次因 raw CDN 缓存 502，等待 15s 重试）返回 200 `installed`、`restart_required=false`、path `plugins/linux/amd64/minimax-provider-v0.2.32.so`；等待 40s 后 `/v0/management/plugins` 启用态与 install 前快照逐字段一致（全 true），accounts 返回 `version=0.2.32`，panel 200；`logging-to-file` 恢复 false；未重启容器。
+  - 499 取证：生产宿主按响应头确认为 `a372e61`（不是 go.mod v8.0.32）；其 `adapters_executors.go` 的 `publishResult` 在 `ctx.Err()!=nil` 时 `PublishFailure`；`conductor_stream.go` 的 attemptCtx 被 handler 在下游上游连接关闭时取消；上游 v8.1.20+ 已以 `terminalDelivered` / `ObservePluginExecutorTerminalChunk` / `SupportStreamDelivery` 修复该误判。
+  - 行为验证：经 api.luode.vip 的 12 条短探针客户端 12/12 收到 200 + `response.completed`，CPA 同期 12 条记录出现 5 条 499（lat 1.5–1.8s），证明 0.2.32 的 close 顺序调整不足以消除；直连 cpa.luode.vip 探针全部成功。
 - 2027-01-03：按用户要求移除 `doubao-provider` 插件：
   - 仓库删除：`doubao/` 源码与测试目录、`test/doubao/`、`assets/icons/Doubao.png`、`registry.json` 中 `doubao-provider` 条目（21→20）、`.github/workflows/build.yml` 的标签触发、dispatch 选项、测试矩阵、PLUGINS 映射、Release 条件与 tag 解析、DISPLAY 映射、头部注释和仅针对 doubao 的 race 步骤、118 份 `doc/**/*doubao*|*豆包*` 专属文档、本地 `release-assets/doubao-provider-*` 缓存。
   - 校验：`python3 scripts/validate-registry.py` 输出 `OK registry.json: 20 plugin(s), schema_version=2`；`.github/workflows/build.yml` YAML 可解析；`grep -rn -i doubao .github/workflows/build.yml registry.json` 无命中；预提交门禁通过。
@@ -104,19 +115,28 @@
 
 ## 待办
 
-- 无必需待办；`doubao-provider` 已移除，其他插件不受影响。
+- 解决 499 需升级生产 CLIProxyAPI 宿主到包含 `terminalDelivered` 修复的版本（v8.1.20+，建议最新稳定版），或由用户提供宿主升级/操作通道（SSH 或控制台）。升级可能涉及容器重启，需用户明确确认后再执行。
+- 宿主升级后复测：经 api.luode.vip 同形态探针，确认客户端正常完成且 CPA 不再记 499；同时只读复核 minimax/MiniMax-M3.1-Flash 的 499 占比是否归零。
+- `doubao-provider` 已移除，其他插件不受影响。
 
 ## 阻断
 
-- 无；生产 `doubao-provider` 的落盘 `.so` 与历史 Release 保留未清理，彻底清除需另行确认。
+- 生产宿主机 SSH 不可达（`172.81.101.229` / `45.207.222.65` 的 22/18998 均 `kex_exchange_identification: Connection closed` 或超时），本环境无法读取 `docker logs`、落盘 `.so` sha256，也无法升级/重启生产容器。
+- 当前仓库只包含插件，无法修改生产宿主二进制；生产 commit `a372e61` 早于上游修复，宿主机升级或等价补丁需用户侧决定/操作。
+- 生产 `doubao-provider` 的落盘 `.so` 与历史 Release 保留未清理，彻底清除需另行确认。
 
 ## 验证
 
-- 仓库清理：`python3 scripts/validate-registry.py` 输出 `OK registry.json: 20 plugin(s), schema_version=2`；`.github/workflows/build.yml` YAML 解析通过；`.github/workflows/build.yml` 与 `registry.json` 内无 `doubao` 命中；118 份 `doc/**/*doubao*|*豆包*` 专属文档与 `doubao/` 源码目录已移入回收站；`git diff` 无残留活动接入点。
-- 生产停用：`PUT /v0/management/plugins/doubao-provider/config` 返回 `{"status":"ok"}`，回读 `enabled=false`；`/v0/management/plugins` 返回 `configured=true`、`registered=false`、`enabled=false`、`effective_enabled=false`；未重启容器。
+- 0.2.32 本地与发布：`go test`/`go test -race`/`cgo-shim-build.py minimax` 通过；STYLE `6-review` PASS；Release 7 资产校验通过；registry 远端 raw 6 平台核对通过。
+- 0.2.32 生产：`plugin-store install` 200、`restart_required=false`；启用态与 pre snapshot 一致；accounts 返回 `version=0.2.32`；panel 200；`logging-to-file=false` 已回读确认。
+- 499 误判复现：经 api.luode.vip 12 条短探针客户端 12/12 completed，CPA 记 5 条 499；直连 cpa.luode.vip 同形态探针 0 条 499。
+- 最近 2 小时只读统计（2027-01-02 03:50 CST）：minimax/MiniMax-M3.1-Flash 500 条中成功 317、429=111、499=69、其余 3。
+- 仓库清理检查：`python3 scripts/validate-registry.py` 输出 `OK registry.json: 20 plugin(s), schema_version=2`。
 
 ## 交接点
 
-- 本轮提交：移除 `doubao-provider` 插件（源码、测试、图标、注册表条目、CI 接入点、专属文档与项目状态更新），见当前 `HEAD`。
-- 生产状态：`doubao-provider` 已停用但插件文件与账号文件保留；如需彻底清理落盘 `plugins/linux/amd64/doubao-provider-v3.0.1.so` 与 10 个 `doubao-*.json` 账号文件，请明确确认后再处理。
-- 删除详情：118 份专属文档与 doubao 源码已通过 `/root/.minimax/bin/mavis-trash` 移入回收站，必要时可从回收站恢复；Git 历史与 GitHub 历史 Release 未改写。
+- 本轮提交：代码 `3019798`（0.2.32 close 顺序 + 测试断言）、registry `a94f7f7`；当前 HEAD 为此后的文档更新提交（若已提交）。
+- 生产状态：`minimax-provider` 运行 `0.2.32`（启用态全 true）；生产宿主 `a372e61`；未重启容器；`logging-to-file=false`。
+- 499 结论：不是用户主动断连，而是旧宿主 `a372e61` 的 pluginhost adapter 在 `response.completed` 已交付后收到 New-API 提前关闭触发的取消，仍按 `ctx.Err()` 记失败 499 的记账竞态；0.2.32 不足以修复。
+- 下一步门：升级生产 CPA 宿主到 v8.1.20+（或等价补丁），需用户确认/提供操作通道；未升级前 499 仍会继续发生，不应把统计中的 499 解读为用户断开。
+- `doubao-provider` 已停用但插件文件与账号文件保留；删除详情见此前交接（118 份专属文档与源码在回收站，Git 历史未改写）。
