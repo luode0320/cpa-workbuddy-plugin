@@ -1,3 +1,13 @@
+## 1.0.15 (2027-01-01)
+
+### 修复：超过 create_agent_task 768 KiB 请求体上限的会话触发 U002，超限请求去除 variables 重复副本
+
+背景：1.0.14 已下发 Max 会话字段，但生产实测 135k 英文字符请求仍返回 `403 access_rejected [U002]`。对照公开实测（iJetLi/dsh-providers-hub）与本地核算：上游 `create_agent_task` 存在请求体体量闸门（768 KiB），Max 字段不解除该限制；本插件请求中同一 prompt 在 `query`、`user_input.query`、`user_input.messages`、`render_context.variables`（`raw_input`/`input`/`user_input`）重复 6 份，135k 英文序列化后 811,137 字节 > 768 KiB（130k 英文 781,137 字节通过），与生产阈值一致。
+
+- `buildTraeRequestSpec` 在 agent-v3 请求体序列化后超过 `traeAgentV3BodyBudgetBytes`（768 KiB）时，调用 `slimTraeAgentV3Body` 仅清空 `render_context.variables` 中的 `raw_input`/`input`/`user_input` 三份重复 prompt 副本；`query`、`user_input.query`、`user_input.messages` 仍保留完整历史，不截断内容，正常小请求形态零变化。
+- 新增 `TestBuildTraeRequestSpecSlimsOversizedBody`：覆盖小请求不变、135k 英文与 46k 中文超限瘦身后 ≤768 KiB 且完整内容保留、瘦身后仍超限时不截断四类行为。
+- 涉及文件: agent_v3.go / agent_v3_test.go / rawchat.go / rpc.go / CHANGELOG.md / VERSION
+
 ## 1.0.14 (2027-01-01)
 
 ### 修复：Max 模式仅改 model_name 未触发生效，补齐 create_agent_task Max 会话协议字段

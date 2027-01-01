@@ -94,6 +94,114 @@ func TestBuildTraeAgentV3BodyPreservesFullTranscript(t *testing.T) {
 	}
 }
 
+// TestBuildTraeRequestSpecSlimsOversizedBody 验证超过 768 KiB 上限时请求体去除
+// render_context.variables 的重复 prompt 副本，且 query / user_input 仍保留完整历史。
+// [参数] t: 当前测试。
+// [返回] 无。
+// 最近修改时间：2027-01-01；改动原因：新增，锁定超限请求瘦身与正常请求零变化。
+func TestBuildTraeRequestSpecSlimsOversizedBody(t *testing.T) {
+	a := &traeAuth{Token: "tok", UserID: "uid-123", DeviceID: "1234567890123456", MachineID: strings.Repeat("AB", 32)}
+	makePayload := func(text string) map[string]any {
+		return map[string]any{
+			"messages":    []map[string]any{{"role": "user", "content": text}},
+			"model":       "deepseek-v4.1-flash-1214",
+			"config_name": "deepseek-v4.1-flash-1214",
+		}
+	}
+	decodeBody := func(raw []byte) (map[string]any, map[string]any) {
+		var body map[string]any
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatalf("unmarshal body: %v", err)
+		}
+		rc, _ := body["render_context"].(map[string]any)
+		varsStr, _ := rc["variables"].(string)
+		var vars map[string]any
+		if err := json.Unmarshal([]byte(varsStr), &vars); err != nil {
+			t.Fatalf("unmarshal variables: %v", err)
+		}
+		return body, vars
+	}
+
+	// 1. 正常小请求不触发瘦身：variables 三份 prompt 副本保持原样。
+	smallText := "hello small"
+	smallSpec, err := buildTraeRequestSpec(a, makePayload(smallText), "https://unit.test")
+	if err != nil {
+		t.Fatalf("build small spec: %v", err)
+	}
+	if len(smallSpec.Body) > traeAgentV3BodyBudgetBytes {
+		t.Fatalf("small body = %d, want <= %d", len(smallSpec.Body), traeAgentV3BodyBudgetBytes)
+	}
+	_, smallVars := decodeBody(smallSpec.Body)
+	for _, key := range []string{"raw_input", "input", "user_input"} {
+		value, _ := smallVars[key].(string)
+		if !strings.Contains(value, smallText) {
+			t.Fatalf("small variables[%s] = %q, want full prompt containing %q", key, value, smallText)
+		}
+	}
+
+	// 2. 135k 英文本体超过 768 KiB；瘦身后不超过上限，且 query/user_input 仍含完整历史。
+	oldText := "最早暗号：紫色凤凰"
+	bigText := oldText + strings.Repeat("x", 135000)
+	fullRaw, _ := json.Marshal(buildTraeAgentV3Body(makePayload(bigText), a))
+	if len(fullRaw) <= traeAgentV3BodyBudgetBytes {
+		t.Fatalf("full 135k body = %d, want > %d", len(fullRaw), traeAgentV3BodyBudgetBytes)
+	}
+	bigSpec, err := buildTraeRequestSpec(a, makePayload(bigText), "https://unit.test")
+	if err != nil {
+		t.Fatalf("build big spec: %v", err)
+	}
+	if len(bigSpec.Body) > traeAgentV3BodyBudgetBytes {
+		t.Fatalf("slim 135k body = %d, want <= %d", len(bigSpec.Body), traeAgentV3BodyBudgetBytes)
+	}
+	bigBody, bigVars := decodeBody(bigSpec.Body)
+	for _, key := range []string{"raw_input", "input", "user_input"} {
+		if bigVars[key] != "" {
+			t.Fatalf("slim variables[%s] = %v, want empty", key, bigVars[key])
+		}
+	}
+	if bigVars["powered_by"] != "deepseek-v4.1-flash-1214" {
+		t.Fatalf("slim variables lost powered_by: %v", bigVars["powered_by"])
+	}
+	query, _ := bigBody["query"].(string)
+	if !strings.Contains(query, bigText) {
+		t.Fatalf("slim body query lost full prompt")
+	}
+	ui, _ := bigBody["user_input"].(map[string]any)
+	if uiQuery, _ := ui["query"].(string); !strings.Contains(uiQuery, bigText) {
+		t.Fatalf("slim body user_input.query lost full prompt")
+	}
+
+	// 3. 46k 中文本体超过 768 KiB；瘦身后不超过上限且完整内容仍在。
+	zhText := strings.Repeat("中", 46000)
+	zhFullRaw, _ := json.Marshal(buildTraeAgentV3Body(makePayload(zhText), a))
+	if len(zhFullRaw) <= traeAgentV3BodyBudgetBytes {
+		t.Fatalf("full 46k zh body = %d, want > %d", len(zhFullRaw), traeAgentV3BodyBudgetBytes)
+	}
+	zhSpec, err := buildTraeRequestSpec(a, makePayload(zhText), "https://unit.test")
+	if err != nil {
+		t.Fatalf("build zh spec: %v", err)
+	}
+	if len(zhSpec.Body) > traeAgentV3BodyBudgetBytes {
+		t.Fatalf("slim 46k zh body = %d, want <= %d", len(zhSpec.Body), traeAgentV3BodyBudgetBytes)
+	}
+	if !strings.Contains(string(zhSpec.Body), zhText) {
+		t.Fatalf("slim zh body lost full prompt")
+	}
+
+	// 4. 瘦身后仍超限时保留完整内容，不做截断。
+	hugeText := strings.Repeat("y", 300000)
+	hugeSpec, err := buildTraeRequestSpec(a, makePayload(hugeText), "https://unit.test")
+	if err != nil {
+		t.Fatalf("build huge spec: %v", err)
+	}
+	if len(hugeSpec.Body) <= traeAgentV3BodyBudgetBytes {
+		t.Fatalf("huge slim body = %d, want > %d (no truncation)", len(hugeSpec.Body), traeAgentV3BodyBudgetBytes)
+	}
+	if !strings.Contains(string(hugeSpec.Body), hugeText) {
+		t.Fatalf("huge body lost full prompt")
+	}
+}
+
 // TestTraeAgentV3Translator 验证 agent-v3 事件回译为 SOLO 风格 SSE。
 // [参数] t: 当前测试。
 // [返回] 无。

@@ -30,6 +30,10 @@ const (
 	traeAgentV3MinAvailableTools = 16
 	agentV3TranscriptHeader      = "## Conversation Transcript\n\n"
 	agentV3TranscriptSep         = "\n\n"
+	// traeAgentV3BodyBudgetBytes 是 create_agent_task 请求体的实测上限（768 KiB）。
+	// 超过该上限上游返回 HTTP 403 access_rejected [U002]；上限以内保持完整协议形状，
+	// 仅超限请求对 render_context.variables 的重复 prompt 副本去重（不截断历史内容）。
+	traeAgentV3BodyBudgetBytes = 768 * 1024
 )
 
 // traeAgentV3Identity 是一次 agent-v3 请求使用的账号身份。
@@ -529,6 +533,41 @@ func buildTraeAgentV3Body(payload map[string]any, a *traeAuth) map[string]any {
 	}
 	fullTranscript := strings.Join(transcriptParts, agentV3TranscriptSep)
 	return buildBody(fullTranscript)
+}
+
+// slimTraeAgentV3Body 为超限请求移除 render_context.variables 中的重复 prompt 副本。
+// [参数] body：buildTraeAgentV3Body 生成的请求体。
+// [返回] 原地缩减后的请求体；variables 不可解析或缺少目标字段时原样返回。
+// 最近修改时间：2027-01-01；改动原因：新增，超 768 KiB 时消除 raw_input/input/user_input 三份重复副本以保留完整历史。
+func slimTraeAgentV3Body(body map[string]any) map[string]any {
+	rc, ok := body["render_context"].(map[string]any)
+	if !ok {
+		return body
+	}
+	varsStr, ok := rc["variables"].(string)
+	if !ok || varsStr == "" {
+		return body
+	}
+	var vars map[string]any
+	if err := json.Unmarshal([]byte(varsStr), &vars); err != nil {
+		return body
+	}
+	changed := false
+	for _, key := range []string{"raw_input", "input", "user_input"} {
+		if _, exists := vars[key]; exists {
+			vars[key] = ""
+			changed = true
+		}
+	}
+	if !changed {
+		return body
+	}
+	next, err := json.Marshal(vars)
+	if err != nil {
+		return body
+	}
+	rc["variables"] = string(next)
+	return body
 }
 
 // ---------- agent-v3 SSE -> SOLO SSE 回译 ----------
