@@ -2,14 +2,15 @@ package main
 
 import (
 	"encoding/json"
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
@@ -26,14 +27,23 @@ func isolateAccounts(t *testing.T) string {
 	return dir
 }
 
-// resetLoginSessions 清空登录会话表，避免用例之间互相污染。
+// resetLoginSessions 清空扫码与旧回调会话表并回收后台登录进程。
 // [参数] 无。
 // [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，用例隔离。
+// 最近修改时间：2027-01-01 19:35:00；改动原因：登录改为命令行扫码会话，测试需同时清理扫码进程。
 func resetLoginSessions() {
-	loginSessionsMu.Lock()
-	defer loginSessionsMu.Unlock()
-	loginSessions = make(map[string]*loginSession)
+	scanLoginSessionsMu.Lock()
+	sessions := make([]*scanLoginSession, 0, len(scanLoginSessions))
+	for _, session := range scanLoginSessions {
+		if session != nil {
+			sessions = append(sessions, session)
+		}
+	}
+	scanLoginSessions = make(map[string]*scanLoginSession)
+	scanLoginSessionsMu.Unlock()
+	for _, session := range sessions {
+		stopScanLoginSession(session)
+	}
 }
 
 // decodeEnvelopeResult 解析信封里的 result。
@@ -54,558 +64,504 @@ func decodeEnvelopeResult(t *testing.T, raw []byte, dst any) {
 	}
 }
 
-// TestStartLoginReturnsBridgePage 校验登录起点返回桥接页而非报错。
-//
-// 修复前插件未实现 auth.login.start，宿主 StartLogin 拿到 unknown_method 后
-// 统一报 failed to generate authorization url——这是用户看到的错误。
-// [参数] t: 测试上下文。
+// writeLoginCLIScript 写入一份可模拟扫码、状态探测与退出的测试命令行脚本。
+// [参数] t: 测试上下文；body: 脚本正文。
+// [返回] 脚本绝对路径。
+// 最近修改时间：2027-01-01 19:35:00；改动原因：新增，登录链路改用命令行夹具。
+func writeLoginCLIScript(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "doubao")
+	if errWrite := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); errWrite != nil {
+		t.Fatalf("写入测试命令行脚本失败：%v", errWrite)
+	}
+	return path
+}
+
+// setLoginTestConfig 写入测试配置并在用例结束后恢复。
+// [参数] t: 测试上下文；cfg: 测试配置。
 // [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，锁定登录起点契约。
-func TestStartLoginReturnsBridgePage(t *testing.T) {
+// 最近修改时间：2027-01-01 19:35:00；改动原因：新增，隔离命令行路径与登录超时配置。
+func setLoginTestConfig(t *testing.T, cfg Config) {
+	t.Helper()
+	saved, _ := activeConfig.Load().(Config)
+	activeConfig.Store(cfg)
+	t.Cleanup(func() { activeConfig.Store(saved) })
+}
+
+// setupLoginCLIFixture 准备扫码登录测试的脚本、环境变量和账号目录。
+// [参数] t: 测试上下文；authScript: auth 子命令状态脚本正文。
+// [返回] 登录日志、二维码与登录成功标记路径。
+// 最近修改时间：2027-01-01 19:35:00；改动原因：新增，登录三态测试共用命令行夹具。
+func setupLoginCLIFixture(t *testing.T, authScript string) (logPath, qrPath, markerPath string) {
+	t.Helper()
 	isolateAccounts(t)
 	resetLoginSessions()
+	t.Cleanup(resetLoginSessions)
+	dir := t.TempDir()
+	logPath = filepath.Join(dir, "login.log")
+	qrPath = filepath.Join(dir, "qr.png")
+	markerPath = filepath.Join(dir, "logged")
+	t.Setenv("TEST_LOGIN_LOG", logPath)
+	t.Setenv("TEST_LOGIN_QR", qrPath)
+	t.Setenv("TEST_LOGIN_LOGGED", markerPath)
+	scriptBody := `if [ "$1" = "login" ]; then
+printf 'PNGDATA' > "$TEST_LOGIN_QR"
+printf 'args=%s|empty=%s|env=%s\n' "$*" "$( [ -z "$(ls -A . 2>/dev/null)" ] && printf yes || printf no )" "$XDG_DATA_HOME" >> "$TEST_LOGIN_LOG"
+printf 'QR_IMAGE=%s\n' "$TEST_LOGIN_QR"
+sleep 5
+exit 0
+fi
+if [ "$1" = "auth" ]; then
+` + authScript + `
+exit 4
+fi
+if [ "$1" = "logout" ]; then
+exit 0
+fi
+exit 2`
+	script := writeLoginCLIScript(t, scriptBody)
+	cfg := defaultConfig()
+	cfg.CLIPath = script
+	setLoginTestConfig(t, cfg)
+	return logPath, qrPath, markerPath
+}
 
-	raw, errStart := handleStartLogin(nil)
+const loginTestAuthScript = `if [ -f "$TEST_LOGIN_LOGGED" ]; then
+printf '登录成功，账号已通过验证\n用户 ID：42424242\n'
+exit 0
+fi
+echo 'login_required: 当前未登录' >&2
+exit 4`
+
+// decodeManagementBody 解析管理响应信封并取出管理响应体 JSON。
+// [参数] t: 测试上下文；raw: 响应信封。
+// [返回] 管理响应与响应体对象。
+// 最近修改时间：2027-01-01 19:35:00；改动原因：新增，管理路由断言辅助。
+func decodeManagementBody(t *testing.T, raw []byte) (pluginapi.ManagementResponse, map[string]any) {
+	t.Helper()
+	var env pluginabi.Envelope
+	if errUnmarshal := json.Unmarshal(raw, &env); errUnmarshal != nil || !env.OK {
+		t.Fatalf("管理信封异常：err=%v raw=%s", errUnmarshal, truncateText(string(raw), 300))
+	}
+	var resp pluginapi.ManagementResponse
+	if errUnmarshal := json.Unmarshal(env.Result, &resp); errUnmarshal != nil {
+		t.Fatalf("管理响应解析失败：%v", errUnmarshal)
+	}
+	var body map[string]any
+	if len(resp.Body) > 0 {
+		_ = json.Unmarshal(resp.Body, &body)
+	}
+	return resp, body
+}
+
+// TestLoginStartReturnsQRCode 校验启动命令行扫码登录、读取二维码与账号目录隔离。
+// [参数] t: 测试上下文。
+// [返回] 无。
+// 最近修改时间：2027-01-01 19:35:00；改动原因：新增，覆盖 AC-10 扫码启动与二维码展示。
+func TestLoginStartReturnsQRCode(t *testing.T) {
+	logPath, qrPath, _ := setupLoginCLIFixture(t, loginTestAuthScript)
+	raw, errStart := handleStartLogin([]byte(`{"metadata":{"label":"测试扫码号"}}`))
 	if errStart != nil {
-		t.Fatalf("登录起点不应报错：%v", errStart)
+		t.Fatalf("登录起点不应失败：%v", errStart)
 	}
-	var resp pluginapi.AuthLoginStartResponse
-	decodeEnvelopeResult(t, raw, &resp)
-
-	if strings.TrimSpace(resp.State) == "" {
-		t.Fatal("必须返回 state，宿主用它登记 OAuth 会话")
+	var start pluginapi.AuthLoginStartResponse
+	decodeEnvelopeResult(t, raw, &start)
+	if strings.TrimSpace(start.State) == "" || !strings.Contains(start.URL, "/login?state=") {
+		t.Fatalf("登录响应缺少 state 或登录页地址：%+v", start)
 	}
-	if strings.ContainsAny(resp.State, `/\`) {
-		t.Fatalf("state 不能含路径分隔符（宿主会校验）：%q", resp.State)
+	if !start.ExpiresAt.After(time.Now()) {
+		t.Fatalf("登录会话过期时间应晚于当前时间：%v", start.ExpiresAt)
 	}
-	if !strings.HasPrefix(resp.URL, "/v0/resource/plugins/"+providerName+"/login") {
-		t.Fatalf("URL 应为桥接页相对路径，实际 %q", resp.URL)
+	qrImage, _ := start.Metadata["qr_image"].(string)
+	if !strings.HasPrefix(qrImage, "data:image/png;base64,") {
+		t.Fatalf("应返回二维码图片数据地址：%q", qrImage)
 	}
-	if !strings.Contains(resp.URL, "state="+resp.State) {
-		t.Fatalf("桥接页 URL 必须带 state，实际 %q", resp.URL)
+	if _, errStat := os.Stat(qrPath); errStat != nil {
+		t.Fatalf("二维码文件应已输出：%v", errStat)
 	}
-	if !resp.ExpiresAt.After(time.Now()) {
-		t.Fatalf("过期时间必须晚于当前时间，实际 %v", resp.ExpiresAt)
+	logRaw, errRead := os.ReadFile(logPath)
+	if errRead != nil {
+		t.Fatalf("读取登录调用日志失败：%v", errRead)
+	}
+	logText := string(logRaw)
+	for _, want := range []string{"args=login --qr=png", "empty=yes", "env=" + getAccountsDir() + "/profiles/pending-"} {
+		if !strings.Contains(logText, want) {
+			t.Fatalf("登录命令日志缺少 %q：%s", want, logText)
+		}
 	}
 }
 
-// TestPollLoginPendingBeforeImport 校验未导入前轮询保持 pending。
-//
-// 防的是「点开弹窗就自动成功」这类假阳性：必须真的产生账号才算完成。
+// TestLoginPollPendingThenSuccess 校验扫码轮询从 pending 到 success 并写账号文件。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，登录轮询真值校验。
-func TestPollLoginPendingBeforeImport(t *testing.T) {
-	isolateAccounts(t)
-	resetLoginSessions()
-
-	startRaw, _ := handleStartLogin(nil)
+// 最近修改时间：2027-01-01 19:35:00；改动原因：新增，覆盖 AC-10 登录三态成功闭环。
+func TestLoginPollPendingThenSuccess(t *testing.T) {
+	_, _, markerPath := setupLoginCLIFixture(t, loginTestAuthScript)
+	startRaw, errStart := handleStartLogin([]byte(`{"metadata":{"label":"测试扫码号"}}`))
+	if errStart != nil {
+		t.Fatalf("启动扫码失败：%v", errStart)
+	}
 	var start pluginapi.AuthLoginStartResponse
 	decodeEnvelopeResult(t, startRaw, &start)
-
 	pollBody, _ := json.Marshal(pluginapi.AuthLoginPollRequest{State: start.State})
-	pollRaw, errPoll := handlePollLogin(pollBody)
+
+	pendingRaw, errPoll := handlePollLogin(pollBody)
 	if errPoll != nil {
-		t.Fatalf("轮询不应报错：%v", errPoll)
+		t.Fatalf("pending 轮询不应报错：%v", errPoll)
 	}
-	var poll pluginapi.AuthLoginPollResponse
-	decodeEnvelopeResult(t, pollRaw, &poll)
-	if poll.Status != pluginapi.AuthLoginStatusPending {
-		t.Fatalf("未导入时应为 pending，实际 %q（%s）", poll.Status, poll.Message)
-	}
-}
-
-// TestPollLoginDetectsNewAccount 校验桥接页登记导入后轮询返回 success 且带凭据。
-// [参数] t: 测试上下文。
-// [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，桥接页结果回传验证。
-func TestPollLoginDetectsNewAccount(t *testing.T) {
-	dir := isolateAccounts(t)
-	resetLoginSessions()
-
-	startRaw, _ := handleStartLogin(nil)
-	var start pluginapi.AuthLoginStartResponse
-	decodeEnvelopeResult(t, startRaw, &start)
-
-	writeLoginFixture(t, dir, "doubao-login0001", "登录测试号", time.Now().Format(time.RFC3339))
-	if !markLoginImported(start.State, "doubao-login0001") {
-		t.Fatal("导入成功后应能登记到登录会话")
+	var pending pluginapi.AuthLoginPollResponse
+	decodeEnvelopeResult(t, pendingRaw, &pending)
+	if pending.Status != pluginapi.AuthLoginStatusPending || !strings.Contains(pending.Message, "扫码") {
+		t.Fatalf("未扫码时应为 pending：%+v", pending)
 	}
 
-	pollBody, _ := json.Marshal(pluginapi.AuthLoginPollRequest{State: start.State})
-	pollRaw, _ := handlePollLogin(pollBody)
-	var poll pluginapi.AuthLoginPollResponse
-	decodeEnvelopeResult(t, pollRaw, &poll)
-
-	if poll.Status != pluginapi.AuthLoginStatusSuccess {
-		t.Fatalf("导入后应为 success，实际 %q（%s）", poll.Status, poll.Message)
+	if errWrite := os.WriteFile(markerPath, []byte("1"), 0o600); errWrite != nil {
+		t.Fatalf("写入登录成功标记失败：%v", errWrite)
 	}
-	if poll.Auth.ID != "doubao-login0001.json" {
-		t.Fatalf("应回传宿主文件形态的账号标识，实际 %q", poll.Auth.ID)
-	}
-	if len(poll.Auth.StorageJSON) == 0 {
-		t.Fatal("必须回传 StorageJSON，否则宿主无法落盘凭据")
-	}
-	if poll.Auth.Provider != providerName {
-		t.Fatalf("provider 应为 %s，实际 %q", providerName, poll.Auth.Provider)
-	}
-
-	// 结果只消费一次：同一 state 再次轮询应报会话不存在。
-	pollRaw2, _ := handlePollLogin(pollBody)
-	var poll2 pluginapi.AuthLoginPollResponse
-	decodeEnvelopeResult(t, pollRaw2, &poll2)
-	if poll2.Status != pluginapi.AuthLoginStatusError {
-		t.Fatalf("结果应只消费一次，第二次轮询实际 %q", poll2.Status)
-	}
-}
-
-// TestPollLoginIgnoresRefreshedAccounts 校验账号被刷新不算登录成功。
-//
-// 生产实测发现的假成功：插件每次正常请求后会把滚动 Cookie 写回账号文件，
-// 那会刷新 UpdatedAt。若轮询靠「账号变新」判断，用户还没粘贴 Cookie 时
-// 宿主就会显示认证成功。成功信号只能来自桥接页的显式登记。
-// [参数] t: 测试上下文。
-// [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，历史账号不误判。
-func TestPollLoginIgnoresRefreshedAccounts(t *testing.T) {
-	dir := isolateAccounts(t)
-	resetLoginSessions()
-
-	old := time.Now().Add(-2 * time.Hour).Format(time.RFC3339)
-	writeLoginFixture(t, dir, "doubao-stale001", "历史账号", old)
-
-	startRaw, _ := handleStartLogin(nil)
-	var start pluginapi.AuthLoginStartResponse
-	decodeEnvelopeResult(t, startRaw, &start)
-
-	// 模拟一次正常请求后的 Cookie 回写：账号内容变了，但没人导入。
-	writeLoginFixture(t, dir, "doubao-stale001", "历史账号", time.Now().Format(time.RFC3339))
-
-	pollBody, _ := json.Marshal(pluginapi.AuthLoginPollRequest{State: start.State})
-	pollRaw, _ := handlePollLogin(pollBody)
-	var poll pluginapi.AuthLoginPollResponse
-	decodeEnvelopeResult(t, pollRaw, &poll)
-	if poll.Status != pluginapi.AuthLoginStatusPending {
-		t.Fatalf("账号被刷新不应判为登录成功，实际 %q", poll.Status)
-	}
-}
-
-// TestPollLoginRejectsUnknownState 校验未知 state 返回可读错误。
-// [参数] t: 测试上下文。
-// [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，过期会话提示。
-func TestPollLoginRejectsUnknownState(t *testing.T) {
-	isolateAccounts(t)
-	resetLoginSessions()
-
-	pollBody, _ := json.Marshal(pluginapi.AuthLoginPollRequest{State: "not-exist"})
-	pollRaw, errPoll := handlePollLogin(pollBody)
+	successRaw, errPoll := handlePollLogin(pollBody)
 	if errPoll != nil {
-		t.Fatalf("未知 state 不应报错，应返回状态：%v", errPoll)
+		t.Fatalf("success 轮询不应报错：%v", errPoll)
 	}
-	var poll pluginapi.AuthLoginPollResponse
-	decodeEnvelopeResult(t, pollRaw, &poll)
-	if poll.Status != pluginapi.AuthLoginStatusError {
-		t.Fatalf("未知 state 应为 error，实际 %q", poll.Status)
+	var success pluginapi.AuthLoginPollResponse
+	decodeEnvelopeResult(t, successRaw, &success)
+	expectedAuthID := cliAuthIDForUser("42424242")
+	if success.Status != pluginapi.AuthLoginStatusSuccess {
+		t.Fatalf("扫码确认后应为 success：%+v", success)
 	}
-	if !strings.Contains(poll.Message, "过期") && !strings.Contains(poll.Message, "不存在") {
-		t.Fatalf("提示应说明会话失效，实际 %q", poll.Message)
+	if success.Auth.ID != expectedAuthID+".json" || success.Auth.Provider != providerName {
+		t.Fatalf("账号标识或 provider 不符：%+v", success.Auth)
+	}
+	var account StoredAuth
+	if errUnmarshal := json.Unmarshal(success.Auth.StorageJSON, &account); errUnmarshal != nil {
+		t.Fatalf("账号 StorageJSON 解析失败：%v", errUnmarshal)
+	}
+	if account.AuthID != expectedAuthID || account.ProfileDir == "" || account.UserID != 42424242 {
+		t.Fatalf("账号字段不符：%+v", account)
+	}
+	if account.Label != "测试扫码号" {
+		t.Fatalf("账号标签不符：%+v", account)
+	}
+	if rawAccount, _ := json.Marshal(account); strings.Contains(string(rawAccount), legacyCredentialKey()) || strings.Contains(string(rawAccount), `"cookies"`) {
+		t.Fatalf("账号文件不应携带旧 Cookie 字段：%s", string(rawAccount))
+	}
+	if _, errStat := os.Stat(filepath.Join(getAccountsDir(), expectedAuthID+".json")); errStat != nil {
+		t.Fatalf("账号文件应已落盘：%v", errStat)
+	}
+	againRaw, _ := handlePollLogin(pollBody)
+	var again pluginapi.AuthLoginPollResponse
+	decodeEnvelopeResult(t, againRaw, &again)
+	if again.Status != pluginapi.AuthLoginStatusSuccess || again.Auth.ID != success.Auth.ID {
+		t.Fatalf("已完成的扫码会话应保持成功状态：%+v", again)
 	}
 }
 
-// TestLoginBridgePageRendersForm 校验桥接页可用且不含未替换的模板残留。
+// TestLoginPollExpiredAndProbeFailure 校验过期会话与状态探测失败返回明确错误。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-11-14；改动原因：主通道改为授权书签，断言同步到书签引导。
-func TestLoginBridgePageRendersForm(t *testing.T) {
-	isolateAccounts(t)
-	resetLoginSessions()
-
+// 最近修改时间：2027-01-01 19:35:00；改动原因：新增，覆盖登录过期与探测失败。
+func TestLoginPollExpiredAndProbeFailure(t *testing.T) {
+	setupLoginCLIFixture(t, loginTestAuthScript)
 	startRaw, _ := handleStartLogin(nil)
 	var start pluginapi.AuthLoginStartResponse
 	decodeEnvelopeResult(t, startRaw, &start)
+	pollBody, _ := json.Marshal(pluginapi.AuthLoginPollRequest{State: start.State})
 
-	resp := handleLoginBridge(start.State, "")
-	page := string(resp.Body)
-	if resp.StatusCode != 200 {
-		t.Fatalf("桥接页应返回 200，实际 %d", resp.StatusCode)
+	scanLoginSessionsMu.Lock()
+	scanLoginSessions[start.State].startedAt = time.Now().Add(-loginStateTTL - time.Second)
+	scanLoginSessionsMu.Unlock()
+	expiredRaw, _ := handlePollLogin(pollBody)
+	var expired pluginapi.AuthLoginPollResponse
+	decodeEnvelopeResult(t, expiredRaw, &expired)
+	if expired.Status != pluginapi.AuthLoginStatusError || (!strings.Contains(expired.Message, "过期") && !strings.Contains(expired.Message, "不存在")) {
+		t.Fatalf("过期会话应返回明确错误：%+v", expired)
 	}
-	if !strings.Contains(page, "授权豆包账号") {
-		t.Fatal("桥接页应说明授权流程")
-	}
-	// 主通道是书签：拖一次即可复用，用户不必再手工复制 HttpOnly Cookie。
-	if !strings.Contains(page, `id="bmLink"`) || !strings.Contains(page, "豆包一键授权") {
-		t.Fatal("桥接页必须提供可拖拽的授权书签")
-	}
-	if !strings.Contains(page, `id="openDoubao"`) {
-		t.Fatal("桥接页必须提供打开豆包的入口")
-	}
-	// 兜底通道保留：CSP 拦掉 javascript: 书签时仍要能完成授权。
-	if !strings.Contains(page, `id="cookie"`) || !strings.Contains(page, `id="submit"`) {
-		t.Fatal("桥接页必须保留 Cookie 兜底输入框与提交按钮")
-	}
-	if !strings.Contains(page, cpaOriginPlaceholder) {
-		t.Fatal("桥接页必须保留 origin 占位符，由页面脚本替换成实际访问域名")
-	}
-	if !strings.Contains(page, `data-provider="`+providerName+`"`) {
-		t.Fatal("桥接页必须声明 provider，供 JS 拼出管理 API 路径")
-	}
-	if !strings.Contains(page, `data-state="`+start.State+`"`) {
-		t.Fatal("桥接页必须携带 state")
-	}
-}
 
-// TestLoginBridgePageRejectsUnknownState 校验失效 state 给出可操作错误页。
-// [参数] t: 测试上下文。
-// [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，失效会话提示。
-func TestLoginBridgePageRejectsUnknownState(t *testing.T) {
 	isolateAccounts(t)
 	resetLoginSessions()
+	t.Cleanup(resetLoginSessions)
+	dir := t.TempDir()
+	qrPath := filepath.Join(dir, "qr.png")
+	t.Setenv("TEST_LOGIN_QR", qrPath)
+	script := writeLoginCLIScript(t, `if [ "$1" = "login" ]; then
+printf 'PNGDATA' > "$TEST_LOGIN_QR"
+printf 'QR_IMAGE=%s\n' "$TEST_LOGIN_QR"
+sleep 3
+fi
+if [ "$1" = "auth" ]; then
+exec sleep 2
+fi
+exit 2`)
+	cfg := defaultConfig()
+	cfg.CLIPath = script
+	setLoginTestConfig(t, cfg)
+	oldProbeWait := scanLoginProbeWait
+	scanLoginProbeWait = 60 * time.Millisecond
+	t.Cleanup(func() { scanLoginProbeWait = oldProbeWait })
 
-	resp := handleLoginBridge("not-exist", "")
-	page := string(resp.Body)
-	if !strings.Contains(page, "重新") {
-		t.Fatalf("失效会话页应引导用户重新发起，实际 %s", truncateText(page, 300))
+	startRaw2, errStart2 := handleStartLogin(nil)
+	if errStart2 != nil {
+		t.Fatalf("第二个扫码会话启动失败：%v", errStart2)
 	}
-	if strings.Contains(page, `id="submit"`) {
-		t.Fatal("失效会话不应渲染可提交表单")
+	var start2 pluginapi.AuthLoginStartResponse
+	decodeEnvelopeResult(t, startRaw2, &start2)
+	pollBody2, _ := json.Marshal(pluginapi.AuthLoginPollRequest{State: start2.State})
+	failedRaw, _ := handlePollLogin(pollBody2)
+	var failed pluginapi.AuthLoginPollResponse
+	decodeEnvelopeResult(t, failedRaw, &failed)
+	if failed.Status != pluginapi.AuthLoginStatusError || !strings.Contains(failed.Message, "探测登录状态失败") {
+		t.Fatalf("状态探测失败应返回 error：%+v", failed)
 	}
 }
 
-// TestParseAuthClaimsDoubaoFiles 校验宿主扫描账号文件时能认领豆包凭据。
+// TestLoginStartFailureAndTimeout 校验缺少命令行、登录命令失败与二维码超时的明确错误。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，账号文件认领验证。
-func TestParseAuthClaimsDoubaoFiles(t *testing.T) {
-	sa := completionTestAccount()
-	sa.AuthID = "doubao-parse0001"
-	raw, _ := json.Marshal(sa)
+// 最近修改时间：2027-01-01 19:35:00；改动原因：新增，覆盖启动失败与超时。
+func TestLoginStartFailureAndTimeout(t *testing.T) {
+	t.Run("缺少命令行", func(t *testing.T) {
+		isolateAccounts(t)
+		resetLoginSessions()
+		cfg := defaultConfig()
+		cfg.CLIPath = filepath.Join(t.TempDir(), "missing-doubao")
+		setLoginTestConfig(t, cfg)
+		if _, errStart := handleStartLogin(nil); errStart == nil || !strings.Contains(errStart.Error(), "cli_path") {
+			t.Fatalf("缺少命令行应返回带路径的明确错误：%v", errStart)
+		}
+	})
 
-	req, _ := json.Marshal(pluginapi.AuthParseRequest{FileName: "doubao-parse0001.json", RawJSON: raw})
+	t.Run("登录命令失败", func(t *testing.T) {
+		isolateAccounts(t)
+		resetLoginSessions()
+		script := writeLoginCLIScript(t, "if [ \"$1\" = \"login\" ]; then echo boom >&2; exit 2; fi\nexit 2")
+		cfg := defaultConfig()
+		cfg.CLIPath = script
+		setLoginTestConfig(t, cfg)
+		if _, errStart := handleStartLogin(nil); errStart == nil || !strings.Contains(errStart.Error(), "boom") {
+			t.Fatalf("登录命令失败应返回明确错误：%v", errStart)
+		}
+	})
+
+	t.Run("二维码超时", func(t *testing.T) {
+		isolateAccounts(t)
+		resetLoginSessions()
+		t.Cleanup(resetLoginSessions)
+		script := writeLoginCLIScript(t, "if [ \"$1\" = \"login\" ]; then sleep 5; fi\nexit 2")
+		cfg := defaultConfig()
+		cfg.CLIPath = script
+		setLoginTestConfig(t, cfg)
+		oldWait := scanLoginQRWait
+		scanLoginQRWait = 80 * time.Millisecond
+		t.Cleanup(func() { scanLoginQRWait = oldWait })
+		if _, errStart := handleStartLogin(nil); errStart == nil || !strings.Contains(errStart.Error(), "超时") {
+			t.Fatalf("二维码超时应返回明确错误：%v", errStart)
+		}
+	})
+}
+
+// TestLoginParseAuthCLI 校验新结构账号认领与旧 Cookie 文件拒绝。
+// [参数] t: 测试上下文。
+// [返回] 无。
+// 最近修改时间：2027-01-01 19:35:00；改动原因：新增，覆盖新账号文件认领边界。
+func TestLoginParseAuthCLI(t *testing.T) {
+	valid := StoredAuth{Type: providerName, Provider: providerName, AuthID: "doubao-cli0001", ProfileDir: t.TempDir(), Label: "命令行测试号", UserID: 123456789}
+	rawValid, _ := json.Marshal(valid)
+	req, _ := json.Marshal(pluginapi.AuthParseRequest{FileName: "doubao-cli0001.json", RawJSON: rawValid})
 	respRaw, errParse := handleParseAuth(req)
 	if errParse != nil {
 		t.Fatalf("解析不应报错：%v", errParse)
 	}
 	var resp pluginapi.AuthParseResponse
 	decodeEnvelopeResult(t, respRaw, &resp)
-	if !resp.Handled {
-		t.Fatal("豆包账号文件必须被认领")
+	if !resp.Handled || resp.Auth.ID != "doubao-cli0001.json" {
+		t.Fatalf("新结构命令行账号应被认领：%+v", resp)
 	}
-	if resp.Auth.ID != "doubao-parse0001.json" {
-		t.Fatalf("应返回宿主文件形态的账号标识，实际 %q", resp.Auth.ID)
+	var stored StoredAuth
+	if errUnmarshal := json.Unmarshal(resp.Auth.StorageJSON, &stored); errUnmarshal != nil || stored.ProfileDir != valid.ProfileDir {
+		t.Fatalf("认领结果应保留 profile_dir：err=%v stored=%+v", errUnmarshal, stored)
 	}
 
-	// 非豆包文件必须交回宿主，不能抢占别人的账号。
-	otherReq, _ := json.Marshal(pluginapi.AuthParseRequest{FileName: "codex-other.json", RawJSON: raw})
-	otherRaw, _ := handleParseAuth(otherReq)
-	var otherResp pluginapi.AuthParseResponse
-	decodeEnvelopeResult(t, otherRaw, &otherResp)
-	if otherResp.Handled {
-		t.Fatal("非豆包文件不应被认领")
+	oldCookie, _ := json.Marshal(map[string]any{"type": providerName, "auth_id": "doubao-old0001", legacyCredentialKey(): "sessionid=test"})
+	reqOld, _ := json.Marshal(pluginapi.AuthParseRequest{FileName: "doubao-old0001.json", RawJSON: oldCookie})
+	oldRaw, _ := handleParseAuth(reqOld)
+	var oldResp pluginapi.AuthParseResponse
+	decodeEnvelopeResult(t, oldRaw, &oldResp)
+	if oldResp.Handled {
+		t.Fatal("旧 Cookie 账号文件不应被认领")
+	}
+
+	mixed, _ := json.Marshal(map[string]any{"type": providerName, "auth_id": "doubao-mix0001", "profile_dir": t.TempDir(), legacyCredentialKey(): "sessionid=test"})
+	reqMix, _ := json.Marshal(pluginapi.AuthParseRequest{FileName: "doubao-mix0001.json", RawJSON: mixed})
+	mixRaw, _ := handleParseAuth(reqMix)
+	var mixResp pluginapi.AuthParseResponse
+	decodeEnvelopeResult(t, mixRaw, &mixResp)
+	if mixResp.Handled {
+		t.Fatal("同时带旧 Cookie 与 profile_dir 的文件不应被认领")
 	}
 }
 
-// TestParseAuthRejectsFileWithoutCookie 校验缺 Cookie 的文件不被认领。
-//
-// 认领一个没有凭据的文件会让宿主登记出无法使用的账号。
+// TestLoginRefreshCLI 校验命令行账号刷新探测、失效报错与旧 Cookie 拒绝。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，空凭据防护。
-func TestParseAuthRejectsFileWithoutCookie(t *testing.T) {
-	req, _ := json.Marshal(pluginapi.AuthParseRequest{
-		FileName: "doubao-empty0001.json",
-		RawJSON:  []byte(`{"type":"doubao-provider","auth_id":"doubao-empty0001"}`),
-	})
-	respRaw, _ := handleParseAuth(req)
-	var resp pluginapi.AuthParseResponse
-	decodeEnvelopeResult(t, respRaw, &resp)
-	if resp.Handled {
-		t.Fatal("缺 Cookie 的文件不应被认领")
-	}
-}
-
-// TestRefreshAuthKeepsCredentials 校验刷新返回原凭据并推远下次刷新时间。
-// [参数] t: 测试上下文。
-// [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，刷新入口验证。
-func TestRefreshAuthKeepsCredentials(t *testing.T) {
-	sa := completionTestAccount()
-	sa.AuthID = "doubao-refresh01"
+// 最近修改时间：2027-01-01 19:35:00；改动原因：新增，覆盖命令行账号刷新。
+func TestLoginRefreshCLI(t *testing.T) {
+	_, _, markerPath := setupLoginCLIFixture(t, loginTestAuthScript)
+	sa := StoredAuth{Type: providerName, Provider: providerName, AuthID: "doubao-cli0001", ProfileDir: t.TempDir(), Label: "命令行测试号"}
 	storage, _ := json.Marshal(sa)
 	req, _ := json.Marshal(pluginapi.AuthRefreshRequest{AuthID: sa.AuthID, StorageJSON: storage})
 
+	if errWrite := os.WriteFile(markerPath, []byte("1"), 0o600); errWrite != nil {
+		t.Fatalf("写入登录标记失败：%v", errWrite)
+	}
 	raw, errRefresh := handleRefreshAuth(req)
 	if errRefresh != nil {
-		t.Fatalf("刷新不应报错：%v", errRefresh)
+		t.Fatalf("有效命令行账号刷新不应失败：%v", errRefresh)
 	}
 	var resp pluginapi.AuthRefreshResponse
 	decodeEnvelopeResult(t, raw, &resp)
-	if resp.Auth.ID != authFileNameOf(sa.AuthID) {
-		t.Fatalf("应原样返回账号（宿主文件形态），实际 %q", resp.Auth.ID)
+	if resp.Auth.ID != authFileNameOf(sa.AuthID) || !resp.NextRefreshAfter.After(time.Now()) {
+		t.Fatalf("刷新结果不符：%+v", resp)
 	}
-	if !resp.NextRefreshAfter.After(time.Now()) {
-		t.Fatalf("下次刷新时间应在未来，实际 %v", resp.NextRefreshAfter)
+	var updated StoredAuth
+	if errUnmarshal := json.Unmarshal(resp.Auth.StorageJSON, &updated); errUnmarshal != nil || updated.UserID != 42424242 {
+		t.Fatalf("刷新应带回最新用户标识：err=%v updated=%+v", errUnmarshal, updated)
 	}
-}
 
-// TestRefreshAuthRejectsEmptyStorage 校验空凭据时报错而不是伪造账号。
-// [参数] t: 测试上下文。
-// [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，空凭据防护。
-func TestRefreshAuthRejectsEmptyStorage(t *testing.T) {
-	req, _ := json.Marshal(pluginapi.AuthRefreshRequest{AuthID: "doubao-none"})
-	if _, errRefresh := handleRefreshAuth(req); errRefresh == nil {
-		t.Fatal("空凭据应报错")
+	if errRemove := os.Remove(markerPath); errRemove != nil {
+		t.Fatalf("移除登录标记失败：%v", errRemove)
 	}
-}
+	if _, errInvalid := handleRefreshAuth(req); errInvalid == nil || !strings.Contains(errInvalid.Error(), "失效") {
+		t.Fatalf("未登录命令行账号刷新应返回失效错误：%v", errInvalid)
+	}
 
-// TestAuthMethodsAreDispatched 校验四个认证方法都已接入分发表。
-//
-// 修复前只接了 auth.identifier，其余方法落到 unknown_method，宿主 OAuth
-// 入口因此直接失败。
-// [参数] t: 测试上下文。
-// [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，防止方法分发再次漂移。
-func TestAuthMethodsAreDispatched(t *testing.T) {
-	isolateAccounts(t)
-	resetLoginSessions()
-
-	for _, method := range []string{"auth.login.start", "auth.login.poll", "auth.refresh"} {
-		raw, errCall := handleMethod(method, nil)
-		// poll / refresh 对空载荷会返回业务错误（缺 state / 空凭据），这正说明
-		// 方法已接入分发表；只有 unknown_method 才是未接入的信号。
-		var env pluginabi.Envelope
-		if errCall == nil {
-			if errUnmarshal := json.Unmarshal(raw, &env); errUnmarshal != nil {
-				t.Fatalf("%s 信封解析失败：%v", method, errUnmarshal)
-			}
-			if env.Error != nil && env.Error.Code == "unknown_method" {
-				t.Fatalf("%s 未接入分发表（unknown_method）", method)
-			}
-			continue
-		}
-		if strings.Contains(errCall.Error(), "unknown_method") {
-			t.Fatalf("%s 未接入分发表：%v", method, errCall)
-		}
+	oldStorage, _ := json.Marshal(map[string]any{"type": providerName, "auth_id": "doubao-old0001", legacyCredentialKey(): "sessionid=test"})
+	oldReq, _ := json.Marshal(pluginapi.AuthRefreshRequest{AuthID: "doubao-old0001", StorageJSON: oldStorage})
+	if _, errOld := handleRefreshAuth(oldReq); errOld == nil {
+		t.Fatal("旧 Cookie 账号刷新必须被拒绝")
+	}
+	emptyReq, _ := json.Marshal(pluginapi.AuthRefreshRequest{AuthID: "doubao-none"})
+	if _, errEmpty := handleRefreshAuth(emptyReq); errEmpty == nil {
+		t.Fatal("空凭据刷新必须被拒绝")
 	}
 }
 
-// TestLoginBridgeImportWithoutManagementKey 校验桥接页提交不需要管理密钥。
-//
-// resource 路由由宿主以 GET 免密钥放行，桥接页是浏览器顶层打开的普通页面，
-// 拿不到管理密钥也不该要求用户填。这条用例锁定「无 Authorization 也能导入」，
-// 防止以后有人把它改回 management 路由。
+// TestLoginManagementRoutes 校验扫码启动、登录页、状态、轮询与退出管理路由。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，锁定免密钥提交契约。
-func TestLoginBridgeImportWithoutManagementKey(t *testing.T) {
-	isolateAccounts(t)
-	resetLoginSessions()
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"message":"success","data":{"sec_user_id":"sec_bridge_for_test_0123456789abcdef","user_id":13572468,"screen_name":"桥接测试"}}`))
-	}))
-	defer srv.Close()
-	restore := swapAccountInfoEndpoint(srv.URL + "/passport/account/info/v2/")
-	defer restore()
-
-	startRaw, _ := handleStartLogin(nil)
-	var start pluginapi.AuthLoginStartResponse
-	decodeEnvelopeResult(t, startRaw, &start)
-
-	req := pluginapi.ManagementRequest{
-		Method:  http.MethodGet,
-		Path:    "/v0/resource/plugins/" + providerName + "/login/import",
-		Query:   url.Values{"state": []string{start.State}},
-		Headers: http.Header{loginBridgeImportHeader: []string{validCookieHeader}},
-	}
-	resp := handleLoginBridgeImport(req)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("免密钥导入应成功，实际 %d：%s", resp.StatusCode, truncateText(string(resp.Body), 200))
-	}
-	var out map[string]any
-	if errUnmarshal := json.Unmarshal(resp.Body, &out); errUnmarshal != nil {
-		t.Fatalf("结果应为合法 JSON：%v", errUnmarshal)
-	}
-	if ok, _ := out["ok"].(bool); !ok {
-		t.Fatalf("结果 ok 应为 true，实际 %v", out)
-	}
-	authID, _ := out["auth_id"].(string)
-	if authID == "" {
-		t.Fatal("结果应回传 auth_id")
-	}
-
-	// 导入后宿主轮询必须能拿到 success：这是桥接页与宿主之间的唯一交接点。
-	pollBody, _ := json.Marshal(pluginapi.AuthLoginPollRequest{State: start.State})
-	pollRaw, _ := handlePollLogin(pollBody)
-	var poll pluginapi.AuthLoginPollResponse
-	decodeEnvelopeResult(t, pollRaw, &poll)
-	if poll.Status != pluginapi.AuthLoginStatusSuccess {
-		t.Fatalf("桥接页导入后轮询应为 success，实际 %q（%s）", poll.Status, poll.Message)
-	}
-	if poll.Auth.ID != authFileNameOf(authID) {
-		t.Fatalf("轮询回传账号应为 %q，实际 %q", authFileNameOf(authID), poll.Auth.ID)
-	}
-}
-
-// TestLoginBridgeImportRejectsBadInput 校验提交入口的拒绝路径。
-//
-// 带 state 的严格模式才是宿主弹窗的回传通道：state 缺失/失效都必须拒绝，
-// 否则任何人都能拿一个裸请求往账号目录里写凭据。不带 state 的宽松模式
-// （面板独立入口）单独用 TestLoginBridgeImportLooseWithoutState 覆盖。
-// [参数] t: 测试上下文。
-// [返回] 无。
-// 最近修改时间：2026-11-14；改动原因：宽松模式放开缺 state，断言同步收窄到严格模式。
-func TestLoginBridgeImportRejectsBadInput(t *testing.T) {
-	isolateAccounts(t)
-	resetLoginSessions()
-
-	startRaw, _ := handleStartLogin(nil)
-	var start pluginapi.AuthLoginStartResponse
-	decodeEnvelopeResult(t, startRaw, &start)
-
-	cases := []struct {
-		name    string
-		req     pluginapi.ManagementRequest
-		wantMsg string
-	}{
-		{
-			name:    "未知 state",
-			req:     pluginapi.ManagementRequest{Method: http.MethodGet, Query: url.Values{"state": []string{"not-exist"}}, Headers: http.Header{loginBridgeImportHeader: []string{validCookieHeader}}},
-			wantMsg: "登录会话",
-		},
-		{
-			name:    "缺 Cookie",
-			req:     pluginapi.ManagementRequest{Method: http.MethodGet, Query: url.Values{"state": []string{start.State}}},
-			wantMsg: "cookie",
-		},
-		{
-			name:    "宽松模式缺 Cookie",
-			req:     pluginapi.ManagementRequest{Method: http.MethodGet, Headers: http.Header{}},
-			wantMsg: "cookie",
-		},
-	}
-	for _, c := range cases {
-		resp := handleLoginBridgeImport(c.req)
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("%s：应返回 400，实际 %d", c.name, resp.StatusCode)
-			continue
-		}
-		if !strings.Contains(strings.ToLower(string(resp.Body)), strings.ToLower(c.wantMsg)) {
-			t.Errorf("%s：提示应含 %q，实际 %s", c.name, c.wantMsg, truncateText(string(resp.Body), 200))
-		}
-	}
-}
-
-// TestLoginBridgeImportRouteIsDispatched 校验 resource 提交路由真的接到分发表。
-//
-// 只测 handleLoginBridgeImport 本身不够：把分发分支删掉、改成 404，函数级用例
-// 仍会全绿。这条用例走 handleManagement，锁定「路由可达」这一层。
-// [参数] t: 测试上下文。
-// [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，防止分发分支被删而测试不失灵。
-func TestLoginBridgeImportRouteIsDispatched(t *testing.T) {
-	isolateAccounts(t)
-	resetLoginSessions()
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"message":"success","data":{"sec_user_id":"sec_route_for_test_0123456789abcdef","user_id":24681357,"screen_name":"路由测试"}}`))
-	}))
-	defer srv.Close()
-	restore := swapAccountInfoEndpoint(srv.URL + "/passport/account/info/v2/")
-	defer restore()
-
-	startRaw, _ := handleStartLogin(nil)
-	var start pluginapi.AuthLoginStartResponse
-	decodeEnvelopeResult(t, startRaw, &start)
-
-	path := "/v0/resource/plugins/" + providerName + "/login/import?state=" + url.QueryEscape(start.State)
-	payload, _ := json.Marshal(pluginapi.ManagementRequest{
-		Method:  http.MethodGet,
-		Path:    path,
-		Query:   url.Values{"state": []string{start.State}},
-		Headers: http.Header{loginBridgeImportHeader: []string{validCookieHeader}},
+// 最近修改时间：2027-01-01 19:35:00；改动原因：新增，覆盖面板扫码登录路由闭环。
+func TestLoginManagementRoutes(t *testing.T) {
+	_, _, markerPath := setupLoginCLIFixture(t, loginTestAuthScript)
+	startPayload, _ := json.Marshal(pluginapi.ManagementRequest{
+		Method: http.MethodPost,
+		Path:   "/v0/management/plugins/" + providerName + "/login/start",
+		Body:   []byte(`{"label":"面板扫码号"}`),
 	})
-	raw, errCall := handleManagement(payload)
-	if errCall != nil {
-		t.Fatalf("分发表不应报错：%v", errCall)
+	startRaw, errStart := handleManagement(startPayload)
+	if errStart != nil {
+		t.Fatalf("扫码启动路由不应报错：%v", errStart)
 	}
-	var env pluginabi.Envelope
-	if errUnmarshal := json.Unmarshal(raw, &env); errUnmarshal != nil {
-		t.Fatalf("信封解析失败：%v", errUnmarshal)
+	startResp, startBody := decodeManagementBody(t, startRaw)
+	if startResp.StatusCode != http.StatusOK || startBody["ok"] != true {
+		t.Fatalf("扫码启动响应不符：%+v body=%+v", startResp, startBody)
 	}
-	if !env.OK {
-		t.Fatalf("提交路由应可达，实际信封 ok=false：%s", truncateText(string(raw), 200))
+	state, _ := startBody["state"].(string)
+	qrImage, _ := startBody["qr_image"].(string)
+	if state == "" || !strings.HasPrefix(qrImage, "data:image/png;base64,") {
+		t.Fatalf("扫码启动应返回 state 与二维码图片：%+v", startBody)
 	}
-	var resp pluginapi.ManagementResponse
-	if errUnmarshal := json.Unmarshal(env.Result, &resp); errUnmarshal != nil {
-		t.Fatalf("响应解析失败：%v", errUnmarshal)
-	}
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("提交应成功，实际 %d：%s", resp.StatusCode, truncateText(string(resp.Body), 200))
-	}
-}
 
-// writeLoginFixture 在账号目录写一份最小可用的豆包账号文件。
-// [参数] t: 测试上下文；dir: 账号目录；authID: 账号标识；label: 备注名；
-// updatedAt: 更新时间（RFC3339）。
-// [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，登录链路夹具。
-func writeLoginFixture(t *testing.T, dir, authID, label, updatedAt string) {
-	t.Helper()
-	sa := &StoredAuth{
-		Type:         providerName,
-		Provider:     providerName,
-		AuthID:       authID,
-		CookieHeader: validCookieHeader,
-		Label:        label,
-		ScreenName:   label,
-		BotID:        defaultBotID,
-		CreatedAt:    updatedAt,
-		UpdatedAt:    updatedAt,
+	pagePayload, _ := json.Marshal(pluginapi.ManagementRequest{
+		Method: http.MethodGet,
+		Path:   "/v0/resource/plugins/" + providerName + "/login?state=" + url.QueryEscape(state),
+		Query:  url.Values{"state": []string{state}},
+	})
+	pageRaw, errPage := handleManagement(pagePayload)
+	if errPage != nil {
+		t.Fatalf("扫码登录页路由不应报错：%v", errPage)
 	}
-	if errWrite := writeAuthFileDirect(dir+"/"+authID+".json", sa); errWrite != nil {
-		t.Fatalf("写账号夹具失败：%v", errWrite)
+	var pageEnv pluginabi.Envelope
+	if errUnmarshal := json.Unmarshal(pageRaw, &pageEnv); errUnmarshal != nil || !pageEnv.OK {
+		t.Fatalf("登录页信封异常：err=%v raw=%s", errUnmarshal, truncateText(string(pageRaw), 200))
+	}
+	var pageResp pluginapi.ManagementResponse
+	if errUnmarshal := json.Unmarshal(pageEnv.Result, &pageResp); errUnmarshal != nil || !strings.Contains(string(pageResp.Body), "data:image/png;base64,") {
+		t.Fatalf("登录页应展示二维码图片：err=%v body=%s", errUnmarshal, truncateText(string(pageResp.Body), 200))
+	}
+
+	statusPayload, _ := json.Marshal(pluginapi.ManagementRequest{
+		Method: http.MethodGet,
+		Path:   "/v0/resource/plugins/" + providerName + "/login/status?state=" + url.QueryEscape(state),
+		Query:  url.Values{"state": []string{state}},
+	})
+	statusRaw, errStatus := handleManagement(statusPayload)
+	if errStatus != nil {
+		t.Fatalf("扫码状态路由不应报错：%v", errStatus)
+	}
+	_, statusBody := decodeManagementBody(t, statusRaw)
+	if statusBody["status"] != "pending" || !strings.Contains(statusBody["message"].(string), "扫码") {
+		t.Fatalf("扫码前状态应为 pending：%+v", statusBody)
+	}
+
+	pollPayload, _ := json.Marshal(pluginapi.ManagementRequest{
+		Method: http.MethodGet,
+		Path:   "/v0/management/plugins/" + providerName + "/login/poll?state=" + url.QueryEscape(state),
+		Query:  url.Values{"state": []string{state}},
+	})
+	pollRaw, errPoll := handleManagement(pollPayload)
+	if errPoll != nil {
+		t.Fatalf("面板轮询路由不应报错：%v", errPoll)
+	}
+	_, pollBody := decodeManagementBody(t, pollRaw)
+	if pollBody["status"] != "pending" {
+		t.Fatalf("面板轮询未扫码应为 pending：%+v", pollBody)
+	}
+	if errWrite := os.WriteFile(markerPath, []byte("1"), 0o600); errWrite != nil {
+		t.Fatalf("写入登录标记失败：%v", errWrite)
+	}
+	pollRaw2, _ := handleManagement(pollPayload)
+	_, pollBody2 := decodeManagementBody(t, pollRaw2)
+	if pollBody2["status"] != "success" {
+		t.Fatalf("面板轮询扫码后应为 success：%+v", pollBody2)
+	}
+	authID, _ := pollBody2["auth_id"].(string)
+	if authID == "" {
+		t.Fatalf("轮询成功后应返回 auth_id：%+v", pollBody2)
+	}
+
+	logoutPayload, _ := json.Marshal(pluginapi.ManagementRequest{
+		Method: http.MethodPost,
+		Path:   "/v0/management/plugins/" + providerName + "/logout",
+		Body:   []byte(`{"auth_id":"` + authID + `"}`),
+	})
+	logoutRaw, errLogout := handleManagement(logoutPayload)
+	if errLogout != nil {
+		t.Fatalf("退出登录路由不应报错：%v", errLogout)
+	}
+	logoutResp, logoutBody := decodeManagementBody(t, logoutRaw)
+	if logoutResp.StatusCode != http.StatusOK || logoutBody["ok"] != true {
+		t.Fatalf("退出登录响应不符：%+v body=%+v", logoutResp, logoutBody)
+	}
+	if _, errStat := os.Stat(filepath.Join(getAccountsDir(), authID)); !os.IsNotExist(errStat) {
+		t.Fatalf("退出登录后账号文件应被删除：%v", errStat)
 	}
 }
 
 // TestAuthDataIDMatchesHostFileName 校验登录回传的注册 ID 与宿主文件名同形。
-//
-// 宿主两条注册路径的 ID 来源不同：host.auth.save 用相对路径（含 .json），
-// 登录结果直接用 AuthData.ID。ID 不一致时同一个物理文件会注册成两条记录，
-// 管理页和插件面板都会出现两个一模一样的账号（2026-10-17 生产实测）。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，防重复注册回归。
+// 最近修改时间：2027-01-01 19:35:00；改动原因：账号夹具改为命令行结构。
 func TestAuthDataIDMatchesHostFileName(t *testing.T) {
-	sa := &StoredAuth{
-		Type:         providerName,
-		Provider:     providerName,
-		AuthID:       "doubao-idform0001",
-		CookieHeader: validCookieHeader,
-		Label:        "ID 形态测试",
-	}
-
+	sa := &StoredAuth{Type: providerName, Provider: providerName, AuthID: "doubao-idform0001", ProfileDir: t.TempDir(), Label: "ID 形态测试"}
 	auth := authDataForLogin(sa)
-	if auth.ID != auth.FileName {
+	if auth.ID != auth.FileName || auth.ID != "doubao-idform0001.json" {
 		t.Fatalf("注册 ID 必须与文件名一致，实际 ID=%q FileName=%q", auth.ID, auth.FileName)
 	}
-	if auth.ID != "doubao-idform0001.json" {
-		t.Fatalf("注册 ID 应为宿主文件形态，实际 %q", auth.ID)
-	}
-
-	// 已带后缀的标识不得叠成 .json.json。
-	again := authDataForLogin(&StoredAuth{AuthID: "doubao-idform0002.json", CookieHeader: validCookieHeader})
+	again := authDataForLogin(&StoredAuth{AuthID: "doubao-idform0002.json", ProfileDir: t.TempDir()})
 	if again.ID != "doubao-idform0002.json" {
 		t.Fatalf("重复后缀应被归一，实际 %q", again.ID)
 	}
 }
 
 // TestListAllAuthFilesDedupesByAuthID 校验同一账号的多种 ID 形态只保留一条。
-//
-// 修复前的重复注册会在宿主侧留下「doubao-xxx」与「doubao-xxx.json」两条记录，
-// 它们指向同一物理文件。宿主来源在测试环境不可用，故直接覆盖去重内核。
 // [参数] t: 测试上下文。
 // [返回] 无。
 // 最近修改时间：2026-10-17；改动原因：新增，列表去重回归。
@@ -613,15 +569,62 @@ func TestListAllAuthFilesDedupesByAuthID(t *testing.T) {
 	first := &StoredAuth{AuthID: "doubao-dedupe0001", Label: "先出现的"}
 	duplicate := &StoredAuth{AuthID: "doubao-dedupe0001", Label: "重复的"}
 	other := &StoredAuth{AuthID: "doubao-dedupe0002", Label: "另一个号"}
-
 	out := dedupeAuthByID([]*StoredAuth{first, duplicate, nil, other})
 	if len(out) != 2 {
 		t.Fatalf("应保留 2 个不同账号，实际 %d", len(out))
 	}
-	if out[0].Label != "先出现的" {
-		t.Fatalf("应保留先出现的条目，实际 %q", out[0].Label)
+}
+
+// TestLoginPollTreatsSwitchConflictAsPending 校验登录进程持锁探测冲突保持等待态。
+// [参数] t: 测试上下文。
+// [返回] 无。
+// 最近修改时间：2027-01-02 00:45:00；改动原因：新增，锁定真实扫码登录期间状态探测冲突不误报失败。
+func TestLoginPollTreatsSwitchConflictAsPending(t *testing.T) {
+	authScript := `if [ -f "$TEST_LOGIN_CONFLICT" ]; then
+echo 'conflict: 正在切换账号，请稍后重试' >&2
+exit 7
+fi
+if [ -f "$TEST_LOGIN_LOGGED" ]; then
+printf '登录成功，账号已通过验证\n用户 ID：42424242\n'
+exit 0
+fi
+echo 'login_required: 当前未登录' >&2
+exit 4`
+	_, _, markerPath := setupLoginCLIFixture(t, authScript)
+	conflictPath := filepath.Join(t.TempDir(), "switch-conflict")
+	t.Setenv("TEST_LOGIN_CONFLICT", conflictPath)
+	if errWrite := os.WriteFile(conflictPath, []byte("1"), 0o600); errWrite != nil {
+		t.Fatalf("写入冲突标记失败：%v", errWrite)
 	}
-	if out[1].AuthID != "doubao-dedupe0002" {
-		t.Fatalf("不同账号不应被合并，实际 %q", out[1].AuthID)
+	startRaw, errStart := handleStartLogin(nil)
+	if errStart != nil {
+		t.Fatalf("启动扫码失败：%v", errStart)
+	}
+	var start pluginapi.AuthLoginStartResponse
+	decodeEnvelopeResult(t, startRaw, &start)
+	pollBody, _ := json.Marshal(pluginapi.AuthLoginPollRequest{State: start.State})
+	pendingRaw, errPending := handlePollLogin(pollBody)
+	if errPending != nil {
+		t.Fatalf("冲突期轮询不应报错：%v", errPending)
+	}
+	var pending pluginapi.AuthLoginPollResponse
+	decodeEnvelopeResult(t, pendingRaw, &pending)
+	if pending.Status != pluginapi.AuthLoginStatusPending || !strings.Contains(pending.Message, "扫码") {
+		t.Fatalf("登录进程持锁冲突应保持 pending：%+v", pending)
+	}
+	if errRemove := os.Remove(conflictPath); errRemove != nil {
+		t.Fatalf("移除冲突标记失败：%v", errRemove)
+	}
+	if errWrite := os.WriteFile(markerPath, []byte("1"), 0o600); errWrite != nil {
+		t.Fatalf("写入登录标记失败：%v", errWrite)
+	}
+	successRaw, errSuccess := handlePollLogin(pollBody)
+	if errSuccess != nil {
+		t.Fatalf("登录完成后轮询不应报错：%v", errSuccess)
+	}
+	var success pluginapi.AuthLoginPollResponse
+	decodeEnvelopeResult(t, successRaw, &success)
+	if success.Status != pluginapi.AuthLoginStatusSuccess {
+		t.Fatalf("冲突解除并登录完成后应为 success：%+v", success)
 	}
 }

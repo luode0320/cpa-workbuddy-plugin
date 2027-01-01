@@ -32,8 +32,8 @@ func TestDoubaoRegistrationIdentity(t *testing.T) {
 	if !caps.ModelProvider || !caps.AuthProvider || !caps.Executor || !caps.ManagementAPI {
 		t.Fatalf("核心能力声明缺失：%+v", caps)
 	}
-	if !caps.Scheduler {
-		t.Fatal("调度能力应声明为 true")
+	if caps.Scheduler {
+		t.Fatal("调度能力应从注册信息移除，账号路由交由宿主调度器")
 	}
 	if len(caps.ExecutorInputFormats) == 0 || caps.ExecutorInputFormats[0] != "openai" {
 		t.Fatalf("执行器输入格式应为 openai，实际为 %v", caps.ExecutorInputFormats)
@@ -74,9 +74,131 @@ func TestDoubaoRegistrationDeclaresAllConfigFields(t *testing.T) {
 		}
 	}
 
-	// 2. 布尔项的声明类型必须是 boolean，否则管理端会渲染成文本框。
-	if declared["keepalive_enabled"] != pluginapi.ConfigFieldTypeBoolean {
-		t.Fatalf("keepalive_enabled 应声明为 boolean，实际为 %q", declared["keepalive_enabled"])
+	// 2. 命令行配置项必须全部声明，旧协议配置项不再出现在注册元数据中。
+	required := map[string]pluginapi.ConfigFieldType{
+		"cli_path":               pluginapi.ConfigFieldTypeString,
+		"cli_workdir":            pluginapi.ConfigFieldTypeString,
+		"permission_mode":        pluginapi.ConfigFieldTypeEnum,
+		"default_effort":         pluginapi.ConfigFieldTypeString,
+		"max_processes":          pluginapi.ConfigFieldTypeInteger,
+		"warm_processes":         pluginapi.ConfigFieldTypeInteger,
+		"idle_timeout_minutes":   pluginapi.ConfigFieldTypeInteger,
+		"max_queue":              pluginapi.ConfigFieldTypeInteger,
+		"timeout_seconds":        pluginapi.ConfigFieldTypeInteger,
+		"stream_timeout_seconds": pluginapi.ConfigFieldTypeInteger,
+		"model_cache_seconds":    pluginapi.ConfigFieldTypeInteger,
+		"max_output_bytes":       pluginapi.ConfigFieldTypeInteger,
+		"cli_transport":          pluginapi.ConfigFieldTypeEnum,
+	}
+	for name, wantType := range required {
+		gotType, ok := declared[name]
+		if !ok {
+			t.Fatalf("缺少命令行配置字段声明 %s", name)
+		}
+		if gotType != wantType {
+			t.Fatalf("配置字段 %s 类型应为 %q，实际为 %q", name, wantType, gotType)
+		}
+	}
+	for _, legacy := range []string{"video_poll_timeout_seconds", "keepalive_enabled", "work_bot_id", "dialog_endpoint"} {
+		if _, ok := declared[legacy]; ok {
+			t.Fatalf("旧协议配置字段 %s 不应继续出现在注册元数据中", legacy)
+		}
+	}
+}
+
+// TestDefaultConfigCLIFields 校验命令行配置默认值。
+// [参数] t: 测试上下文。
+// [返回] 无。
+// 最近修改时间：2027-01-01 18:30:00；改动原因：新增，锁定命令行配置默认值。
+func TestDefaultConfigCLIFields(t *testing.T) {
+	cfg := defaultConfig()
+	if cfg.PermissionMode != defaultPermissionMode || cfg.CLITransport != defaultCLITransport {
+		t.Fatalf("默认权限模式或传输方式不符：%+v", cfg)
+	}
+	if cfg.MaxProcesses != defaultMaxProcesses || cfg.WarmProcesses != defaultWarmProcesses {
+		t.Fatalf("默认进程配置不符：%+v", cfg)
+	}
+	if cfg.IdleTimeoutMinutes != defaultIdleTimeoutMinutes || cfg.MaxQueue != defaultMaxQueue || cfg.MaxOutputBytes != defaultMaxOutputBytes {
+		t.Fatalf("默认队列或输出上限不符：%+v", cfg)
+	}
+}
+
+// TestConfigurePluginCLIFields 校验命令行配置解析与非法值回落。
+// [参数] t: 测试上下文。
+// [返回] 无。
+// 最近修改时间：2027-01-01 18:30:00；改动原因：新增，验证新配置字段覆盖与回落。
+func TestConfigurePluginCLIFields(t *testing.T) {
+	raw := mustJSON(t, map[string]any{
+		"config_yaml": []byte(strings.Join([]string{
+			"cli_path: /opt/doubao/doubao",
+			"cli_workdir: /tmp/doubao-work",
+			"permission_mode: ask_risky",
+			"default_effort: high",
+			"max_processes: 6",
+			"warm_processes: 0",
+			"idle_timeout_minutes: 45",
+			"max_queue: 0",
+			"max_output_bytes: 2048",
+			"cli_transport: acp",
+		}, "\n")),
+	})
+	if err := configurePlugin(raw); err != nil {
+		t.Fatalf("命令行配置解析失败：%v", err)
+	}
+	cfg := currentConfig()
+	if cfg.CLIPath != "/opt/doubao/doubao" || cfg.CLIWorkdir != "/tmp/doubao-work" {
+		t.Fatalf("路径配置未生效：%+v", cfg)
+	}
+	if cfg.PermissionMode != permissionModeAskRisky || cfg.CLITransport != cliTransportACP || cfg.DefaultEffort != "high" {
+		t.Fatalf("字符串配置未生效：%+v", cfg)
+	}
+	if cfg.MaxProcesses != 6 || cfg.WarmProcesses != 0 || cfg.IdleTimeoutMinutes != 45 || cfg.MaxQueue != 0 || cfg.MaxOutputBytes != 2048 {
+		t.Fatalf("数值配置未按显式值生效：%+v", cfg)
+	}
+
+	invalid := mustJSON(t, map[string]any{
+		"config_yaml": []byte("permission_mode: bad\ncli_transport: bad\n"),
+	})
+	if err := configurePlugin(invalid); err != nil {
+		t.Fatalf("非法枚举值不应导致解析失败：%v", err)
+	}
+	cfg = currentConfig()
+	if cfg.PermissionMode != defaultPermissionMode || cfg.CLITransport != defaultCLITransport {
+		t.Fatalf("非法枚举值应回落到默认值：%+v", cfg)
+	}
+}
+
+// TestConfigurePluginConcurrencyBounds 校验并发配置合法性校验与非法值回落。
+// [参数] t: 测试上下文。
+// [返回] 无。
+// 最近修改时间：2027-01-01 21:30:00；改动原因：新增，覆盖 max_processes 与 max_queue 非法值回落。
+func TestConfigurePluginConcurrencyBounds(t *testing.T) {
+	prev := currentConfig()
+	t.Cleanup(func() { activeConfig.Store(prev) })
+
+	invalid := mustJSON(t, map[string]any{
+		"config_yaml": []byte("max_processes: 0\nmax_queue: -3\n"),
+	})
+	if err := configurePlugin(invalid); err != nil {
+		t.Fatalf("非法并发配置不应导致解析失败：%v", err)
+	}
+	cfg := currentConfig()
+	if cfg.MaxProcesses != defaultMaxProcesses {
+		t.Fatalf("max_processes=0 应回落默认值 %d，实际 %d", defaultMaxProcesses, cfg.MaxProcesses)
+	}
+	if cfg.MaxQueue != defaultMaxQueue {
+		t.Fatalf("max_queue 负值应回落默认值 %d，实际 %d", defaultMaxQueue, cfg.MaxQueue)
+	}
+
+	valid := mustJSON(t, map[string]any{
+		"config_yaml": []byte("max_processes: 2\nmax_queue: 0\n"),
+	})
+	if err := configurePlugin(valid); err != nil {
+		t.Fatalf("合法并发配置不应导致解析失败：%v", err)
+	}
+	cfg = currentConfig()
+	if cfg.MaxProcesses != 2 || cfg.MaxQueue != 0 {
+		t.Fatalf("合法并发配置未按显式值生效：%+v", cfg)
 	}
 }
 
@@ -278,4 +400,28 @@ func truncateForTest(s string) string {
 		return s
 	}
 	return s[:200] + "..."
+}
+
+// mustJSON 把值编码为测试 JSON 字节。
+// [参数] t: 测试上下文；v: 待编码值。
+// [返回] JSON 字节。
+// 最近修改时间：2027-01-01 20:35:00；改动原因：从已删除旧测试迁入共享编码辅助。
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, errMarshal := json.Marshal(v)
+	if errMarshal != nil {
+		t.Fatalf("编码失败：%v", errMarshal)
+	}
+	return raw
+}
+
+// truncateText 截断测试提示文本。
+// [参数] s: 原始文本；n: 保留字节数。
+// [返回] 截断后的文本。
+// 最近修改时间：2027-01-01 20:35:00；改动原因：从已删除旧测试迁入共享截断辅助。
+func truncateText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -71,36 +70,5 @@ func TestClampPromptKeepsEmojiIntact(t *testing.T) {
 	}
 	if n := utf8.RuneCountInString(got); n > promptCharLimit {
 		t.Fatalf("裁剪后仍有 %d 字符，超过上限 %d", n, promptCharLimit)
-	}
-}
-
-// TestBuildCompletionRequestClampsPrompt 校验最终发往上游的 text 不超过上限。
-// [参数] t: 测试上下文。
-// [返回] 无。
-// 最近修改时间：2026-12-15 02:15:00；改动原因：新增，验证超长提示词裁剪。
-func TestBuildCompletionRequestClampsPrompt(t *testing.T) {
-	body := buildCompletionRequest(newRequestInput(requestInput{
-		Account: completionTestAccount(),
-		Text:    strings.Repeat("测", promptCharLimit+10),
-		Mode:    textMode(),
-	}))
-	got := body.Messages[0].ContentBlock[0].Content.TextBlock.Text
-	if n := utf8.RuneCountInString(got); n > promptCharLimit {
-		t.Fatalf("buildCompletionRequest 发往上游的 text 应不超过上限，实际 %d", n)
-	}
-}
-
-// TestBuildSamanthaRequestClampsPrompt 校验 samantha 通道的正文同样不超过上限。
-// [参数] t: 测试上下文。
-// [返回] 无。
-// 最近修改时间：2026-12-15 02:15:00；改动原因：新增，验证超长提示词裁剪。
-func TestBuildSamanthaRequestClampsPrompt(t *testing.T) {
-	body := buildSamanthaRequest(samanthaTestAccount(), strings.Repeat("测", promptCharLimit+10), textMode(), false)
-	inner := map[string]string{}
-	if errUnmarshal := json.Unmarshal([]byte(body.Messages[0].Content), &inner); errUnmarshal != nil {
-		t.Fatalf("samantha content 必须是字符串化 JSON：%v", errUnmarshal)
-	}
-	if n := utf8.RuneCountInString(inner["text"]); n > promptCharLimit {
-		t.Fatalf("buildSamanthaRequest 发往上游的 text 应不超过上限，实际 %d", n)
 	}
 }

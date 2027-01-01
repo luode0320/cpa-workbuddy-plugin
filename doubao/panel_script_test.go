@@ -11,22 +11,19 @@ import (
 
 // panelScriptRe 提取面板里的内联脚本块。
 //
-// 面板只有一个内联 <script>，但按块提取比整页塞进解释器稳：
-// 整页解析会连带 HTML 文本，goja 会在无关的引号上先报错。
+// 面板有两个内联 <script>（头部主题同步与主体逻辑），按块提取比整页塞进
+// 解释器稳：整页解析会连带 HTML 文本，goja 会在无关的引号上先报错。
 var panelScriptRe = regexp.MustCompile("(?s)<script>(.*?)</script>")
 
 // TestPanelInlineScriptsParse 校验面板内联脚本能被 JavaScript 引擎解析。
 //
 // 面板 HTML 走 go:embed 打进二进制，脚本里一处多余的右括号就会让浏览器
-// 整个面板白屏：所有账号、额度、总积分都加载不出来（2026-12-13 生产实测
-// panel.html 的 quotaRow 陈旧分支多一个 ")"，页面只剩"加载中…"）。
-// 纯字符串断言查不出这类错误，只有真解析一遍才能拦住。
+// 整个面板白屏。纯字符串断言查不出这类错误，只有真解析一遍才能拦住。
 //
-// goja 是仓库已有的依赖（doubao/go.mod），签名 SDK 本就在里面跑，
-// 不为这一个测试引入新库。
+// goja 是仓库已有的依赖（doubao/go.mod），不为这一个测试引入新库。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-12-13 22:10:00；改动原因：新增，拦截面板 JS 语法错误导致的白屏。
+// 最近修改时间：2027-01-02 00:15:00；改动原因：面板脚本轻量化后保留语法解析守卫。
 func TestPanelInlineScriptsParse(t *testing.T) {
 	matches := panelScriptRe.FindAllStringSubmatch(string(panelHTML), -1)
 	if len(matches) == 0 {
@@ -41,24 +38,42 @@ func TestPanelInlineScriptsParse(t *testing.T) {
 	}
 }
 
-// TestPanelStaleQuotaRowTitleKeepsReason 校验陈旧快照行的提示语保留失败原因。
-//
-// 陈旧分支的 title 由两段拼成（刷新失败说明 + 上次抓取时间 + 失败原因），
-// 拼接表达式多一个右括号时脚本直接解析失败；这里再钉一次拼接后的实际文本，
-// 防止只修语法却把原因段落漏掉。
+// TestPanelInlineScriptsUseCLIFlows 校验面板脚本定义命令行交互函数并移除旧能力函数。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-12-13 22:10:00；改动原因：新增，陈旧行提示语完整性。
-func TestPanelStaleQuotaRowTitleKeepsReason(t *testing.T) {
+// 最近修改时间：2027-01-02 00:15:00；改动原因：替换旧陈旧快照断言，锁定扫码轮询、退出登录、刷新模型与测试入口。
+func TestPanelInlineScriptsUseCLIFlows(t *testing.T) {
 	html := string(panelHTML)
-	if !strings.Contains(html, "本次刷新失败，显示上次成功抓取的额度") {
-		t.Error("陈旧快照行应说明本次刷新失败")
+	required := []string{
+		"function startScanLogin",
+		"function startLoginPolling",
+		"function stopLoginPolling",
+		"function confirmLogoutAuth",
+		"function refreshModelCatalog",
+		"function runTestModel",
+		"function loadOverview",
+		"function renderOverview",
 	}
-	if !strings.Contains(html, "；原因：") {
-		t.Error("陈旧快照行应带出失败原因")
+	for _, fn := range required {
+		if !strings.Contains(html, fn) {
+			t.Errorf("面板脚本应定义 %q", fn)
+		}
 	}
-	// 拼接式里 esc(...) 只应包住说明文案与原因，不应把结果再整体转义一次。
-	if strings.Count(html, "esc(\"本次刷新失败，显示上次成功抓取的额度\"") != 1 {
-		t.Error("陈旧快照说明文案的转义调用应恰好一处")
+	forbidden := []string{
+		"function loadQuota",
+		"function exportAuth",
+		"function exportAuthZip",
+		"function importAuth",
+		"function openLoginBridge",
+		"function renewRow",
+		"function riskRow",
+		"function cooldownRow",
+		"function quotaRow",
+		"function quotaTotalItem",
+	}
+	for _, fn := range forbidden {
+		if strings.Contains(html, fn) {
+			t.Errorf("面板脚本不应再定义旧函数 %q", fn)
+		}
 	}
 }

@@ -1,11 +1,11 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
@@ -355,30 +355,31 @@ func TestEstimateTokens(t *testing.T) {
 	}
 }
 
-// TestDecodeExecutorRequestRejectsEmptyMessages 校验空 messages 被拒。
+// TestDecodeCLIExecutorRequestRejectsEmptyMessages 校验命令行请求缺少 messages 时被拒。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，请求入口负向用例。
-func TestDecodeExecutorRequestRejectsEmptyMessages(t *testing.T) {
-	raw, _ := json.Marshal(map[string]any{
-		"auth_id":      doubaoAuthFilePrefix + "nobody",
-		"storage_json": []byte(`{"cookie_header":"` + validCookieHeader + `"}`),
-		"payload":      []byte(`{"model":"doubao/video"}`),
+// 最近修改时间：2027-01-01 20:45:00；改动原因：执行入口切换到命令行路径，空消息断言改写。
+func TestDecodeCLIExecutorRequestRejectsEmptyMessages(t *testing.T) {
+	storage, _ := json.Marshal(StoredAuth{AuthID: doubaoAuthFilePrefix + "cli-empty", ProfileDir: t.TempDir(), Label: "命令行账号"})
+	raw, _ := json.Marshal(pluginapi.ExecutorRequest{
+		AuthID:      doubaoAuthFilePrefix + "cli-empty",
+		StorageJSON: storage,
+		Payload:     []byte(`{"model":"doubao/deepseek-v4.1-flash"}`),
 	})
-	if _, _, _, err := decodeExecutorRequest(raw); err == nil {
-		t.Fatal("缺少 messages 应被拒绝")
+	if _, isCLI, err := decodeCLIExecutorRequest(raw); !isCLI || err == nil {
+		t.Fatalf("缺少 messages 的命令行请求应被拒绝：isCLI=%v err=%v", isCLI, err)
 	}
 }
 
-// TestResolveExecutionAuthFromStorage 校验优先使用宿主下发的凭据快照。
+// TestResolveExecutionAuthFromStorage 校验优先使用宿主下发的账号快照。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，凭据来源优先级。
+// 最近修改时间：2027-01-01 20:45:00；改动原因：账号快照改为命令行数据结构。
 func TestResolveExecutionAuthFromStorage(t *testing.T) {
 	storage, _ := json.Marshal(StoredAuth{
-		AuthID:       doubaoAuthFilePrefix + "fromstorage",
-		CookieHeader: validCookieHeader,
-		Label:        "宿主下发",
+		AuthID:     doubaoAuthFilePrefix + "fromstorage",
+		ProfileDir: t.TempDir(),
+		Label:      "宿主下发",
 	})
 	sa, err := resolveExecutionAuth(&pluginapi.ExecutorRequest{
 		AuthID:      doubaoAuthFilePrefix + "ignored",
@@ -395,7 +396,7 @@ func TestResolveExecutionAuthFromStorage(t *testing.T) {
 // TestResolveExecutionAuthMissing 校验无账号时给出可操作提示。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，空账号提示。
+// 最近修改时间：2027-01-01 20:45:00；改动原因：保持空账号提示断言。
 func TestResolveExecutionAuthMissing(t *testing.T) {
 	dir := t.TempDir()
 	setAccountsDir(dir)
@@ -413,154 +414,26 @@ func TestResolveExecutionAuthMissing(t *testing.T) {
 // TestExecutorExecuteRejectsNoMessages 校验执行入口对空请求体的拒绝。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，执行入口负向用例。
+// 最近修改时间：2027-01-01 20:45:00；改动原因：使用命令行账号快照覆盖入口负向用例。
 func TestExecutorExecuteRejectsNoMessages(t *testing.T) {
-	storage, _ := json.Marshal(StoredAuth{AuthID: doubaoAuthFilePrefix + "x", CookieHeader: validCookieHeader})
-	raw, _ := json.Marshal(pluginapi.ExecutorRequest{StorageJSON: storage, Payload: []byte(`{"model":"doubao/video"}`)})
+	storage, _ := json.Marshal(StoredAuth{AuthID: doubaoAuthFilePrefix + "x", ProfileDir: t.TempDir()})
+	raw, _ := json.Marshal(pluginapi.ExecutorRequest{StorageJSON: storage, Payload: []byte(`{"model":"doubao/deepseek-v4.1-flash"}`)})
 	if _, err := executorExecute(raw); err == nil {
 		t.Fatal("无 messages 时应被拒绝")
 	}
 }
 
-// TestExecutorExecuteNonStream 走 httptest 上游验证非流式端到端。
+// TestPumpCompletionStreamEmitsError 校验旧流式异步错误路径已移除；此处保留错误明细上报辅助断言。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，executor 非流式链路。
-func TestExecutorExecuteNonStream(t *testing.T) {
-	stream := strings.Join([]string{
-		"event: SSE_ACK",
-		`data: {"ack_client_meta":{"conversation_id":"conv-9"}}`,
-		"",
-		"event: STREAM_MSG_NOTIFY",
-		`data: {"content":{"content_block":[{"block_type":10000,"content":{"text_block":{"text":"答案是 2"}}}]}}`,
-		"",
-		"event: SSE_REPLY_END",
-		"data: {}",
-		"",
-	}, "\n")
-	_, _, cleanup := newCompletionTestServer(t, stream)
-	defer cleanup()
-
-	storage, _ := json.Marshal(completionTestAccount())
-	payload := []byte(`{"model":"doubao/video","messages":[{"role":"user","content":"1+1=?"}]}`)
-	raw, _ := json.Marshal(pluginapi.ExecutorRequest{StorageJSON: storage, Payload: payload})
-
-	out, err := executorExecute(raw)
-	if err != nil {
-		t.Fatalf("执行失败：%v", err)
-	}
-
-	var env struct {
-		OK     bool `json:"ok"`
-		Result struct {
-			Payload []byte `json:"Payload"`
-		} `json:"result"`
-	}
-	if errUnmarshal := json.Unmarshal(out, &env); errUnmarshal != nil {
-		t.Fatalf("响应应为合法信封：%v", errUnmarshal)
-	}
-	if !env.OK {
-		t.Fatalf("执行应成功：%s", truncateText(string(out), 300))
-	}
-
-	// 宿主的 ExecutorResponse 无 json tag，字段名为 PascalCase。
-	var resp map[string]any
-	if errUnmarshal := json.Unmarshal(env.Result.Payload, &resp); errUnmarshal != nil {
-		t.Fatalf("Payload 应为 OpenAI JSON：%v", errUnmarshal)
-	}
-	if resp["object"] != "chat.completion" {
-		t.Errorf("object 应为 chat.completion，实际 %v", resp["object"])
-	}
-	choices := resp["choices"].([]any)
-	msg := choices[0].(map[string]any)["message"].(map[string]any)
-	if msg["content"] != "答案是 2" {
-		t.Errorf("正文错误：%v", msg["content"])
-	}
-	if resp["conversation_id"] != "conv-9" {
-		t.Errorf("会话 id 应透传，实际 %v", resp["conversation_id"])
-	}
-}
-
-// TestExecutorExecuteStreamSyncCollect 校验无 stream_id 时同步收集帧。
-// [参数] t: 测试上下文。
-// [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，同步流式兜底链路。
-func TestExecutorExecuteStreamSyncCollect(t *testing.T) {
-	stream := strings.Join([]string{
-		"event: STREAM_MSG_NOTIFY",
-		`data: {"content":{"content_block":[{"block_type":10000,"content":{"text_block":{"text":"答"}}}]}}`,
-		"",
-		"event: CHUNK_DELTA",
-		`data: {"text":"案"}`,
-		"",
-		"event: SSE_REPLY_END",
-		"data: {}",
-		"",
-	}, "\n")
-	_, _, cleanup := newCompletionTestServer(t, stream)
-	defer cleanup()
-
-	storage, _ := json.Marshal(completionTestAccount())
-	payload := []byte(`{"model":"doubao/video","stream":true,"messages":[{"role":"user","content":"1+1=?"}]}`)
-	raw, _ := json.Marshal(pluginapi.ExecutorRequest{StorageJSON: storage, Payload: payload})
-
-	out, err := executorExecuteStream(raw)
-	if err != nil {
-		t.Fatalf("执行失败：%v", err)
-	}
-
-	var env struct {
-		Result struct {
-			Headers map[string][]string `json:"headers"`
-			Chunks  []struct {
-				Payload []byte `json:"Payload"`
-			} `json:"chunks"`
-		} `json:"result"`
-	}
-	if errUnmarshal := json.Unmarshal(out, &env); errUnmarshal != nil {
-		t.Fatalf("响应应为合法信封：%v", errUnmarshal)
-	}
-	if env.Result.Headers["Content-Type"][0] != "text/event-stream" {
-		t.Errorf("响应头应为 SSE，实际 %+v", env.Result.Headers)
-	}
-	if len(env.Result.Chunks) < 2 {
-		t.Fatalf("应至少产生增量帧与终止帧，实际 %d 帧", len(env.Result.Chunks))
-	}
-
-	// 首帧应带 role，末帧 finish_reason=stop。
-	var first map[string]any
-	_ = json.Unmarshal(env.Result.Chunks[0].Payload, &first)
-	firstDelta := first["choices"].([]any)[0].(map[string]any)["delta"].(map[string]any)
-	if firstDelta["role"] != "assistant" {
-		t.Errorf("首帧应带 role，实际 %+v", firstDelta)
-	}
-
-	var last map[string]any
-	_ = json.Unmarshal(env.Result.Chunks[len(env.Result.Chunks)-1].Payload, &last)
-	if last["choices"].([]any)[0].(map[string]any)["finish_reason"] != "stop" {
-		t.Errorf("末帧应为终止帧，实际 %+v", last)
-	}
-}
-
-// TestPumpCompletionStreamEmitsError 校验上游失败时向宿主发送错误信号。
-// [参数] t: 测试上下文。
-// [返回] 无。
-// 最近修改时间：2026-10-17；改动原因：新增，流式错误路径覆盖。
+// 最近修改时间：2027-01-01 20:45:00；改动原因：旧流式执行函数删除，改为直接验证错误明细结构。
 func TestPumpCompletionStreamEmitsError(t *testing.T) {
-	stream := "event: STREAM_ERROR\ndata: {\"error_code\":710012001,\"error_msg\":\"LoginInvalid\"}\n\n"
-	_, sa, cleanup := newCompletionTestServer(t, stream)
-	defer cleanup()
-	sa.PhysicalPath = ""
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		pumpCompletionStream(streamRunParams{streamID: "test-stream", account: sa, mode: generationMode{Skill: skillVideoGen, Kind: "video"}, resume: resumePoint{}, video: normalizeVideoParams(0, "", ""), chat: &chatRequest{Model: "doubao/video"}, prompt: "生成一段海浪短视频"})
-	}()
-	select {
-	case <-done:
-	case <-context.Background().Done():
-		t.Fatal("不应走到这里")
+	payload := streamErrorPayload("test-stream", "上游失败", pluginabi.NewError("upstream_error", "上游失败"))
+	if payload["stream_id"] != "test-stream" || payload["error"] != "上游失败" {
+		t.Fatalf("流式错误载荷不符：%+v", payload)
+	}
+	if payload["error_detail"] == nil {
+		t.Fatal("流式错误载荷应带 error_detail")
 	}
 }
 

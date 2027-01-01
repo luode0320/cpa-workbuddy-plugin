@@ -1,371 +1,269 @@
 # doubao-provider
 
-豆包（Doubao）Provider 插件：把豆包网页端账号能力封装为 CPA 的 OpenAI 兼容 Provider。
+豆包（Doubao）Provider 插件：调用官方命令行程序 `doubao`（`@bytedance/doubao-cli`），
+把豆包账号的文本对话能力封装为 CPA 的 OpenAI 兼容 Provider。
 
-本插件只做**视频生成**一件事。图片生成已于 0.1.30 按 `CHG-001` 删除；工作模式对话、
-技能文本对话、每日签到、额度查询、令牌用量上报都不在范围内（2026-11-17 起）。
+2.0.0 是破坏性升级：插件从豆包网页端逆向协议与 Cookie 登录态切换为官方命令行程序的
+独立登录态与子进程执行。旧版的视频生成、图片输入、配额查询、每日签到、Cookie 导入导出、
+腾讯文档书签授权、msToken 续期与保活、账号调度器能力均已下线。
 
-## 能力
+> 仍在依赖旧版视频等能力的部署，请停留在 `1.5.8`，不要升级到 `2.0.0`。
 
-- 视频生成（`doubao/video` → 上游 skill 5）：异步产物，**两段式**。首轮返回
-  参数确认与 `conversation_id`，调用方带上该 id 再发一次才会真正开始生成；成品由
-  确认轮之后的 `/im/chain/single` 消息链回灌，不推给本次连接
-- 多账号池与阶梯冷却故障转移
-- 管理面板：密钥零输入（自动从 CPA 主面板读取，兜底 URL 参数与手工输入）、
-  书签一键授权 / 批量导入凭证（粘贴 / 多选 JSON 文件）、导出账号（单文件 JSON / ZIP）、
-  账号筛选排序汇总、启停 / 删除 / 单账号能力探活（只判首轮通路是否建立，详见下文
-  「面板与密钥」）
+## 部署前置
+
+插件**不打包、不分发**官方命令行程序。部署环境需要自行安装官方 `@bytedance/doubao-cli`
+并提供可执行的 `doubao` 二进制（已用 `2.43.1` 完成真实链路验证）。官方包为专有许可，
+插件只负责在运行期定位并调用它，不随发布物分发。
+
+| 官方支持平台 | 说明 |
+|---|---|
+| Linux x64 | 原生二进制 |
+| Linux arm64 | 原生二进制 |
+| Windows x64 | 原生二进制 |
+| macOS arm64 | 原生二进制 |
+
+官方 `artifacts.json` 与 README 只提供以上四个平台；`2.0.0` 的注册表资产只保留这四个
+平台，旧版六平台中的 macOS x64 与 Windows arm64 不再提供。
+
+二进制定位顺序：
+
+1. 配置项 `cli_path` 指定的路径；配置后不可执行会直接报错，不回落；
+2. 常见数据目录：优先 `XDG_DATA_HOME/doubao_cli/app/current/doubao`（Windows 为
+   `%LOCALAPPDATA%\doubao_cli\app\current\doubao.exe`），再查用户目录下的默认数据根；
+3. 系统 `PATH` 中的 `doubao`（Windows 为 `doubao.exe`）。
+
+全部找不到时，错误信息会列出检查过的路径，提示配置 `cli_path` 或安装官方命令行程序。
+命令行程序缺失、版本异常或登录态失效都会在请求前给出明确错误，不会回落到任何旧网页链路。
+
+每个账号需要单独用官方命令行程序扫码登录，登录态保存在每账号独立的 `profile_dir` 中。
+部署时建议为命令行进程配置独立低权限用户或受限容器，并确保插件配置、凭据文件与其他账号
+目录对它不可读（见下文「权限与隔离边界」）。
+
+## 能力范围
+
+- 文本对话：OpenAI Chat Completions、Anthropic Claude、OpenAI Responses 三种协议入口；
+- 非流式与流式输出，思考内容按各协议字段输出；
+- 多账号池：账号由宿主选号并路由，每个账号保留独立登录数据目录与模型目录缓存；
+- 模型目录：从官方命令行 `model list --json` 读取，按稳定展示名生成 `doubao/` 别名；
+- 扫码登录：面板启动官方 `doubao login --qr=png`，展示二维码并轮询登录结果；
+- 并发闸与有界队列、总超时/空闲超时、输出字节上限、取消与超时终止进程组；
+- 可选会话通道传输（`acp`）与空闲进程池；默认传输为一次性 `stream-json`；
+- 管理面板：总览、账号列表、扫码登录、退出登录、启用禁用、删除、刷新模型目录与单账号测试。
+
+不提供以下能力：
+
+- 客户端 tools / function calling：不承接外层工具声明，也不向客户端返回 `tool_calls`；
+- 视频生成、图片输入、配额查询、每日签到、邀请码等旧网页能力；
+- 旧 Cookie 导入、导出、书签一键授权与旧 msToken 续期/保活；
+- 宿主文件系统与终端工具注入；
+- 打包官方命令行程序。
 
 ## 模型
 
-对外模型名统一带 `doubao/` 前缀，只有一条：
+对外模型名统一带 `doubao/` 前缀，别名由命令行模型目录中的稳定展示名生成：转小写，空格、
+下划线、斜杠、冒号与中英文括号替换为连字符并压缩重复连字符。模型编号带日期后缀变化时，
+稳定别名仍解析到当期编号。
 
-| 模型 | 上游 skill | 说明 |
-|---|---|---|
-| `doubao/video` | 5 | 视频生成。首轮给参数确认，带 `conversation_id` 再发一次才出片 |
+常见写法：
 
-`doubao/image` 已删除：请求它会得到 400 `model_not_found`（`unknown provider for model doubao/image`，由宿主目录先行拦截）。未知名一律报错，不再回落到
-任何默认模型：静默回落会让调用方以为在测生视频，实际打到了别的东西上。豆包上游
-另有一套内部代号（`4tbp`、`anceba` 等），插件没有代号到模型的映射表，因此代号只
-作为排障信息附带。
+- `doubao/deepseek-v4.1-flash`：展示名 `DeepSeek V4.1 Flash` 生成的稳定别名；
+- `doubao/auto`：展示名 `Auto` 生成的稳定别名；
+- 直接传当期编号（如 `person-deepseek-v4-1-flash-261017`）或展示名也可匹配；
+- 请求未指定模型时使用模型目录中标记为默认的模型，没有默认模型时取第一条。
 
-## 视频参数
+未知模型直接报错：`不支持的模型 ...：命令行模型目录中未找到`，不会静默回落默认模型。
+模型目录按账号缓存（`model_cache_seconds`，默认 300 秒）；刷新失败时，如已有上次成功目录，
+本次继续使用上次成功目录并记录日志。面板「刷新模型目录」会绕过缓存 TTL 逐账号强制刷新，
+仍保留失败兜底。
 
-`doubao/video` 支持三个可选平铺字段，与续接点同层：
+## 登录与账号
 
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| `video_duration` | 整数 | 目标时长（秒），合法区间 1~60，缺省 10 |
-| `video_resolution` | 字符串 | 目标清晰度，缺省 `720p` |
-| `video_ratio` | 字符串 | 画面比例，缺省 `auto` |
+登录采用官方命令行程序的二维码登录，**不能导入旧网页 Cookie 登录态**：
 
-三个字段只在视频模式下生效。传了非缺省值时，首轮提示词会追加
-一段「视频参数要求：时长 N 秒、清晰度 X、画面比例 Y」，确认轮 `chat_ability` 的
-`ability_param` 用同一套值提交 —— 两处取自同一个 `videoParams`，不会出现「上游
-对用户承诺 5 秒、实际提交 10 秒」的脱钩（0.1.27 前的缺陷）。不传时与旧版逐字节一致。
+1. 面板或宿主登录入口启动 `doubao login --qr=png`，隔离到该账号的独立数据目录；
+2. 插件读取 `QR_IMAGE=<路径>` 对应的 PNG，转为 data URL 返回；
+3. 轮询阶段执行 `doubao auth status --verify`，登录成功后写入账号文件并返回成功；
+4. 登录会话有效期 15 分钟，二维码过期或等待超时需要重新发起。
 
-越界不报错，按缺省处理：`video_duration` 超出 1~60、清晰度或比例为空白串时回落默认档，
-避免一个笔误让整次生成失败。
+登录命令持锁切换账号期间，`auth status` 可能返回 `conflict: 正在切换账号`，插件把这种
+过渡态保持为 `pending` 继续轮询，不误判为失败。
 
-响应里视频条目的 `media[].duration` 是**产物真实时长**（上游给的浮点秒，如 `10.08`），
-与请求的目标时长不是一回事：上游可能取整或改写。
+账号文件位于 `~/.antigravity_cockpit/doubao_accounts/`（或宿主凭据目录），文件名
+`doubao-<8位摘要>.json`，包含以下字段：
 
-## 接入方式
-
-插件挂在 CPA 宿主上对外提供 OpenAI 兼容接口，调用方只需要 baseURL 与 API Key 两样东西。
-
-| 项 | 值 |
+| 字段 | 说明 |
 |---|---|
-| Base URL | `https://cpa.luode.vip/v1` |
-| API Key | CPA 宿主 `config.yaml` 的 `access.api-keys` 列表里的任一条，以 `Authorization: Bearer <key>` 发送 |
-| 端点 | `POST /v1/chat/completions`，请求体与 OpenAI 完全一致 |
+| `type` / `provider` | 账号类型与 Provider 标识 |
+| `auth_id` | 账号标识，登录后由用户标识摘要生成 |
+| `profile_dir` | 该账号独立的命令行数据目录（Linux/macOS 通过 `XDG_DATA_HOME`，Windows 通过 `LOCALAPPDATA` 注入） |
+| `user_id` | 可选的数字用户标识 |
+| `auth_invalid` | 标记登录态失效、待重新扫码 |
+| `label` / `disabled` | 展示标签与禁用状态 |
+| `created_at` / `updated_at` | 时间戳 |
 
-`GET /v1/models` 要同一个 Key：不带或带错都返回 HTTP 401。目录里 `owned_by=doubao-provider`
-的条目中只有 `doubao/video` 是可用的能力别名，其余是上游内部代号原样透传，不要拿它们发请求。
+执行与登录时每账号一份独立 `profile_dir`，互不覆盖；执行还按请求创建独立空工作目录，
+请求结束清理。账号缺少 `profile_dir` 或仍携带旧 `cookie_header`/`cookies` 字段时会被
+拒绝（`旧 Cookie 字段不能作为命令行账号凭据` 或 `账号缺少 profile_dir，旧 Cookie 账号需重新扫码登录命令行`）。
 
-### 两段式调用
+管理动作：
 
-视频必须发两次：第一次只拿续接点，第二次才真的出片。
+- **启用 / 禁用**：禁用只影响宿主路由与插件可用账号，不删除登录数据目录；
+- **退出登录**：先在该账号数据目录执行 `doubao logout`，再删除账号文件；
+- **删除**：删除账号文件；不保留旧 Cookie 账号兼容路径；
+- **单账号测试**：使用指定模型发起一次真实文本请求并返回结果摘要。
 
-1. **首轮**只发提示词。上游回一段参数确认文本（这一轮不产生产物），响应**顶层**带
-   `conversation_id` / `section_id` / `message_index` 三个续接点。
-2. **确认轮**把这三个值原样带回，`content` 填「确认，开始生成」。这一次才开始生成并
-   阻塞等待成品，成功时响应**顶层** `media` 数组给出视频直链。
+## 协议与请求处理
 
-三个续接点与三个视频参数（`video_duration` / `video_resolution` / `video_ratio`）都是
-**请求体顶层平铺字段**，不在 `metadata` 里。官方 openai SDK 用 `extra_body` 传即可：SDK
-会把它们透传到顶层，响应侧的续接点也能从 `model_dump()` 顶层读回。
+接入方式与旧版一致：调用方使用 CPA 的 base URL 与 API Key。插件声明支持三种输入与输出格式：
 
-**不带续接点的第二次请求不会报错，但会另起一个全新会话**，上游把「确认，开始生成」当成
-新需求，自己编一套参数重来一遍，永远拿不到上一轮那个成品。这是最容易踩的坑。
+| 协议 | 说明 |
+|---|---|
+| `openai` | OpenAI Chat Completions，`POST /v1/chat/completions` |
+| `claude` | Anthropic Messages 形态 |
+| `openai-response` | OpenAI Responses 形态 |
 
-### 首轮就拒答：先确认账号当前还能不能出片
+- 非流式请求把消息压平为提示词写入命令行标准输入，聚合文本与思考内容后转回客户端格式；
+- 流式请求把命令行事件逐行解析，文本增量与思考增量按到达顺序输出；同步收集模式在
+  无宿主 `stream_id` 时返回分块列表；
+- 请求状态码映射：登录失效 `401`（凭据级，账号标记待重新登录）、权限拒绝 `403`（请求级）、
+  限流或容量不足 `429`（可重试，读取 `retry_after`，缺省 5 秒；队列满固定 1 秒）、
+  超时 `504`、其余失败 `500`；
+- 有 `reasoning_effort` 等思考配置时，插件按宿主归一档位映射到命令行 `--effort` 参数；
+  `default_effort` 为空时使用模型默认档位；
+- 未返回真实 token 用量时 `usage` 按字符估算。
 
-正常首轮回的是「参数确认」（模型 / 时长 / 比例）。如果首轮回的是下面这类文本，说明上游
-模型这一次根本没有调用视频技能，**确认轮一定拿不到成品**，不要去发第二次：
+错误与混淆边界：上述状态码按错误文本特征分类；主路径不承诺区分所有上游业务错误，
+未识别形态统一映射为 `500 cli_error` 并保留原始错误文本。
 
-- 「很抱歉，我当前没办法直接生成并输出视频文件」
-- 「当前这个对话窗口没有视频渲染执行入口，我无法在这里直接提交生成」
-- 「我目前不能直接生成5秒…短视频文件，你可以把提示词拿到支持文生视频的工具里生成」
+## 并发、超时与资源上限
 
-这类回复**照样带 `conversation_id`**，形态上与正常首轮无法区分；照发确认轮会白等满 6 分钟
-（默认 6 分钟，配置项 `video_poll_timeout_seconds`）再返回「等待视频超时」。当前插件不解析首轮正文，只能由
-调用方自己看：首轮正文里没出现你要的时长/比例，就不要发确认轮。
+| 机制 | 默认 | 说明 |
+|---|---|---|
+| 单账号并发进程上限 `max_processes` | 4 | 同一账号同时运行中的命令行进程数；ACP 模式复用常驻进程，仍受同一账号上限约束 |
+| 全局等待队列 `max_queue` | 16 | 并发已满时进入全局有界队列，队列满立即返回 `429` 与 `Retry-After: 1` |
+| 等待被取消/超时 | 无 | 排队请求取消或超时后释放名额，不泄漏槽位 |
+| 非流式超时 `timeout_seconds` | 120 秒 | 非流式总超时 |
+| 流式总超时 `stream_timeout_seconds` | 600 秒 | 流式总时长上限 |
+| 流式空闲超时 | 复用 `timeout_seconds` | 流式在无新事件输出时的空闲上限 |
+| 输出上限 `max_output_bytes` | 4 MiB | 单次运行总输出与单行输出字节上限，超限返回 `cli_output_limit` |
+| ACP 空闲回收 `idle_timeout_minutes` | 30 分钟 | 仅 `acp` 模式生效；回收闲置常驻进程 |
+| ACP 预热进程数 `warm_processes` | 2 | 仅 `acp` 模式生效；不超过单账号上限 |
 
-面板的「测试模型」对 `doubao/video` 返回 `ok:true` 只代表**会话建起来了**（首轮 ACK），
-不保证真能出片，两者不要混为一谈。
+超时或取消时插件终止命令行程序所在进程组（先温和信号，宽限期后强制终止），并回收管道。
 
-### curl
+## 权限与隔离边界
 
-```bash
-# 首轮：只拿续接点，不产生产物
-curl -s https://cpa.luode.vip/v1/chat/completions \
-  -H "Authorization: Bearer $CPA_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "doubao/video",
-    "messages": [{"role":"user","content":"生成一段 5 秒的海浪拍打礁石短视频"}],
-    "stream": false,
-    "video_duration": 5, "video_resolution": "720p", "video_ratio": "16:9"
-  }'
+默认 `permission_mode` 为 `ask_always`，另有 `ask_risky` 与 `always_allow` 可选。
 
-# 确认轮：把上一轮的三个续接点带回来，这一步会阻塞等成品
-curl -s https://cpa.luode.vip/v1/chat/completions \
-  -H "Authorization: Bearer $CPA_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "doubao/video",
-    "messages": [{"role":"user","content":"确认，开始生成"}],
-    "stream": false,
-    "conversation_id": "<首轮的 conversation_id>",
-    "section_id": "<首轮的 section_id>",
-    "last_message_index": <首轮的 message_index>,
-    "video_duration": 5, "video_resolution": "720p", "video_ratio": "16:9"
-  }'
-```
+实测边界必须如实说明：
 
-确认轮成功时响应顶层 `media` 形如：
+- `ask_always` 会拒绝**工作目录之外的写入**（返回 `permission_denials`，文件未创建）；
+- 它**不会拦截工作目录之外的读取**，Read 工具可读取沙箱外文件；
+- ACP 权限模式 `default` 下，工作目录内 Write 工具被拒绝后，模型仍可能改用 Bash 写入；
+- 因此插件不能宣称提供完整文件隔离或工作目录外读取拦截。
 
-```json
-{"media": [{"type": "video", "url": "https://v26-vdl.doubao.com/...", "duration": 5.057, "width": 384, "height": 216}]}
-```
+部署层约束：每个账号独立数据目录与独立空工作目录；不要在命令行工作目录放置敏感文件；
+建议用独立低权限用户、受限容器或只读挂载隔离命令行进程，使插件配置、凭据文件与其他账号目录
+对该进程不可读。出现权限拒绝请求时插件拒绝授权并映射为 `403`。
 
-`duration` 是产物真实时长，`width` / `height` 是上游给的**预览尺度**，不是成品分辨率
-（成品实测 1280×720）；需要真实分辨率请下载后用 `ffprobe` 读。没有成品直链的占位块不会
-出现在 `media` 里 —— 插件只把带 URL 的成品交出去，封面图不再冒充视频地址。
+## 工具与思考内容
 
-### Python（官方 openai SDK）
+本版本不承接客户端外层 `tools` 声明，也不返回 `tool_calls`。实测中命令行模型会自行调用
+内置文件与命令工具，插件把内部 `tool_use` / `tool_result` 事件降级为思考内容（仅保留工具名、
+入参摘要不超过 200 字符、成功或失败状态），不复制工具返回内容，最终正文仍作为普通文本返回。
+当前版本不支持把宿主工具通过标准输入输出协议注入命令行程序。
 
-```python
-from openai import OpenAI
+## 管理接口与面板
 
-client = OpenAI(base_url="https://cpa.luode.vip/v1", api_key=os.environ["CPA_API_KEY"])
-PARAMS = {"video_duration": 5, "video_resolution": "720p", "video_ratio": "16:9"}
+管理路由挂在 `/v0/management/plugins/doubao-provider/` 下（兼容 `/v0/resource/plugins/doubao-provider/`）：
 
-r1 = client.chat.completions.create(
-    model="doubao/video",
-    messages=[{"role": "user", "content": "生成一段 5 秒的海浪拍打礁石短视频"}],
-    extra_body=PARAMS,
-)
-d1 = r1.model_dump()
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /overview` | 安装状态、版本、二进制路径、模型数量、传输与权限模式、账号状态汇总 |
+| `GET /accounts`、`GET /status` | 账号列表与状态（`ok` / `disabled` / `expired`） |
+| `POST /login/start` | 启动扫码登录，返回 `state`、登录页 `url`、二维码 `qr_image`（可选 `label`） |
+| `GET /login/poll?state=` | 轮询扫码登录状态（`pending` / `success` / `error`） |
+| `POST /logout` | 退出登录并删除账号（body `auth_id`） |
+| `POST /delete` | 删除账号（body `auth_id`） |
+| `POST /enable` / `POST /disable` | 启用或禁用账号（body `auth_id`） |
+| `GET /models?auth_index=` | 列出该账号可测试的模型 |
+| `POST /models/refresh` | 强制刷新全部账号模型目录，返回刷新数量与错误清单 |
+| `POST /test-active` | 单账号真实文本测试（body `auth_index`、可选 `model`） |
 
-r2 = client.chat.completions.create(
-    model="doubao/video",
-    messages=[{"role": "user", "content": "确认，开始生成"}],
-    extra_body={
-        **PARAMS,
-        "conversation_id": d1["conversation_id"],
-        "section_id": d1["section_id"],
-        "last_message_index": d1["message_index"],
-    },
-)
-media = r2.model_dump().get("media") or []
-print(media[0]["url"])
-```
+面板资源：
 
-确认轮的 `choices[0].message.content` 是 **Object[]**（多段 text），不是字符串；首轮才是
-字符串。要按类型分别处理，否则会拿到 `TypeError`。
+- `/panel`：总览、账号卡与操作区。账号卡展示标签、用户标识、登录状态，支持启用/禁用、
+  退出登录、删除与测试；操作区提供扫码登录弹窗与轮询、刷新模型目录与单账号测试；
+- `/login`：扫码登录引导页；
+- `/login/status`：登录页轮询状态接口（供登录桥接页免管理密钥查询）。
 
-### 流式
-
-`stream: true` 时续接点**只在终止帧**：前面所有 `data:` 帧的 `conversation_id` 都是空串，
-只有 `finish_reason` 为 `stop` 的那一帧带完整三个值，之后跟一个 `data: [DONE]`。客户端
-必须在终止帧读，读早了拿到的是空字符串。
-
-## 多账号与会话粘性
-
-视频是两段式的，上游只认**建立会话的那个账号**。插件在首轮成功后把
-`conversation_id → auth_id` 记进内存表（TTL 30 分钟），后续带续接点的请求会被
-钉回同一个账号，不受宿主选号轮转影响。
-
-由此带来两条行为：
-
-- **续接请求不换号**。确认轮失败时直接返回错误，不会拿别的账号重试 —— 换号后
-  `conversation_id` 在新账号上不存在，重试注定失败，还会把那笔额度记到健康账号头上。
-- **绑定账号消失即报错**。绑定账号被删除或停用后，续接请求返回「会话 … 绑定的账号
-  … 已不存在或已停用：请重新发起首轮，不要续接旧会话」，不会悄悄换号。
-
-插件热重载会清空这张表。热重载后仍拿旧 `conversation_id` 续接时，请求退回「沿用
-当前账号」的行为（不报错），但多数情况下拿不到成品，重新发起首轮更省时间。
-
-## 上游频率闸门
-
-豆包对「同一账号 + 同一设备」的调用频率有硬限制，超了回 `710022002`（当前服务访问频繁）。
-实测这个码跟账号额度无关，纯粹看频率：新导入的账号**第一次**测试就可能被拒，而换一个新 token、
-改一个字符都能放行——说明上游数的是请求密度，不是凭据真伪。
-
-插件为此给每个账号加了三道约束，全部在 `throttle.go` 里，四条真实出上游的路径
-（对话、消息链回灌、保活探测、模型发现）都走同一个入口，没有旁路：
-
-- **在途闸**：同一账号同时只允许 `account_max_inflight`（默认 1）个请求在飞；
-- **速率闸**：同一账号两次发起之间至少隔 `account_min_interval_ms`（默认 2000）；
-- **软退避**：收到 `710022002` 后，该账号在 `rate_limit_backoff_seconds`（默认 60 秒）内不再发起新请求。
-
-软退避和阶梯冷却（`failover.go` 里 60 秒×次数、封顶 10 分钟那套）是两回事，故意分开：
-`710022002` **只换号、不记账**。频率限制是可自愈的短时现象，叠一层阶梯冷却会把同一次风控
-罚两次，而且阶梯会一路涨到 10 分钟，一个健康账号会被一次抖动踢下线很久。
-
-另外两处配套：
-
-- 换号重试不再零间隔连打，按 1s / 2s 翻倍并叠加 ±10% 抖动（`executor_failover.go`）；
-  之前一次失败会瞬间放大成三次紧挨着的上游请求，是触发风控的直接放大器。
-- 面板「测试」按钮同一账号 30 秒内只允许点一次，连点直接返回等待提示，不会把一次误点
-  放大成多个上游请求。
-
-## 已知限制
-
-- 上游不返回 token 用量，响应里的 `usage` 是按字符估算（`estimated: true`）
-- 豆包客户端协议没有原生 Function Calling：带 `tools` 的请求走插件内的工具调用桥接——工具清单与参数 Schema 写进提示词，模型用语言标记 `tool_call` 的围栏块表达调用，插件翻成标准 `tool_calls` / `function_call`。不带 `tools` 的普通聊天零介入，视频形态与 `tool_choice=none` 不启用
-- 视频生成要等 1~5 分钟，产物地址有 `url_expire`，过期后需要重新生成
-- 视频模型代号固定为 `seedance_v2.0_mini`，插件不让调用方指定（换模型属能力变更，
-  不是参数）
-- 视频「确认」轮依赖会话续接（`conversation_id` + `last_section_id` +
-  `last_message_index`），丢掉 id 就只能重新从参数确认开始
-- 生视频消耗账号额度；账号未投放视频能力时上游会回明确错误码
-- 确认轮等待分两段，两个时长都是**视频专属配置项**，与对话超时互不影响：
-  `video_poll_timeout_seconds`（默认 360）是等产物的总时长，`video_creation_wait_seconds`
-  （默认 120）是等上游落下第一个创作块的上限。后者是「上游拒答也会返回续接点」的补救：
-  没开始渲染时会在 120 秒内报「上游没有开始渲染」，而不是干等满 6 分钟。
-  上游出片时长波动很大：2026-11-20 实测同一账号 02:24 那次 130 秒就出片，02:33 起连续 4 次
-  等到 6 分钟仍未产出、回「等待视频超时（6m0s）」。超时不代表请求写错，可用同一个
-  `conversation_id` 再发一次确认轮
-- 上游对视频有最低 4 秒时长限制：传更短的值不会报错，上游会自行抬到 4 秒并在确认文本里说明
-- 面板「测试」只能判到「首轮会话建起来了」：首轮本来就不产生产物，能否真出片
-  要带续接点再发确认轮才知道。上游还会先建会话再回一段拒答文本，这两种态在流里无法
-  区分，所以成功文案写的是「首轮通路正常」而不是「活跃成功」
-- `msToken` 靠业务请求的响应头自动续期（见下方「风控令牌续期」）。它**没有固定有效期**：
-  上游只做形态/长度粗判。真正需要人工介入的表现是 token 已经失效到一次请求都发不出去，
-  此时需要用户重新点一次授权书签
-- 续期发生在业务请求之后，因此「token 已经失效到发不出任何请求」这一态仍需人工介入；
-  插件无法凭空生成一个上游认可的 token（`mssdk.bytedance.com` 的换 token 端点要设备侧
-  加密串 `strData`，算不出来）
-- 频率闸门是进程内的：多个宿主实例各算各的，跨实例限流不在这套机制里
-- 软退避只认 `710022002`。上游若用别的业务码表达频率限制，需要另外补
-
-## 风控令牌续期
-
-`/chat/completion` 除了 Cookie 还要求两个风控参数：`msToken`（长效）与 `a_bogus`
-（每次现算）。`a_bogus` 由内嵌的官方 `bdms-sdk` 在 goja 里现算，插件不必操心；
-`msToken` 的续期链路是：
-
-1. 首次由授权书签从页面 `localStorage.xmst` 取回，随授权一起落盘；
-2. 之后**每次业务请求**都会从上游响应头拿到一个新的 `x-ms-token`，插件立即写回账号文件。
-
-因此只要账号还在正常出字，`msToken` 就会一直跟着刷新，不需要用户再点书签。
-上游对 token 只做形态/长度粗判（实测：全随机值回 `710022002`，空值、改一个字符重复粘贴
-都放行，截断一半才判伪造），所以插件落盘前只做字符集校验，不写死长度或有效期。
-
-### 空闲期保活
-
-上面那条链路有个前提：得有业务请求。整段时间没有调用时，响应头就不会来，`msToken`
-也就停在原地（实测空闲 4 小时 43 分，账号文件里的 token 一个字节没变）。为此插件内置了
-一个保活定时器：
-
-- 每隔 `keepalive_interval_seconds`（默认 1800 秒，即 30 分钟）向
-  `/samantha/user/preference/get` 发一次只读偏好查询，从响应头接管新的 `x-ms-token` 并写回账号文件；
-- 选这个端点的原因：它不需要 `a_bogus` 签名、不消耗对话额度、不改账号状态，每次响应都带 token；
-- 默认开启，想完全静默的实例写 `keepalive_enabled: false` 关掉；
-- 首轮不立刻跑，等第一个 tick；热重载会重建定时器，但不会立刻对上游发请求；
-- 保活失败只记日志，不进 failover 冷却账本——它不属于任何一次请求的失败；
-- 改配置立刻生效：保活协程每 30 秒自己读一次宿主的 `config.yaml`，发现
-  `keepalive_enabled` / `keepalive_interval_seconds` 变了就地重建定时器（见下方「配置生效时机」）。
-
-保活只覆盖「空闲期也能换 token」。如果 token 已经失效到连一次请求都发不出去，
-仍然需要用户重新点一次授权书签。
-
-## 配置生效时机
-
-宿主的 `PUT /v0/management/plugins/doubao-provider/config` 会触发一次插件 reconfigure，但**下发的
-是宿主合成的默认运行期配置（只有 `enabled` 与 `priority`），不含用户写的 `config_yaml`**
-（对应宿主 `normalizedConfigNode` 里 `item.Raw.Kind == 0` 的分支）。所以插件不能指望 reconfigure
-拿到用户配置，`configurePlugin` 收到的 `config_yaml` 通常是空的，值会回落到默认。
-
-插件对此的应对是自巡检：`hostconfig.go` 直接读宿主的 `config.yaml`，取出
-`plugins.configs.doubao-provider.config_yaml` 自行解析。因此：
-
-- `keepalive_enabled` / `keepalive_interval_seconds` / `account_max_inflight` /
-  `account_min_interval_ms` / `rate_limit_backoff_seconds`：**立刻生效**。保活协程每 30 秒巡检一次
-  并自行调整；闸门参数走 30 秒 TTL 缓存，下一次取值就是新值。不需要任何额外动作。
-- 其余五项（`timeout_seconds` / `stream_timeout_seconds` / `model_cache_seconds` /
-  `video_poll_timeout_seconds` / `video_creation_wait_seconds`）：改完要重装插件（
-  `plugin-store install`，会触发一次真实加载）才会生效。
-
-关于关掉保活：`keepalive_enabled` 改成 `false` 后协程会退出，但**下次改配置时会重新起来**
-（宿主那次 reconfigure 虽然只给默认 YAML，却会重新调用 `restartKeepalive`，按巡检到的配置
-重建协程）。2026-11-22 实测 `false` → 改回间隔 60 秒，30 秒内保活就恢复了。只想临时停一会儿的话，
-把 `keepalive_interval_seconds` 改大（比如 86400）更省事。
-
-## 认证方式
-
-**复用用户浏览器登录态**：用户在自有浏览器登录豆包后，由授权书签把一次性令牌交给插件，
-插件换回完整会话 Cookie 并落盘。插件**不实现登录流程**（不扫码、不手机号、不内嵌浏览器），
-**也不读浏览器 Cookie 库**——豆包的 `sessionid` / `sid_guard` 是 HttpOnly，页面脚本读不到。
-
-一键授权步骤：
-
-1. 打开插件面板 → 点「豆包一键授权」，会打开授权引导页
-2. 把页面上的「豆包一键授权」按钮**拖到浏览器书签栏**（只做一次，别直接点击）
-3. 点引导页的「打开豆包并登录」，在豆包完成登录
-4. 回到豆包标签页，点一下书签栏里的「豆包一键授权」，页面自动跳回并完成授权
-
-书签只做一件事：在豆包页面内调令牌端点取 `x-tt-token`，不读取也不上传 Cookie，
-内容不含任何密钥，可以长期保留。引导页另给两条兜底：一次性脚本（浏览器策略拦掉
-`javascript:` 书签时用）与手动粘贴 Cookie。
-
-批量导入：面板「导入凭证」支持粘贴单份 Cookie、粘贴多份凭证，或一次性选中多个
-`.json` 文件（单对象 / 数组 / 导出汇总文件三种形态都可直接回灌）
-
-面板的账号管理支持：筛选（全部 / 可用 / 已禁用 / 过期）、排序（创建时间 /
-账号标识 / 备注名）、单账号模型探活、启用停用、删除、导出（单文件 JSON 或
-每账号一个 JSON 的 ZIP）。导出的文件可直接被同一面板的导入功能回灌。
-
-## 面板与密钥
-
-面板嵌在 CPA 主面板内打开时会自动从宿主 `cli-proxy-auth` 读取管理密钥，
-无需手工填写；独立打开（或父页上下文不可用）时按 `?key=xxx` 参数兜底，
-两者都拿不到才显示手工输入框。密钥只写入当前标签页的 `sessionStorage`，
-不落盘、不写入 URL 历史。
-
-## 风险提示
-
-- 本插件走豆包网页端协议（非火山方舟开放平台 API），协议可能随上游版本变化而失效
-- 上游对请求频率与账号行为有风控策略，请合理控制调用频率
-- 账号订阅状态与活动投放可能影响生视频能力
+面板嵌在 CPA 主面板时自动读取宿主管理密钥；独立打开时支持 `?key=` 与手工输入，密钥只写入
+当前标签页 `sessionStorage`。旧面板的额度积分、Cookie 导入导出、书签一键授权、续期/风控/冷却、
+视频图片与签到区块及脚本入口均已删除。
 
 ## 配置项
 
-| 键 | 类型 | 说明 |
-|---|---|---|
-| `timeout_seconds` | 整数 | 非流式上游请求超时（秒），默认 120 |
-| `stream_timeout_seconds` | 整数 | 流式上游请求超时（秒），默认 600 |
-| `model_cache_seconds` | 整数 | 模型目录缓存时长（秒），默认 300 |
-| `video_poll_timeout_seconds` | 整数 | 等视频产物的总时长（秒），默认 360；只作用于视频回灌 |
-| `video_creation_wait_seconds` | 整数 | 等上游落下第一个创作块的上限（秒），默认 120；只作用于视频回灌 |
-| `keepalive_enabled` | 布尔 | 是否在空闲期定时刷新 `msToken`，默认 `true` |
-| `keepalive_interval_seconds` | 整数 | 保活间隔（秒），默认 1800；只在 `keepalive_enabled` 为真时生效 |
-| `account_max_inflight` | 整数 | 同一账号的最大在途上游请求数，默认 1 |
-| `account_min_interval_ms` | 整数 | 同一账号两次上游发起的最小间隔（毫秒），默认 2000 |
-| `rate_limit_backoff_seconds` | 整数 | 被判访问频繁后该账号的软退避时长（秒），默认 60 |
+全部配置通过宿主 `config_yaml` 下发（`PUT /v0/management/plugins/doubao-provider/config`
+或宿主配置中的 `plugins.configs.doubao-provider.config_yaml`）：
 
-十项都在插件注册元数据里声明过（`ConfigFields`），所以管理端能列出名称、类型与描述。
-**但当前没有可视化编辑表单**：改值仍需 `PUT /v0/management/plugins/doubao-provider/config`
-的 `config_yaml`，例如：
+| 键 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `cli_path` | 字符串 | 空 | 官方命令行程序路径；留空按常见数据目录与 `PATH` 探测 |
+| `cli_workdir` | 字符串 | 空 | 一次性请求工作目录的父目录；留空使用系统临时目录，每次请求创建独立空目录并清理 |
+| `permission_mode` | 枚举 | `ask_always` | `ask_always` / `ask_risky` / `always_allow` |
+| `default_effort` | 字符串 | 空 | 默认推理强度；留空使用模型默认档位 |
+| `max_processes` | 整数 | 4 | 单账号并发命令行进程上限 |
+| `warm_processes` | 整数 | 2 | ACP 预热进程数 |
+| `idle_timeout_minutes` | 整数 | 30 | ACP 进程空闲回收时长（分钟） |
+| `max_queue` | 整数 | 16 | 全局等待队列上限 |
+| `timeout_seconds` | 整数 | 120 | 非流式超时（秒） |
+| `stream_timeout_seconds` | 整数 | 600 | 流式总超时（秒） |
+| `model_cache_seconds` | 整数 | 300 | 模型目录缓存时长（秒） |
+| `max_output_bytes` | 整数 | 4194304 | 单次输出字节上限 |
+| `cli_transport` | 枚举 | `stream-json` | `stream-json`（默认为每次请求启动一次性进程）/ `acp`（会话通道与进程池） |
+
+示例：
 
 ```bash
 curl -X PUT https://cpa.luode.vip/v0/management/plugins/doubao-provider/config \
   -H "Authorization: Bearer YOUR_KEY" -H "Content-Type: application/json" \
-  -d '{"enabled":true,"priority":20,"config_yaml":"keepalive_interval_seconds: 900\\n"}'
+  -d '{"enabled":true,"priority":20,"config_yaml":"cli_path: /usr/local/bin/doubao\nmax_processes: 4\ncli_transport: stream-json\n"}'
 ```
 
-`config_yaml` 写空串表示全部回到默认值（保活开启、间隔 1800 秒、单账号 1 个在途、间隔 2 秒、软退避 60 秒）。
+非法枚举回落默认值；`max_processes <= 0` 与 `max_queue < 0` 回落默认值并写日志。
+旧版 `work_*`、`keepalive_*`、`account_*`、`rate_limit_*`、`video_*` 等配置键已删除，
+存量 YAML 中保留这些键会宽松忽略，不再生效。
 
-早期版本的 `work_*` 七项配置已删除；存量 `config.yaml` 里留着这批键不会报错，
-yaml 会宽松忽略。
+## 已知限制与风险
+
+- 依赖官方命令行程序：未安装、路径错误或版本升级改变事件字段/模型编号时请求会失败；
+  模型编号被隐藏为稳定别名，但事件字段变化需要按新样例补充契约；
+- 官方命令行程序为专有软件，且仅支持 Linux x64/arm64、Windows x64、macOS arm64 四个平台；
+- 每次请求启动一次性命令行进程有启动开销；`acp` 模式用预热进程池降低重复启动成本，
+  但仍是可选灰度路径，默认 `stream-json`；
+- 权限隔离不完整：`ask_always` 只拦工作目录外写入，不拦工作目录外读取，ACP 权限拒绝
+  可能被 Bash 绕过，部署层必须额外隔离；
+- 不承接客户端工具调用；命令行内部工具过程仅以思考摘要展示；
+- 不返回真实 token 用量，使用估算值；
+- 旧 Cookie 账号无法直接转为命令行登录态，需要重新扫码登录；
+- 旧版 `1.5.8` 发布物与旧账号快照保留用于回滚；回滚后旧网页能力依赖旧账号文件，
+  请勿在迁移验证前删除旧账号快照。
 
 ## 构建与验证
 
 本插件为 c-shared 动态库（`import "C"`）。本地无 CGO 环境时用 shim 验证：
 
 ```bash
-python scripts/cgo-shim-build.py doubao
+python3 scripts/cgo-shim-build.py doubao --timeout 900
 ```
+
+局部测试示例：
+
+```bash
+cd doubao
+CGO_ENABLED=1 go test -run 'TestPanel|TestACP' -count=1 ./...
+CGO_ENABLED=1 go test -run 'TestCLILive|TestCLIMultiAccount' -count=1 ./...
+```
+
+真实命令行测试需设置 `DOUBAO_LIVE_TEST=1` 与 `DOUBAO_LIVE_PROFILE_DIR`，多账号测试
+还需 `DOUBAO_LIVE_PROFILE_DIR_2`；未设置时按约定跳过。真实账号数据目录与凭据不得写入仓库。

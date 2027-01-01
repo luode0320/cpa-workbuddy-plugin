@@ -52,7 +52,6 @@ button.sec{background:var(--btn-sec);color:var(--fg)}button.sec:hover{background
 .grid{display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:16px}
 .card,.summary{background:var(--card);border:1px solid var(--border);border-radius:12px}
 .card{padding:16px}
-.card.selected{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc-ring)}
 .card h2{font-size:15px;margin:0 0 2px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 .uid{color:var(--mut);font-size:11px;font-family:ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:8px}
 .badge{font-size:11px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--ok-soft);color:var(--ok);border:1px solid var(--ok-border)}
@@ -66,7 +65,7 @@ button.sec{background:var(--btn-sec);color:var(--fg)}button.sec:hover{background
 .summary-hd{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
 .summary-title{font-weight:700;font-size:14px}
 .summary-meta{color:var(--mut);font-size:12px}
-.summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
 .summary-item{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px}
 .summary-item .k{color:var(--mut);font-size:11px;margin-bottom:4px}
 .summary-item .v{font-size:18px;font-weight:700}
@@ -106,30 +105,13 @@ button.sec .spin{border-color:var(--fg);border-top-color:transparent}
 .modal-x:hover{color:var(--fg);background:var(--surface-muted)}
 .modal-bd{padding:16px;overflow:auto}
 .modal-bd .hint{color:var(--mut);font-size:12px;margin:0 0 10px;line-height:1.6}
-.modal-bd .hint code{background:var(--code-bg);color:var(--code-fg);padding:1px 5px;border-radius:4px;font-size:11px}
-.modal-bd textarea{width:100%;min-height:160px;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;color:var(--fg);font:12px/1.45 ui-monospace,monospace;resize:vertical;outline:none}
-.modal-bd textarea:focus{border-color:var(--acc);box-shadow:0 0 0 3px var(--acc-ring)}
-.modal-bd textarea::placeholder{color:var(--placeholder)}
-.file-row{display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}
-.file-row .sec{display:inline-flex;align-items:center;gap:6px;cursor:pointer;margin:0}
-.file-list{margin-top:8px;max-height:150px;overflow:auto;border:1px dashed var(--border);border-radius:8px;padding:6px 10px;display:none}
-.file-list.show{display:block}
-.file-item{display:flex;justify-content:space-between;gap:10px;padding:4px 0;font-size:12px;border-bottom:1px dashed var(--border)}
-.file-item:last-child{border-bottom:0}
-.file-item .fn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.file-item .fs{color:var(--mut);flex:none;font-size:11px}
-.file-info{color:var(--mut);font-size:12px;margin-top:6px;line-height:1.45}
-.file-info.bad{color:var(--err)}
-.import-result{margin-top:12px;border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:12px;max-height:180px;overflow:auto;display:none}
-.import-result.show{display:block}
-.import-result .r-hd{font-weight:600;margin-bottom:6px}
-.import-result .r-hd.ok{color:var(--ok)}.import-result .r-hd.err{color:var(--err)}
-.import-result .r-item{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-top:1px dashed var(--border)}
-.import-result .r-item:first-of-type{border-top:0}
-.import-result .r-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.import-result .r-err{color:var(--err);flex:none;max-width:55%;text-align:right;word-break:break-all}
 .modal-ft{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--border);background:var(--surface);border-radius:0 0 var(--radius-lg) var(--radius-lg)}
 .modal-ft button.sec:hover{background:var(--btn-sec-hover)}
+.login-box{display:flex;align-items:center;justify-content:center;min-height:240px;border:1px dashed var(--border);border-radius:10px;background:var(--surface)}
+.login-box img{display:block;width:220px;height:220px;object-fit:contain;background:#fff;border-radius:8px;padding:6px}
+.login-status{margin-top:12px;font-size:13px;border-radius:8px;padding:9px 12px;border:1px solid var(--border);background:var(--surface);color:var(--mut);word-break:break-all}
+.login-status.ok{background:var(--ok-soft);border-color:var(--ok-border);color:var(--ok)}
+.login-status.err{background:var(--err-soft);border-color:var(--err-border);color:var(--err)}
 .model-list{display:flex;flex-direction:column;gap:6px;max-height:280px;overflow:auto;border:1px dashed var(--border);border-radius:8px;padding:6px}
 .model-item{display:block;width:100%;text-align:left;background:var(--btn-sec);color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:9px 12px;font-size:13px;font-family:ui-monospace,monospace;cursor:pointer;word-break:break-all}
 .model-item:hover{background:var(--btn-sec-hover);border-color:var(--acc)}
@@ -137,6 +119,14 @@ button.sec .spin{border-color:var(--fg);border-top-color:transparent}
 .model-item .mi-name{display:block;font-family:inherit;font-size:13px;font-weight:600;color:var(--fg)}
 .model-item .mi-id{display:block;margin-top:2px;font-family:ui-monospace,monospace;font-size:11px;color:var(--mut);word-break:break-all}
 .ref-tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--acc-ring);color:var(--acc);font-family:inherit;font-size:11px;font-weight:500;line-height:16px;vertical-align:middle}
+.test-result{margin-top:12px;border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:12px;max-height:180px;overflow:auto;display:none}
+.test-result.show{display:block}
+.test-result .r-hd{font-weight:600;margin-bottom:6px}
+.test-result .r-hd.ok{color:var(--ok)}.test-result .r-hd.err{color:var(--err)}
+.test-result .r-item{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-top:1px dashed var(--border)}
+.test-result .r-item:first-of-type{border-top:0}
+.test-result .r-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.test-result .r-err{color:var(--err);flex:none;max-width:55%;text-align:right;word-break:break-all}
 </style>
 <script>
 /* Early theme sync (before body paint): mirror CPA parent data-theme when
@@ -186,7 +176,7 @@ button.sec .spin{border-color:var(--fg);border-top-color:transparent}
 <body>
 <div class="wrap">
   <h1>豆包 Provider</h1>
-  <div class="sub">一键授权豆包账号后，本插件把豆包账号能力以 OpenAI 兼容接口提供给 CPA。</div>
+  <div class="sub">通过本机官方豆包命令行程序提供文本对话服务；扫码登录后登录态写入每个账号的独立数据目录。</div>
   <div id="authBox" class="card" style="display:none;margin-bottom:16px">
     <div style="margin-bottom:8px;color:var(--mut)">需要管理密钥（management key）才能访问账号数据。从 CPA 主面板嵌入时会自动获取，无需输入。错误密钥请勿连点，避免 IP 封禁。</div>
     <div style="display:flex;gap:8px">
@@ -194,44 +184,33 @@ button.sec .spin{border-color:var(--fg);border-top-color:transparent}
       <button onclick="saveKey()">连接</button>
     </div>
   </div>
+  <div class="summary card" id="overviewBox" style="display:none"></div>
   <div class="bar">
-    <button class="sec" id="loginBtn" onclick="openLoginBridge()" title="打开豆包一键授权页：拖一次书签，之后在豆包页面点一下书签即可完成授权">豆包一键授权</button>
-    <button class="sec" id="importBtn" onclick="openImportModal()">导入凭证</button>
-    <button class="sec" id="exportBtn" onclick="exportAuth(this)" title="导出全部账号凭证为单个 JSON 汇总文件，可直接再导入">导出凭证</button>
-    <button class="sec" id="exportZipBtn" onclick="exportAuthZip(this)" title="导出为 zip，每个账号一个独立 JSON 文件，便于按账号分发或迁移">导出 ZIP</button>
+    <button id="loginBtn" onclick="openLoginModal()">扫码登录</button>
+    <button class="sec" id="refreshModelsBtn" onclick="refreshModelCatalog(this)">刷新模型目录</button>
     <button class="sec sort-btn" id="sortBtn" onclick="toggleSort(this)" title="当前：创建时间倒序（新→旧），点击切账号标识升序">创建 ↓</button>
   </div>
   <div class="filter-bar" id="filterBar">
     <button type="button" class="ftag active" data-region="all" onclick="filterRegion('all',this)">全部 <span class="cnt" id="cntAll">0</span></button>
     <button type="button" class="ftag" data-region="enabled" onclick="filterRegion('enabled',this)" title="未禁用且登录态有效，可正常接流量">可用 <span class="cnt" id="cntEnabled">0</span></button>
     <button type="button" class="ftag" data-region="disabled" onclick="filterRegion('disabled',this)" title="被手动禁用的账号，不参与路由">已禁用 <span class="cnt" id="cntDisabled">0</span></button>
-    <button type="button" class="ftag" data-region="expired" onclick="filterRegion('expired',this)" title="登录态已失效，需要重新授权">过期/待授权 <span class="cnt" id="cntExpired">0</span></button>
+    <button type="button" class="ftag" data-region="expired" onclick="filterRegion('expired',this)" title="登录态已失效，需要重新扫码登录">过期/待登录 <span class="cnt" id="cntExpired">0</span></button>
   </div>
-  <div class="summary card" id="summaryBox" style="display:none"></div>
   <div id="grid" class="grid"><div class="loading">加载中…</div></div>
 </div>
-<div class="modal-mask" id="importModal" onclick="onImportMaskClick(event)">
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+<div class="modal-mask" id="loginModal" onclick="onLoginMaskClick(event)">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="loginModalTitle">
     <div class="modal-hd">
-      <h2 id="importModalTitle">导入凭证</h2>
-      <button type="button" class="modal-x" onclick="closeImportModal()" aria-label="关闭">×</button>
+      <h2 id="loginModalTitle">扫码登录</h2>
+      <button type="button" class="modal-x" onclick="closeLoginModal()" aria-label="关闭">×</button>
     </div>
     <div class="modal-bd">
-      <p class="hint">支持三种形态：完整 Cookie header（须含 <code>flow_cur_user_sec_id</code> 与 <code>sessionid</code>）、「导出凭证」生成的汇总 JSON、以及本插件账号物理文件 <code>doubao-&lt;id&gt;.json</code>。批量粘贴数组或多选文件时逐条串行导入。落盘为 <code>doubao-&lt;id&gt;.json</code>。</p>
-      <p class="hint">Cookie 获取：浏览器登录 <code>https://www.doubao.com</code> → 开发者工具 → Application → Cookies → 复制完整 Cookie 请求头。</p>
-      <textarea id="importRaw" rows="6" placeholder="flow_cur_user_sec_id=...; sessionid=...; ttwid=... 或粘贴导出的 JSON"></textarea>
-      <div class="file-row">
-        <label class="sec" for="importFiles" title="可一次选择多个 .json 文件">📁 选择 JSON 凭证文件</label>
-        <input type="file" id="importFiles" multiple accept=".json,application/json" hidden>
-        <button type="button" class="sec" id="clearImportFiles" onclick="clearImportFiles()" style="display:none">清除</button>
-      </div>
-      <div class="file-list" id="importFileList"></div>
-      <div class="file-info" id="importFileInfo"></div>
-      <div class="import-result" id="importResult"></div>
+      <p class="hint">使用豆包移动端扫描下方二维码并确认登录。登录态由本机官方命令行程序生成，只写入该账号独立的数据目录。</p>
+      <div class="login-box" id="loginQRBox"><div class="loading">等待二维码…</div></div>
+      <div class="login-status" id="loginStatus">准备中…</div>
     </div>
     <div class="modal-ft">
-      <button type="button" class="sec" onclick="closeImportModal()">取消</button>
-      <button type="button" onclick="importAuth(this)">导入并保存</button>
+      <button type="button" class="sec" onclick="closeLoginModal()">关闭</button>
     </div>
   </div>
 </div>
@@ -251,6 +230,22 @@ button.sec .spin{border-color:var(--fg);border-top-color:transparent}
     </div>
   </div>
 </div>
+<div class="modal-mask" id="logoutModal" onclick="onLogoutMaskClick(event)">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="logoutModalTitle">
+    <div class="modal-hd">
+      <h2 id="logoutModalTitle">退出登录</h2>
+      <button type="button" class="modal-x" onclick="closeLogoutModal()" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-bd">
+      <p class="hint" id="logoutModalHint">确定要退出该账号的登录吗？</p>
+      <p class="hint" style="color:var(--err)">此操作会执行命令行退出登录并删除该账号文件，且不可恢复。</p>
+    </div>
+    <div class="modal-ft">
+      <button type="button" class="sec" onclick="closeLogoutModal()">取消</button>
+      <button type="button" class="danger" id="logoutConfirmBtn" onclick="confirmLogoutAuth()">退出登录</button>
+    </div>
+  </div>
+</div>
 <div class="modal-mask" id="testModal" onclick="onTestMaskClick(event)">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="testModalTitle">
     <div class="modal-hd">
@@ -260,7 +255,7 @@ button.sec .spin{border-color:var(--fg);border-top-color:transparent}
     <div class="modal-bd">
       <p class="hint" id="testModalHint">选择要测试的模型</p>
       <div class="model-list" id="testModelList"><div class="loading">加载模型中…</div></div>
-      <div class="import-result" id="testResult"></div>
+      <div class="test-result" id="testResult"></div>
     </div>
     <div class="modal-ft">
       <button type="button" class="sec" onclick="closeTestModal()">关闭</button>
@@ -326,7 +321,7 @@ function readUrlKey(){
 }
 // readUrlKey() 会立刻把 key 从 URL 上抹掉，而 readPanelKey() 依赖父窗口的
 // localStorage（iframe 隔离 / 父页清理时会失效）。若解析后不落盘，首次调用
-// 之后 getKey() 将永远返回空 —— 表现为面板首屏正常、随后所有请求被
+// 之后 getKey() 将永远返回空，表现为面板首屏正常、随后所有请求被
 // 「需要管理密钥」拦断。因此这里统一做一次持久化兜底。
 function persistKey(k){
   if(!k) return k;
@@ -381,87 +376,12 @@ function busy(btn, on){
   else{btn.disabled=false;if(btn.dataset.orig)btn.innerHTML=btn.dataset.orig}
 }
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-// 统一北京时间展示：RFC3339/ISO 输入 → "YYYY-MM-DD HH:mm:ss"（Asia/Shanghai）。
+// 统一北京时间展示：RFC3339/ISO 输入转成 "YYYY-MM-DD HH:mm:ss"（Asia/Shanghai）。
 function fmtCST(s){
   if(!s) return "";
   const d=new Date(s);
   if(isNaN(d.getTime())) return String(s);
   return d.toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}).replaceAll("/","-");
-}
-
-
-// renewRow 渲染会话续期观测行。
-//
-// 豆包不对外暴露会话到期时刻，用户唯一能验证「插件还在续期」的信号是上次
-// 成功换发时间有没有在推进，因此这里同时给出上次续期、已过时长与下次应续
-// 时间：三者一起看才能区分「还没到点」「刚续过」「循环停了」。
-function renewRow(a){
-  const last=fmtCST(a.last_renew_at);
-  const due=fmtCST(a.renew_due_at);
-  const age=a.renew_age_seconds;
-  if(!last){
-    return '<div class="row"><span class="k">会话续期</span><span class="v warn" title="还没发生过成功续期：插件启动后会先跑一轮，之后按 renew_interval_seconds 周期续期">尚未续期</span></div>';
-  }
-  // 超过一个周期 1.5 倍仍未续期，说明续期循环可能已停。
-  const stale=typeof age==="number"&&age>0&&age>(state_renewIntervalSeconds()*1.5);
-  const ageText=typeof age==="number"&&age>=0?("（"+fmtAge(age)+"前）"):"";
-  const lastRow='<div class="row"><span class="k">上次续期</span><span class="v '+(stale?"err":"ok")+'" title="'+
-    esc(stale?"已超过续期周期 1.5 倍，续期可能已停止":"会话最近一次成功换发的时间")+
-    '">'+esc(last)+esc(ageText)+'</span></div>';
-  // 下次预计续期时间独立成行，让用户不必悬停就能看到「什么时候该再续一次」。
-  const dueRow=due?'<div class="row"><span class="k">下次续期</span><span class="v '+(stale?"err":"ok")+'" title="按 renew_interval_seconds 周期推算的下次续期时间">'+esc(due)+'</span></div>':'';
-  return lastRow+dueRow;
-}
-
-// riskRow 渲染凭证级风控冷却行。
-//
-// 上游风控是账号维度的：某个账号被人机验证拦下时，池内其它账号完全正常，
-// 插件也会只冷却这一个账号。因此这里把「谁被拦了、为什么、还要等多久」写清楚，
-// 用户才能分清「账号坏了」和「账号正被上游拦着、等一下就恢复」。
-function riskRow(a){
-  const sec=a.risk_cooldown_seconds;
-  if(typeof sec!=="number"||sec<=0) return "";
-  const reason=a.risk_reason==="verification"
-    ? {label:"人机验证（语义选图）", tip:"上游要求该账号完成一次人机验证：请在浏览器里登录同一账号，在豆包网页任意发一句话，按弹出的九宫格完成验证。验证通过后账号即恢复，不需要重新授权。"}
-    : {label:"请求过频", tip:"上游判定该账号当前请求过频，已单独冷却该账号，池内其它账号不受影响。等冷却结束后自动恢复。"};
-  return '<div class="row"><span class="k">风控冷却</span><span class="v err" title="'+esc(reason.tip)+'">'+esc(reason.label)+'（还剩 '+esc(fmtAge(sec))+'）</span></div>';
-}
-
-// cooldownRow 渲染失败冷却行。
-//
-// 失败冷倒是插件按上游失败判据施加的运行期路由优化，与风控冷却是两件事：
-// 风控是上游主动拦下账号，失败冷却是上游报错后插件自己让该账号/该模型歇一会。
-// 两者都要到期自动恢复，因此这里直接写明维度与剩余时间，用户能分清
-// 「整个账号在歇」还是「只有某个模型在歇」。
-function cooldownRow(a){
-  const sec=a.cooldown_seconds;
-  if(typeof sec!=="number"||sec<=0) return "";
-  const model=a.cooldown_model;
-  const isModel=a.cooldown_scope==="model";
-  const label=isModel?("模型 "+model+" 冷却"):"账号冷却";
-  const tip=isModel
-    ? "该账号在这个模型上失败后被暂时冷却，同账号的其它模型仍可正常使用。到期后自动恢复，也可在冷却结束后由插件主动探测确认恢复。"
-    : "该账号最近连续失败后被暂时冷却，期间不承载新请求。到期后自动恢复，也可在冷却结束后由插件主动探测确认恢复。";
-  return '<div class="row"><span class="k">失败冷却</span><span class="v warn" title="'+esc(tip)+'">'+esc(label)+'（还剩 '+esc(fmtAge(sec))+'）</span></div>';
-}
-// state_renewIntervalSeconds 返回续期周期秒数；后端未下发时按默认 4 小时。
-function state_renewIntervalSeconds(){
-  const v=window.__renewIntervalSeconds;
-  return (typeof v==="number"&&v>0)?v:14400;
-}
-// rememberRenewInterval 记录账号列表接口下发的续期周期，供卡片超期判定使用。
-function rememberRenewInterval(payload){
-  const v=payload&&payload.renew_interval_seconds;
-  if(typeof v==="number"&&v>0) window.__renewIntervalSeconds=v;
-}
-// fmtAge 把秒数转成「x 天 y 小时」「y 小时 z 分」「z 分」这类可读时长。
-function fmtAge(sec){
-  const s=Math.max(0,Math.floor(sec));
-  const d=Math.floor(s/86400),h=Math.floor((s%86400)/3600),m=Math.floor((s%3600)/60);
-  if(d>0) return d+" 天 "+h+" 小时";
-  if(h>0) return h+" 小时 "+m+" 分";
-  if(m>0) return m+" 分";
-  return s+" 秒";
 }
 
 /* ---------- 请求层 ----------
@@ -519,7 +439,7 @@ async function api(path, opts={}){
   }
   if(!silent) authFailCount=0;
   /* 健壮解析：空响应 / 非 JSON / 解析失败都返回结构化 {error}，
-     不向调用方抛 SyntaxError —— 批量导入不能因一条坏响应整批崩掉。 */
+     不向调用方抛语法异常，单次坏响应不阻塞后续操作。 */
   const _ct=(r.headers.get('content-type')||'').toLowerCase();
   const _text=await r.text();
   if(!_text){return {error:"empty response (HTTP "+r.status+" "+(r.statusText||"")+")"}}
@@ -531,7 +451,47 @@ async function api(path, opts={}){
   }
 }
 
-/* ---------- 列表态与筛选排序 ---------- */
+/* ---------- 总览 ---------- */
+let lastOverview=null;
+function renderOverview(ov){
+  const box=document.getElementById("overviewBox");
+  if(!box)return;
+  const data=ov||{};
+  const installed=!!data.installed;
+  const pathText=data.cli_path?String(data.cli_path):"未找到命令行程序";
+  const versionText=data.version?String(data.version):"—";
+  const modelsCount=typeof data.models_count==="number"?data.models_count:0;
+  const acc=(data.accounts&&typeof data.accounts==="object")?data.accounts:{};
+  const total=Number(acc.total||0);
+  const ok=Number(acc.ok||0);
+  const disabled=Number(acc.disabled||0);
+  const expired=Number(acc.expired||0);
+  const loginText=total?("可用 "+ok+" · 已禁用 "+disabled+" · 过期 "+expired):"暂无账号";
+  const meta="传输 "+(data.transport||"stream-json")+" · 权限模式 "+(data.permission_mode||"ask_always");
+  box.style.display="block";
+  box.innerHTML='<div class="summary-hd"><span class="summary-title">总览</span><span class="summary-meta">'+esc(meta)+'</span></div>'+
+    '<div class="summary-grid">'+
+    '<div class="summary-item"><div class="k">安装状态</div><div class="v '+(installed?"ok":"err")+'" id="overviewInstalled">'+(installed?"已安装":"未安装")+'</div></div>'+
+    '<div class="summary-item"><div class="k">版本</div><div class="v" id="overviewVersion" style="font-size:14px">'+esc(versionText)+'</div></div>'+
+    '<div class="summary-item" style="grid-column:span 2"><div class="k">二进制路径</div><div class="v" id="overviewPath" style="font-size:12px;word-break:break-all">'+esc(pathText)+'</div></div>'+
+    '<div class="summary-item"><div class="k">模型数量</div><div class="v" id="overviewModels">'+esc(String(modelsCount))+'</div></div>'+
+    '<div class="summary-item"><div class="k">账号登录状态</div><div class="v" id="overviewAccounts" style="font-size:13px">'+esc(loginText)+'</div></div>'+
+    '</div>'+
+    (data.error?'<div class="summary-meta" style="margin-top:8px;color:var(--err)">'+esc(data.error)+'</div>':'');
+}
+async function loadOverview(){
+  if(!getKey())return;
+  try{
+    const d=await api("/overview",{__silent:true});
+    if(!d)return;
+    lastOverview=d;
+    renderOverview(d);
+  }catch(e){
+    // 总览是可恢复信息，请求失败不清空账号区，仅保留当前页面状态。
+  }
+}
+
+/* ---------- 账号列表与筛选排序 ---------- */
 let currentFilter="all";
 let currentSort="created_desc"; // "created_desc" | "auth_asc" | "label_asc"
 let lastAccounts=[];
@@ -539,8 +499,8 @@ const SORT_LABELS={created_desc:"创建 ↓",auth_asc:"标识 ↑",label_asc:"�
 const SORT_NEXT={created_desc:"auth_asc",auth_asc:"label_asc",label_asc:"created_desc"};
 const SORT_TITLE={
   created_desc:"当前：创建时间倒序（新→旧），点击切账号标识升序",
-  auth_asc:"当前：账号标识升序，点击切备注名升序",
-  label_asc:"当前：备注名升序，点击切创建时间倒序"
+  auth_asc:"当前：账号标识升序，点击切标签升序",
+  label_asc:"当前：标签升序，点击切创建时间倒序"
 };
 function toggleSort(btn){
   currentSort=SORT_NEXT[currentSort]||"created_desc";
@@ -563,7 +523,7 @@ function sortedAccounts(accounts){
   if(currentSort==="auth_asc"){
     return [...list].sort((x,y)=>String((x&&x.auth_id)||"").localeCompare(String((y&&y.auth_id)||"")));
   }
-  return [...list].sort((x,y)=>String((x&&(x.label||x.screen_name))||"").localeCompare(String((y&&(y.label||y.screen_name))||"")));
+  return [...list].sort((x,y)=>String((x&&x.label)||"").localeCompare(String((y&&y.label)||"")));
 }
 function accountState(a){
   if(!a) return "unknown";
@@ -593,144 +553,6 @@ function updateFilterCounts(accounts){
   const set=(id,n)=>{const el=document.getElementById(id);if(el)el.textContent=String(n)};
   set("cntAll",cnt.all);set("cntEnabled",cnt.enabled);set("cntDisabled",cnt.disabled);set("cntExpired",cnt.expired);
 }
-// renderSummary 渲染账号总览卡片。
-//
-// 第 5 张卡是「可用账号总积分」：汇总所有未禁用账号的剩余额度。
-// 数值直接取后端 /credits 响应里的 total 汇总，不在前端重算——
-// 前端重算只能拿到本轮查询结果，上游不可达时会退化成 0，
-// 而后端汇总会带上落盘快照，额度拿不到时显示的仍是上次成功的值。
-// [参数] accounts: 账号列表；total: 后端额度汇总，可为空。
-// [返回] 无。
-function renderSummary(accounts,total){
-  const box=document.getElementById("summaryBox");
-  const list=accounts||[];
-  if(!list.length){box.style.display="none";box.innerHTML="";return}
-  let enabled=0,disabled=0,expired=0;
-  list.forEach(a=>{const s=accountState(a);if(s==="enabled")enabled++;else if(s==="disabled")disabled++;else if(s==="expired")expired++;});
-  box.style.display="block";
-  box.innerHTML='<div class="summary-hd"><span class="summary-title">账号总览</span><span class="summary-meta">共 '+list.length+' 个账号 · 渲染于 '+esc(fmtCST(new Date().toISOString()))+'</span></div>'+
-    '<div class="summary-grid">'+
-    '<div class="summary-item"><div class="k">总数</div><div class="v">'+list.length+'</div></div>'+
-    '<div class="summary-item"><div class="k">可用</div><div class="v ok">'+enabled+'</div></div>'+
-    '<div class="summary-item"><div class="k">已禁用</div><div class="v muted">'+disabled+'</div></div>'+
-    '<div class="summary-item"><div class="k">登录态过期</div><div class="v '+(expired?"err":"muted")+'">'+expired+'</div></div>'+
-    quotaTotalItem(total)+
-    '</div>';
-}
-
-// quotaTotalItem 渲染「可用账号总积分」卡片。
-//
-// 三种取值口径：全部未知显示「—」，不伪造 0；有已知值时显示合计；
-// 部分账号额度未知时在标题上标出未知数量，避免用户以为合计是全部账号的总额。
-// [参数] total: 后端额度汇总，可为空。
-// [返回] 卡片 HTML 片段。
-function quotaTotalItem(total){
-  const remaining=total&&typeof total.remaining==="number"?total.remaining:null;
-  const unknown=total&&typeof total.unknown_count==="number"?total.unknown_count:0;
-  const stale=total&&typeof total.stale_count==="number"?total.stale_count:0;
-  if(remaining===null){
-    const tip=unknown>0?(unknown+" 个账号额度未知，未计入合计"):"暂无额度数据";
-    return '<div class="summary-item"><div class="k">可用总积分</div><div class="v muted" title="'+esc(tip)+'">—</div></div>';
-  }
-  const notes=[];
-  if(unknown>0)notes.push(unknown+" 个账号额度未知");
-  if(stale>0)notes.push(stale+" 个账号为上次快照");
-  const tip=notes.length?notes.join("；"):"所有可用账号剩余额度之和";
-  return '<div class="summary-item"><div class="k">可用总积分</div><div class="v ok" title="'+esc(tip)+'">'+esc(formatQuotaTotal(remaining))+'</div></div>';
-}
-
-// formatQuotaTotal 把合计数值格式化为可读文本。
-//
-// 千分位分隔是上游额度的原始形态，保持一致便于用户与上游对账；
-// 非整数部分保留最多三位小数。
-// [参数] value: 合计数值。
-// [返回] 格式化文本。
-function formatQuotaTotal(value){
-  const fixed=Math.round(value*1000)/1000;
-  const text=String(fixed);
-  if(text.indexOf(".")>=0)return text;
-  return text.replace(/\B(?=(\d{3})+(?!\d))/g,",");
-}
-
-/* ---------- 额度观测 ----------
-   额度查询独立于账号列表请求：额度要打真实上游，耗时可达秒级，
-   并进 /accounts 会把整张卡片的常规刷新一起拖慢。因此账号列表先渲染，
-   额度随后到位再补一次渲染（renderGrid 会保留筛选与排序状态）。 */
-let quotaByAuthID={};
-// quotaTotal 保存后端汇总的额度合计，供总积分卡片渲染。
-let quotaTotal=null;
-
-// quotaRow 渲染账号的订阅额度行。
-//
-// 三条信息缺一不可：剩余额度（还能用多少）、额度重置时间（什么时候恢复）、
-// 重置卡张数（能不能手动补额度）。缺了任何一条用户都得去别处找答案。
-function quotaRow(a){
-  const q=quotaByAuthID[a.auth_id||a.auth_index||""];
-  if(!q) return "";
-  const rows=[];
-  // 1. 陈旧快照行：本次刷新失败，回显的是上次成功的额度。
-  //
-  // 必须显式标注：上游不可达时显示的数字其实是旧值，
-  // 不标出来会被读成「当前额度」，用户据此判断可用性就会误判。
-  if(q.stale&&q.remaining_amount){
-    // 陈旧快照必须独占一行后返回：继续往下走会再渲染一条「订阅额度」行，
-    // 同一张卡片出现两行同名额度会让用户以为是两个不同的额度。
-    return '<div class="row"><span class="k">订阅额度</span><span class="v warn" title="'+esc("本次刷新失败，显示上次成功抓取的额度"+(q.fetched_at?("（"+q.fetched_at+"）"):"")+(q.error?("；原因："+q.error):""))+'">'+esc(q.remaining_amount)+' <span class="muted">（上次快照）</span></span></div>';
-  } else if(q.error){
-    // 2. 无可用快照且本次失败：只说明失败原因，不显示半截额度，
-    //    避免把空值误读成「额度为零」。
-    const tip=q.auth_invalid
-      ? "登录态已失效，重新授权后即可看到额度"
-      : "额度查询失败：" + q.error;
-    return '<div class="row"><span class="k">订阅额度</span><span class="v err" title="'+esc(tip)+'">'+esc(q.auth_invalid?"需重新授权":"查询失败")+'</span></div>';
-  }
-  // 3. 剩余额度与套餐名：套餐名让用户知道这份额度属于哪一档。
-  //
-  // 上游没给额度值时不能默认显示 0：那会被读成「额度已耗尽」，
-  // 与「查不到」是完全不同的结论，缺额度就只显示已用与总量。
-  const plan=q.product_name||q.product_short_name||"";
-  const remain=q.remaining_amount||"";
-  const exhausted=q.usage_exhausted;
-  if(!remain&&!q.total_amount&&!q.used_amount) return "";
-  const quotaText=remain?("剩余 "+remain):"额度未知";
-  rows.push('<div class="row"><span class="k">订阅额度</span><span class="v '+(exhausted?"err":"ok")+'" title="'+
-    esc((plan?("套餐："+plan+"；"):"")+quotaText+(q.total_amount?(" / 总量 "+q.total_amount):"")+(q.used_amount?("，已用 "+q.used_amount):""))+
-    '">'+esc(remain||"未知")+(plan?(' <span class="muted">'+esc(plan)+'</span>'):"")+(exhausted?"（已用尽）":"")+'</span></div>');
-  // 2. 重置时间：额度窗口什么时候翻篇。
-  if(q.reset_time_text){
-    rows.push('<div class="row"><span class="k">额度重置</span><span class="v" title="额度窗口结束并重置的时间（北京时间）">'+esc(q.reset_time_text)+'</span></div>');
-  }
-  // 3. 重置卡张数：0 张时不必单独占一行，非 0 才提示还能手动补额度。
-  if(typeof q.reset_card_count==="number"&&q.reset_card_count>0){
-    rows.push('<div class="row"><span class="k">重置卡</span><span class="v ok" title="可用于手动重置额度的卡片数量">'+esc(String(q.reset_card_count))+' 张</span></div>');
-  }
-  return rows.join("");
-}
-
-// loadQuota 拉取额度并补渲染。
-//
-// 失败时保留账号列表已渲染的结果：额度是附加信息，拉不到不该让整个面板变空白。
-async function loadQuota(){
-  if(!getKey()) return;
-  try{
-    const d=await api("/credits");
-    if(d&&d.error){
-      toast("额度查询失败","err",String(d.error||""));
-      return;
-    }
-    const list=(d&&Array.isArray(d.quotas))?d.quotas:[];
-    const map={};
-    list.forEach(q=>{if(q&&q.auth_id)map[q.auth_id]=q;});
-    quotaByAuthID=map;
-    quotaTotal=(d&&d.total)?d.total:null;
-    renderGrid();
-    // 1. 总积分卡片随额度一起刷新：汇总由后端给出，前端不再重算。
-    renderSummary(lastAccounts,quotaTotal);
-  }catch(e){
-    const msg=e&&e.message?e.message:String(e);
-    toast("额度查询失败","err",msg);
-  }
-}
 
 /* ---------- 账号卡片 ---------- */
 function card(a){
@@ -739,31 +561,24 @@ function card(a){
   const state=accountState(a);
   const stateBadge=state==="disabled"
     ? '<span class="badge off">已禁用</span>'
-    : (state==="expired"?'<span class="badge expired">需重新授权</span>':'<span class="badge">可用</span>');
-  const who=a.label||a.screen_name||a.auth_id||"未命名";
+    : (state==="expired"?'<span class="badge expired">需重新登录</span>':'<span class="badge">可用</span>');
+  const who=a.label||a.auth_id||"未命名";
   const disableBtn=state==="disabled"
     ? '<button class="sec" data-action="enable" data-auth-id="'+id+'">启用</button>'
     : '<button class="sec" data-action="disable" data-auth-id="'+id+'">禁用</button>';
+  const userText=(a.user_id===0||a.user_id)?String(a.user_id):"—";
   return '<div class="card" data-state="'+state+'">'+
     '<h2>'+esc(who)+' <span style="display:flex;gap:6px;align-items:center;flex:none">'+stateBadge+
     '<button type="button" class="card-del" data-action="delete" data-auth-id="'+id+'" title="删除账号（需二次确认）" aria-label="删除账号">×</button></span></h2>'+
     '<div class="uid" title="'+(a.auth_id||"")+'">'+esc(a.auth_id||"")+'</div>'+
-    (a.screen_name?'<div class="row"><span class="k">昵称</span><span class="v">'+esc(a.screen_name)+'</span></div>':'')+
-    (a.mobile?'<div class="row"><span class="k">手机</span><span class="v">'+esc(a.mobile)+'</span></div>':'')+
-    '<div class="row"><span class="k">账号标识</span><span class="v">'+esc(a.sec_user_id||"-")+'</span></div>'+
-    '<div class="row"><span class="k">登录态</span><span class="v '+(state==="expired"?"err":(state==="enabled"?"ok":"warn"))+'">'+(state==="expired"?"已过期":(state==="disabled"?"已禁用":"有效"))+'</span></div>'+
-    (a.sign_state==="missing"
-      ? '<div class="row"><span class="k">请求签名</span><span class="v err" title="缺少 msToken：该账号的对话请求会被上游按未签名拒绝，重新点一次授权书签即可补齐">未采集（需重新授权）</span></div>'
-      : '')+
-    renewRow(a)+
-    riskRow(a)+
-    cooldownRow(a)+
-    quotaRow(a)+
+    '<div class="row"><span class="k">用户标识</span><span class="v">'+esc(userText)+'</span></div>'+
+    '<div class="row"><span class="k">登录状态</span><span class="v '+(state==="expired"?"err":(state==="enabled"?"ok":"warn"))+'">'+(state==="expired"?"已过期":(state==="disabled"?"已禁用":"有效"))+'</span></div>'+
     '<div class="row"><span class="k">创建时间</span><span class="v">'+esc(fmtCST(a.created_at)||"-")+'</span></div>'+
     '<div class="row"><span class="k">更新时间</span><span class="v">'+esc(fmtCST(a.updated_at)||"-")+'</span></div>'+
     '<div class="actions">'+
     '<button class="sec" data-action="test" data-auth-index="'+idx+'">测试</button>'+
     disableBtn+
+    '<button class="sec" data-action="logout" data-auth-id="'+id+'">退出登录</button>'+
     '<button class="sec" data-action="delete" data-auth-id="'+id+'">删除</button>'+
     '</div></div>';
 }
@@ -777,6 +592,7 @@ function bindCardActions(root){
       const authIndex=ev.currentTarget.dataset.authIndex||"";
       if(act==="test") openTestModal(authIndex);
       else if(act==="delete") openDeleteModal(authId);
+      else if(act==="logout") openLogoutModal(authId);
       else if(act==="enable") setAccountStatus(authId,false,ev.currentTarget);
       else if(act==="disable") setAccountStatus(authId,true,ev.currentTarget);
     });
@@ -791,34 +607,30 @@ function renderGrid(){
   updateFilterCounts(lastAccounts);
 }
 
-/* ---------- 加载账号 ---------- */
+/* ---------- 加载账号与总览 ---------- */
 async function load(){
   const g=document.getElementById("grid");
   if(!getKey()){
     showAuth();
-    // 已有卡片时保留网格：鉴权浮层本身已足够提示，抹掉网格会让用户误以为数据丢失。
     if(!lastAccounts.length) g.innerHTML='<div class="loading">请先填写 management key</div>';
     return;
   }
+  loadOverview();
   try{
     const d=await api("/accounts");
     if(d&&d.error){
-      // 单次偶发失败不得清空面板：保留上一次渲染结果，仅顶部提示。
       if(!lastAccounts.length) g.innerHTML='<div class="loading">'+esc(d.error)+"</div>";
       else toast("加载账号失败，已保留上次数据","err",String(d.error||""));
       return;
     }
-    rememberRenewInterval(d);
     const accounts=(d&&d.accounts)||[];
-    // 后端瞬时返回空列表时抹掉网格会被用户感知为「数据被清空」。
     if(!accounts.length&&lastAccounts.length){
       toast("账号列表暂时为空，已保留上次数据","err","");
       return;
     }
     lastAccounts=accounts;
     if(!accounts.length){
-      g.innerHTML='<div class="loading">暂无豆包账号。点上方「豆包一键授权」即可接入（首次拖一次书签，之后登录完点一下书签即可）。</div>';
-      renderSummary([],quotaTotal);
+      g.innerHTML='<div class="loading">暂无豆包账号。点上方「扫码登录」即可接入。</div>';
       updateFilterCounts([]);
       return;
     }
@@ -826,9 +638,6 @@ async function load(){
     bindCardActions(g);
     applyCardVisibility();
     updateFilterCounts(accounts);
-    renderSummary(accounts,quotaTotal);
-    // 额度独立拉取：账号列表先渲染，额度到位后再补一次，不让上游耗时拖慢列表。
-    loadQuota();
   }catch(e){
     const msg=e&&e.message?e.message:String(e);
     if(!lastAccounts.length) g.innerHTML='<div class="loading">'+esc(msg)+"</div>";
@@ -836,265 +645,112 @@ async function load(){
   }
 }
 
-/* ---------- 一键授权 ---------- */
-// 打开授权引导页：新标签页打开，不带 state。
-//
-// 不带 state 是刻意的：书签要能长期复用，不能把 15 分钟过期的一次性 state
-// 烤进书签内容。页面里的书签装一次即可，之后每次登录完点一下书签，
-// 回调会自动落盘并关掉宿主弹窗（有的话）。前缀必须与 providerName 逐字符一致，
-// 不能用 location.pathname 推导：面板可能嵌在宿主的管理页 iframe 里。
-function openLoginBridge(){
-  window.open("/v0/resource/plugins/doubao-provider/login","_blank","noopener");
+/* ---------- 扫码登录与轮询 ---------- */
+let loginPollTimer=null;
+let loginPollState="";
+function setLoginStatus(text, kind){
+  const el=document.getElementById("loginStatus");
+  if(!el)return;
+  el.className="login-status"+(kind?" "+kind:"");
+  el.textContent=text||"";
+}
+function renderLoginQR(src){
+  const box=document.getElementById("loginQRBox");
+  if(!box)return;
+  if(!src){
+    box.innerHTML='<div class="loading">等待二维码…</div>';
+    return;
+  }
+  box.innerHTML='<img id="loginQR" alt="豆包登录二维码" src="'+esc(src)+'">';
+}
+function stopLoginPolling(){
+  if(loginPollTimer){
+    clearInterval(loginPollTimer);
+    loginPollTimer=null;
+  }
+  loginPollState="";
+}
+function closeLoginModal(){
+  stopLoginPolling();
+  document.getElementById("loginModal").classList.remove("show");
+}
+function onLoginMaskClick(e){
+  if(e.target===document.getElementById("loginModal")) closeLoginModal();
+}
+function openLoginModal(){
+  stopLoginPolling();
+  renderLoginQR("");
+  setLoginStatus("正在启动扫码登录…","");
+  document.getElementById("loginModal").classList.add("show");
+  startScanLogin();
+}
+async function startScanLogin(){
+  try{
+    const d=await api("/login/start",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({label:""})});
+    if(!d||d.error||!d.state){
+      setLoginStatus((d&&d.error)||"启动扫码登录失败","err");
+      return;
+    }
+    loginPollState=d.state;
+    renderLoginQR(d.qr_image);
+    setLoginStatus(d.message||"使用豆包移动端扫描二维码并确认登录","");
+    startLoginPolling(d.state);
+  }catch(e){
+    setLoginStatus(e.message||String(e),"err");
+  }
+}
+function startLoginPolling(state){
+  stopLoginPolling();
+  loginPollState=state;
+  loginPollTimer=setInterval(async function(){
+    if(loginPollState!==state)return;
+    try{
+      const p=await api("/login/poll?state="+encodeURIComponent(state),{__silent:true});
+      if(!p||loginPollState!==state)return;
+      if(p.qr_image) renderLoginQR(p.qr_image);
+      if(p.status==="success"){
+        stopLoginPolling();
+        const who=p.label||p.auth_id||"";
+        setLoginStatus("登录成功："+who,"ok");
+        toast("扫码登录成功","ok",who);
+        load();
+      }else if(p.status==="error"){
+        stopLoginPolling();
+        setLoginStatus(p.message||"扫码登录失败","err");
+      }else if(p.message){
+        setLoginStatus(p.message,"");
+      }
+    }catch(e){
+      // 轮询偶发失败保留计时器继续等待下一次状态查询。
+    }
+  },1500);
 }
 
-/* ---------- 导入 ---------- */
-let importQueue=[]; // {name,text}
-const MAX_IMPORT_FILE=2*1024*1024;
-function openImportModal(){
-  document.getElementById("importModal").classList.add("show");
-  const ta=document.getElementById("importRaw");
-  if(ta) setTimeout(()=>ta.focus(),0);
-  hideImportResult();
-}
-function closeImportModal(){
-  document.getElementById("importModal").classList.remove("show");
-}
-function onImportMaskClick(e){
-  if(e.target===document.getElementById("importModal")) closeImportModal();
-}
-function clearImportFiles(){
-  importQueue=[];
-  document.getElementById("importFiles").value="";
-  document.getElementById("importFileList").innerHTML="";
-  document.getElementById("importFileList").classList.remove("show");
-  document.getElementById("importFileInfo").textContent="";
-  document.getElementById("importFileInfo").className="file-info";
-  document.getElementById("clearImportFiles").style.display="none";
-}
-document.getElementById("importFiles").addEventListener("change",async e=>{
-  const input=e.target;
-  const fs=[...(input.files||[])];
-  input.value="";
-  importQueue=[];
-  const list=document.getElementById("importFileList");
-  const info=document.getElementById("importFileInfo");
-  const clearBtn=document.getElementById("clearImportFiles");
-  list.innerHTML="";
-  let skipped=0;
-  for(const f of fs){
-    if(!(/\.json$/i.test(f.name)||f.type==="application/json")){skipped++;continue}
-    if(f.size>MAX_IMPORT_FILE){skipped++;continue}
-    try{
-      const text=await f.text();
-      if(!text.trim()){skipped++;continue}
-      // 一个文件可能装一条凭据、一个数组，或导出包装（accounts[].credential），
-      // 统一展开成逐条凭据项，交给同一个单条 /import 管线串行处理。
-      const expanded=expandCredentials(text);
-      if(expanded&&expanded.length){
-        expanded.forEach((c,i)=>{
-          importQueue.push({name:expanded.length>1?f.name+" #"+(i+1):f.name, text:JSON.stringify(c)});
-        });
-      }else{
-        importQueue.push({name:f.name,text});
-      }
-      const d=document.createElement("div");
-      d.className="file-item";
-      d.innerHTML='<span class="fn">'+esc(f.name)+'</span><span class="fs">'+(f.size/1024).toFixed(1)+' KB</span>';
-      list.appendChild(d);
-    }catch(_){skipped++}
-  }
-  list.classList.toggle("show",importQueue.length>0);
-  clearBtn.style.display=importQueue.length?"inline-block":"none";
-  if(importQueue.length){
-    info.textContent="已选 "+importQueue.length+" 个凭证项"+(skipped?"，跳过 "+skipped+" 个文件（非 .json / 超 2MB / 空内容）":"");
-    info.className="file-info"+(skipped?" bad":"");
-  }else{
-    info.textContent=fs.length?("没有可导入的文件"+(skipped?"（跳过 "+skipped+" 个）":"")):"";
-    info.className="file-info bad";
-  }
-});
-function hideImportResult(){
-  const r=document.getElementById("importResult");
-  r.classList.remove("show");
-  r.innerHTML="";
-}
-function showImportResult(ok,fail){
-  const r=document.getElementById("importResult");
-  const hd=fail.length
-    ? '<div class="r-hd err">导入完成：'+ok.length+' 成功 / '+fail.length+' 失败（失败项保留在此，修正后可重新导入）</div>'
-    : '<div class="r-hd ok">导入成功：'+ok.length+' 个账号</div>';
-  const items=fail.map(f=>
-    '<div class="r-item"><span class="r-name">'+esc(f.name)+'</span><span class="r-err">'+esc(f.error)+'</span></div>'
-  ).join("");
-  r.innerHTML=hd+'<div class="r-list">'+items+'</div>';
-  r.classList.add("show");
-}
-// 单条导入：JSON 能解析就按 {json:...} 提交，否则按 {raw:...} 交原文。
-// 后端会递归下钻 cookie / cookie_header / credential 等键，所以导出文件、
-// 物理账号文件、裸 Cookie 三种形态都能走同一条通道。
-async function importOne(text){
-  let payload={raw:text};
-  try{payload={json:JSON.parse(text)}}catch(_){}
-  for(let attempt=0;attempt<4;attempt++){
-    const d=await api("/import",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
-    if(d&&d.error&&/rate limit/i.test(d.error)&&attempt<3){
-      await new Promise(res=>setTimeout(res,7000));
-      continue;
-    }
-    return d;
-  }
-}
-async function importAuth(btn){
-  const raw=(document.getElementById("importRaw").value||"").trim();
-  const items=queuedImportItems(raw);
-  for(const f of importQueue) items.push(f);
-  if(!items.length){toast("请粘贴 Cookie / 凭证 JSON 或选择凭证文件","warn");return}
-  busy(btn,true);
-  hideImportResult();
-  const ok=[], fail=[];
-  for(let i=0;i<items.length;i++){
-    if(items.length>1) btn.innerHTML='<span class="spin"></span>导入中 '+(i+1)+'/'+items.length;
-    const it=items[i];
-    try{
-      const d=await importOne(it.text);
-      const success=!!(d&&(d.success||d.ok));
-      if(success){
-        ok.push({name:it.name,nick:d.nickname||d.label,uid:d.uid||d.auth_id});
-      }else{
-        fail.push({name:it.name,error:(d&&d.error)||"unknown error"});
-      }
-    }catch(e){fail.push({name:it.name,error:e.message})}
-  }
-  if(!fail.length){
-    const who=ok.map(o=>o.nick||o.uid||o.name).join("、");
-    toast("导入成功："+ok.length+" 个账号","ok",who.slice(0,220));
-    clearImportFiles();
-    document.getElementById("importRaw").value="";
-    closeImportModal();
-    load();
-  }else{
-    const detail=fail.map(f=>f.name+": "+f.error).join("；");
-    toast("导入完成："+ok.length+" 成功 / "+fail.length+" 失败","err",detail.slice(0,300));
-    showImportResult(ok,fail);
-  }
-  busy(btn,false);
-}
-/* ---------- 批量导入展开 ----------
-   导入弹窗每次只提交一条凭据；「导出凭证」的包装（accounts[].credential）、
-   裸数组、单条对象都需要先规整成逐条凭据，才能喂给现有的单条 /import 管线。
-*/
-function expandCredentials(text){
-  let obj;
-  try{obj=JSON.parse(text)}catch(_){return null}
-  if(!obj||typeof obj!=="object") return null;
-  const out=[];
-  const push=(c)=>{if(c&&typeof c==="object"&&!Array.isArray(c))out.push(c)};
-  if(Array.isArray(obj)){
-    obj.forEach(push);
-  }else if(Array.isArray(obj.accounts)){
-    // 导出包装：每条把原始凭据放在 .credential 下。
-    obj.accounts.forEach(a=>{
-      if(a&&a.credential&&typeof a.credential==="object") out.push(a.credential);
-      else push(a);
-    });
-  }else{
-    push(obj);
-  }
-  return out;
-}
-function queuedImportItems(rawText){
-  const items=[];
-  if(rawText){
-    const expanded=expandCredentials(rawText);
-    if(expanded&&expanded.length){
-      expanded.forEach((c,i)=>items.push({name:expanded.length>1?"(粘贴) #"+(i+1):"(粘贴)", text:JSON.stringify(c)}));
-    }else{
-      items.push({name:"(粘贴)", text:rawText});
-    }
-  }
-  return items;
-}
-
-/* ---------- 导出（单 JSON 汇总 + 按账号 ZIP） ----------
-   GET /export 返回 {version, exported_at, count, accounts:[...]}，每条带原始
-   物理凭据 JSON；前端下载为 doubao-credentials-YYYY-MM-DD.json，同一个文件
-   能直接经导入弹窗回灌（expandCredentials 会拆回逐条凭据）。
-   GET /export/zip 返回 application/zip，每个账号一个独立 JSON，适合按账号
-   分发或逐个拖入导入弹窗。ZIP 走原生 fetch：api() 只解 JSON，二进制会被
-   降级成 {error}。
-*/
-async function exportAuth(btn){
+/* ---------- 刷新模型目录 ---------- */
+async function refreshModelCatalog(btn){
   busy(btn,true);
   try{
-    const d=await api("/export");
-    if(d&&d.error){toast("导出失败","err",d.error);return}
-    const accounts=(d&&d.accounts)||[];
-    if(!accounts.length){toast("没有可导出的账号","warn");return}
-    const stamp=new Date().toISOString().slice(0,10);
-    const fname="doubao-credentials-"+stamp+".json";
-    const blob=new Blob([JSON.stringify(d,null,2)],{type:"application/json"});
-    const url=URL.createObjectURL(blob);
-    const a=document.createElement("a");
-    a.href=url;
-    a.download=fname;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
-    const bad=accounts.filter(x=>x.load_error||x.parse_error).length;
-    toast("已导出 "+accounts.length+" 个账号","ok",bad?(fname+" · "+bad+" 个不完整"):fname);
-  }catch(e){
-    toast("导出失败","err",e.message||String(e));
-  }finally{
-    busy(btn,false);
-  }
-}
-async function exportAuthZip(btn){
-  busy(btn,true);
-  try{
-    const k=getKey();
-    if(!k){showAuth();return}
-    const r=await fetch(API+"/export/zip",{method:"GET",credentials:'omit',cache:'no-store',headers:authHeaders(k)});
-    if(r.status===401){
-      showAuth();
-      throw new Error("management key 无效或缺失");
+    const d=await api("/models/refresh",{method:"POST"});
+    if(!d||d.ok!==true){
+      toast("刷新模型目录失败","err",(d&&d.error)||"未知错误");
+      return;
     }
-    if(!r.ok){
-      // 后端错误分支返回 JSON（无账号 / 清单读取失败），透出真实原因。
-      let msg="HTTP "+r.status;
-      try{const j=await r.json();if(j&&j.error)msg=j.error}catch(_){}
-      throw new Error(msg);
-    }
-    const blob=await r.blob();
-    if(!blob.size) throw new Error("服务端返回空压缩包");
-    const stamp=new Date().toISOString().slice(0,10);
-    const fname="doubao-credentials-"+stamp+".zip";
-    const url=URL.createObjectURL(blob);
-    const a=document.createElement("a");
-    a.href=url;
-    a.download=fname;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
-    toast("已导出 ZIP","ok",fname);
+    const errs=(d&&Array.isArray(d.errors)&&d.errors.length)?("；失败："+d.errors.join("；")):"";
+    toast("模型目录已刷新","ok","模型数量："+String(d.models||0)+errs);
+    loadOverview();
   }catch(e){
-    toast("导出失败","err",e.message||String(e));
+    toast("刷新模型目录失败","err",e.message||String(e));
   }finally{
     busy(btn,false);
   }
 }
 
-/* ---------- 删除（二次确认） ----------
-   卡片右上角 × 与底部「删除」都打开同一个确认框；取消不发任何请求；
-   确认后 POST /delete 并刷新列表。删除失败保留卡片，仅 toast 错误。
-*/
+/* ---------- 删除账号（二次确认） ---------- */
 let pendingDeleteAuthId="";
 function openDeleteModal(authId){
   const a=(lastAccounts||[]).find(x=>x.auth_id===authId);
-  const who=a?(a.label||a.screen_name||a.auth_id):authId;
+  const who=a?(a.label||a.auth_id):authId;
   pendingDeleteAuthId=authId;
-  // 防御性复位：弹窗 DOM 复用，上一次的处理中状态会阻塞下一次删除
   busy(document.getElementById("deleteConfirmBtn"),false);
   document.getElementById("deleteModalHint").innerHTML='确定要删除账号 <b>'+esc(who)+'</b> 吗？';
   document.getElementById("deleteModal").classList.add("show");
@@ -1121,11 +777,50 @@ async function confirmDeleteAuth(){
     toast("已删除账号","ok",authId);
     busy(btn,false);
     closeDeleteModal();
-    // 先从本地态移除，再软刷新与服务端保持一致。
     lastAccounts=(lastAccounts||[]).filter(x=>x.auth_id!==authId);
     await load();
   }catch(e){
     toast("删除失败","err",e.message||String(e));
+    busy(btn,false);
+  }
+}
+
+/* ---------- 退出登录（二次确认） ---------- */
+let pendingLogoutAuthId="";
+function openLogoutModal(authId){
+  const a=(lastAccounts||[]).find(x=>x.auth_id===authId);
+  const who=a?(a.label||a.auth_id):authId;
+  pendingLogoutAuthId=authId;
+  busy(document.getElementById("logoutConfirmBtn"),false);
+  document.getElementById("logoutModalHint").innerHTML='确定要退出账号 <b>'+esc(who)+'</b> 的登录吗？';
+  document.getElementById("logoutModal").classList.add("show");
+}
+function closeLogoutModal(){
+  pendingLogoutAuthId="";
+  document.getElementById("logoutModal").classList.remove("show");
+}
+function onLogoutMaskClick(e){
+  if(e.target===document.getElementById("logoutModal")) closeLogoutModal();
+}
+async function confirmLogoutAuth(){
+  const authId=pendingLogoutAuthId;
+  if(!authId) return;
+  const btn=document.getElementById("logoutConfirmBtn");
+  busy(btn,true);
+  try{
+    const d=await api("/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({auth_id:authId})});
+    if(d&&d.error){
+      toast("退出登录失败","err",d.error);
+      busy(btn,false);
+      return;
+    }
+    toast("已退出登录","ok",authId);
+    busy(btn,false);
+    closeLogoutModal();
+    lastAccounts=(lastAccounts||[]).filter(x=>x.auth_id!==authId);
+    await load();
+  }catch(e){
+    toast("退出登录失败","err",e.message||String(e));
     busy(btn,false);
   }
 }
@@ -1145,16 +840,15 @@ async function setAccountStatus(authId, disabled, btn){
   }
 }
 
-/* ---------- 测试模型 ----------
-   点卡片「测试」→ 打开弹窗 → GET /models 拉取该账号可用模型 → 点某个模型
-   → POST /test-active 发起一次真实推理，结果就地展示。视频模型按会话通路判，
-   文本模型按实际输出判。
+/* ---------- 单账号测试模型 ----------
+   点卡片「测试」打开弹窗，GET /models 拉取命令行模型目录，点某个模型后
+   POST /test-active 发起一次真实文本对话并展示结果。
 */
 let pendingTestAuthIndex="";
 function openTestModal(authIndex){
   pendingTestAuthIndex=authIndex;
   const a=(lastAccounts||[]).find(x=>(x.auth_index||x.auth_id)===authIndex);
-  const who=a?(a.label||a.screen_name||a.auth_id||authIndex):authIndex;
+  const who=a?(a.label||a.auth_id||authIndex):authIndex;
   const hint=document.getElementById("testModalHint");
   if(hint)hint.innerHTML='选择要测试的模型：<b>'+esc(who)+'</b>';
   const res=document.getElementById("testResult");
@@ -1162,7 +856,7 @@ function openTestModal(authIndex){
   const list=document.getElementById("testModelList");
   if(list)list.innerHTML='<div class="loading">加载模型中…</div>';
   document.getElementById("testModal").classList.add("show");
-  loadTestModels(authIndex,false);
+  loadTestModels(authIndex);
 }
 function closeTestModal(){
   pendingTestAuthIndex="";
@@ -1171,36 +865,26 @@ function closeTestModal(){
 function onTestMaskClick(e){
   if(e.target===document.getElementById("testModal")) closeTestModal();
 }
-async function loadTestModels(authIndex, force){
+async function loadTestModels(authIndex){
   const list=document.getElementById("testModelList");
   if(!list)return;
   try{
-    const d=await api("/models?auth_index="+encodeURIComponent(authIndex)+(force?"&force=1":""));
-    // 用户可能已关闭弹窗或切换了账号，丢弃过期响应避免错投。
+    const d=await api("/models?auth_index="+encodeURIComponent(authIndex));
     if(pendingTestAuthIndex!==authIndex)return;
     if(d&&d.error){
       list.innerHTML='<div class="hint" style="color:var(--err)">'+esc(d.error)+'</div>';
       return;
     }
-    const models=(d&&Array.isArray(d.models))?d.models.filter(m=>String(m||"").trim()):[];
-    // 模型目录与宿主「支持的模型」同源（插件别名），details 提供可读名、说明与默认标记；
-    // 上游内部代号无法映射到具体模型，后端只作为 upstream_models 附带，不参与测试。
-    const details={};
-    if(d&&Array.isArray(d.details)) d.details.forEach(x=>{if(x&&x.id)details[x.id]=x;});
-    const notice=d&&d.notice?'<div class="hint">'+esc(d.notice)+'</div>':"";
+    const models=(d&&Array.isArray(d.models))?d.models.filter(m=>m&&String(m.id||"").trim()):[];
     if(!models.length){
-      list.innerHTML=notice+'<div class="hint">暂无可用模型</div>';
+      list.innerHTML='<div class="hint">暂无可用模型，请先点上方「刷新模型目录」。</div>';
       return;
     }
-    list.innerHTML=notice+models.map(m=>{
-      const meta=details[m]||{};
-      const title=meta.description?(' title="'+esc(meta.description)+'"'):"";
-      const label=meta.name?('<span class="mi-name">'+esc(meta.name)+(meta.default?'<span class="ref-tag">默认</span>':"")+'</span>'):"";
-      return '<button type="button" class="model-item" data-model="'+esc(m)+'"'+title+'>'+label+'<span class="mi-id">'+esc(m)+'</span></button>';
-    }).join("")+
-      '<button type="button" class="sec" id="reloadModels" style="margin-top:6px">刷新模型清单</button>';
-    const reload=document.getElementById("reloadModels");
-    if(reload) reload.addEventListener("click",()=>loadTestModels(authIndex,true));
+    list.innerHTML=models.map(m=>{
+      const title=m.description?(' title="'+esc(m.description)+'"'):"";
+      const label=m.name?('<span class="mi-name">'+esc(m.name)+(m.default?'<span class="ref-tag">默认</span>':"")+'</span>'):"";
+      return '<button type="button" class="model-item" data-model="'+esc(m.id)+'"'+title+'>'+label+'<span class="mi-id">'+esc(m.id)+'</span></button>';
+    }).join("");
   }catch(e){
     list.innerHTML='<div class="hint" style="color:var(--err)">'+esc(e.message||String(e))+'</div>';
   }
@@ -1213,19 +897,19 @@ async function runTestModel(btn){
   const buttons=list?list.querySelectorAll("button.model-item"):[];
   if(buttons)buttons.forEach(b=>{b.disabled=true;});
   const res=document.getElementById("testResult");
-  if(res){res.className="import-result show";res.innerHTML='<div class="r-hd">测试中…</div>';}
+  if(res){res.className="test-result show";res.innerHTML='<div class="r-hd">测试中…</div>';}
   try{
     const d=await api("/test-active",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({auth_index:authIndex, model:model})});
     const ok=!!(d&&d.ok);
     if(res){
-      res.className="import-result show";
+      res.className="test-result show";
       res.innerHTML='<div class="r-hd '+(ok?"ok":"err")+'">'+(ok?"测试成功":"测试失败")+'</div>'+
-        '<div class="r-item"><span class="r-name">'+esc(model)+'</span><span class="'+(ok?"":"r-err")+'">'+esc(ok?(d.message||"活跃成功"):((d&&d.error)||"未知错误"))+'</span></div>';
+        '<div class="r-item"><span class="r-name">'+esc(model)+'</span><span class="'+(ok?"":"r-err")+'">'+esc(ok?"模型已响应":((d&&d.error)||"未知错误"))+'</span></div>';
     }
-    if(ok)toast("活跃测试成功","ok",d.message||("模型: "+model));
+    if(ok)toast("测试成功","ok","模型："+model);
     else toast("测试失败","err",(d&&d.error)||"未知错误");
   }catch(e){
-    if(res){res.className="import-result show";res.innerHTML='<div class="r-hd err">测试失败</div><div class="r-item"><span class="r-name">'+esc(model)+'</span><span class="r-err">'+esc(e.message||String(e))+'</span></div>';}
+    if(res){res.className="test-result show";res.innerHTML='<div class="r-hd err">测试失败</div><div class="r-item"><span class="r-name">'+esc(model)+'</span><span class="r-err">'+esc(e.message||String(e))+'</span></div>';}
     toast("测试失败","err",e.message||String(e));
   }finally{
     if(buttons)buttons.forEach(b=>{b.disabled=false;});
@@ -1240,8 +924,9 @@ document.getElementById("testModelList").addEventListener("click",ev=>{
 document.getElementById("keyInput").addEventListener("keydown",e=>{if(e.key==="Enter")saveKey()});
 document.addEventListener("keydown",e=>{
   if(e.key!=="Escape") return;
-  if(document.getElementById("importModal").classList.contains("show")) closeImportModal();
+  if(document.getElementById("loginModal").classList.contains("show")) closeLoginModal();
   if(document.getElementById("deleteModal").classList.contains("show")) closeDeleteModal();
+  if(document.getElementById("logoutModal").classList.contains("show")) closeLogoutModal();
   if(document.getElementById("testModal").classList.contains("show")) closeTestModal();
 });
 

@@ -27,6 +27,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
@@ -145,7 +146,7 @@ func doubaoEffortLevel(cfg pluginapi.ThinkingConfig) (int, bool) {
 		// 1. 关闭思考与自动思考都交给上游，插件不写私有档位。
 		return 0, false
 	case "level":
-		level := catalogEffortLevelFrom(cfg.Level)
+		level := effortLevelFromCLI(cfg.Level)
 		if level <= 0 {
 			return 0, false
 		}
@@ -155,17 +156,17 @@ func doubaoEffortLevel(cfg pluginapi.ThinkingConfig) (int, bool) {
 		//    1025-8192 medium / 8193-24576 high / 24577-32768 xhigh / 32769+ max。
 		switch {
 		case cfg.Budget <= 512:
-			return catalogEffortLevelFrom("minimal"), true
+			return effortLevelFromCLI("minimal"), true
 		case cfg.Budget <= 1024:
-			return catalogEffortLevelFrom("low"), true
+			return effortLevelFromCLI("low"), true
 		case cfg.Budget <= 8192:
-			return catalogEffortLevelFrom("medium"), true
+			return effortLevelFromCLI("medium"), true
 		case cfg.Budget <= 24576:
-			return catalogEffortLevelFrom("high"), true
+			return effortLevelFromCLI("high"), true
 		case cfg.Budget <= 32768:
-			return catalogEffortLevelFrom("xhigh"), true
+			return effortLevelFromCLI("xhigh"), true
 		default:
-			return catalogEffortLevelFrom("max"), true
+			return effortLevelFromCLI("max"), true
 		}
 	default:
 		return 0, false
@@ -214,7 +215,7 @@ func applyDoubaoEffortFields(doc map[string]any, shape thinkingShape, level int)
 // [返回] 宿主档位名。
 // 最近修改时间：2026-12-13 22:30:00；改动原因：新增，档位名翻译。
 func doubaoEffortName(level int) string {
-	if name := catalogEffortName(level); name != "" {
+	if name := effortNameCLI(level); name != "" {
 		return name
 	}
 	switch {
@@ -230,5 +231,70 @@ func doubaoEffortName(level int) string {
 		return "xhigh"
 	default:
 		return "max"
+	}
+}
+
+// handleThinkingApply 处理宿主的思考应用请求。
+// [参数] request: 宿主下发的 JSON 请求体。
+// [返回] 含改写后请求体的信封 JSON 与错误。
+// 最近修改时间：2027-01-01 20:20:00；改动原因：从已删除旧思考 RPC 模块迁入包装入口。
+func handleThinkingApply(request []byte) ([]byte, error) {
+	var req pluginapi.ThinkingApplyRequest
+	if err := json.Unmarshal(request, &req); err != nil {
+		return nil, fmt.Errorf("解析思考应用请求失败：%w", err)
+	}
+
+	resp, err := (&thinkingApplier{}).ApplyThinking(nil, req)
+	if err != nil {
+		return nil, err
+	}
+	return okEnvelope(resp)
+}
+
+// effortLevelFromCLI 把档位名或数字解析回档位值。
+// [参数] value: 客户端传入的档位（如 medium 或 5）。
+// [返回] 档位值；无法解析时返回 0。
+// 最近修改时间：2027-01-01 20:20:00；改动原因：从已删除旧模型目录模块迁入档位反查。
+func effortLevelFromCLI(value string) int {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "minimal":
+		return 2
+	case "low":
+		return 3
+	case "medium":
+		return 4
+	case "high":
+		return 5
+	case "xhigh", "extra-high", "extra high":
+		return 6
+	case "max":
+		return 7
+	}
+	if parsed, errParse := strconv.Atoi(strings.TrimSpace(value)); errParse == nil && parsed > 0 {
+		return parsed
+	}
+	return 0
+}
+
+// effortNameCLI 把档位数字翻译成宿主认识的档位名。
+// [参数] level: 档位数值。
+// [返回] 档位名；未定义映射时返回空串。
+// 最近修改时间：2027-01-01 20:20:00；改动原因：从已删除旧模型目录模块迁入档位名称映射。
+func effortNameCLI(level int) string {
+	switch level {
+	case 2:
+		return "minimal"
+	case 3:
+		return "low"
+	case 4:
+		return "medium"
+	case 5:
+		return "high"
+	case 6:
+		return "xhigh"
+	case 7:
+		return "max"
+	default:
+		return ""
 	}
 }

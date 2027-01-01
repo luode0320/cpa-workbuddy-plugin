@@ -1,12 +1,17 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"log"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
+
+// imagePlaceholder 是折叠提示词里代替图片的占位说明。
+const imagePlaceholder = "[图片内容]"
 
 // 本文件实现 OpenAI 请求与响应格式的互转。
 //
@@ -32,8 +37,7 @@ type chatMessage struct {
 
 // text 取出消息的纯文本部分。
 //
-// 多模态消息里的图片以占位说明代替（真正的图片经 image_input.go 上传后放进
-// 附件块，不经过提示词正文），避免图片内容被悄悄丢掉让调用方以为图片没被看到。
+// 多模态消息里的图片以占位说明代替，避免图片内容被悄悄丢掉让调用方以为图片没被看到。
 // [参数] 无。
 // [返回] 文本内容。
 // 最近修改时间：2026-12-21 10:40:00；改动原因：图片输入已接入附件块，占位文案改为中性说明。
@@ -583,34 +587,6 @@ func buildChatCompletion(model, text, reasoning, conversationID, prompt string) 
 	}
 }
 
-// attachDegradeObservation 把降职观测结论挂到响应上。
-//
-// 只在观测开关打开时挂：关闭时响应体逐字节不变，视频链路与普通回复的
-// 响应形态不受影响（计划 §11.3 的红线要求本轮只观测不改行为）。
-//
-// 挂的是三个观测事实，不引入任何等价于上游实际模型的字段：
-//
-//   - reasoning_present：本次响应是否带回推理块。
-//   - degraded：本次是否判为降级嫌疑。
-//   - degrade_reason：判定原因，便于事后核对口径。
-//
-// [参数] resp: 响应对象；result: 本轮聚合结果。
-// [返回] 无。
-// 最近修改时间：2026-12-17 14:30:00；改动原因：新增，观测结论落响应扩展。
-func attachDegradeObservation(resp map[string]any, result *completionResult) {
-	if resp == nil || result == nil {
-		return
-	}
-	if !degradeProbeEnabled() {
-		return
-	}
-	resp["reasoning_present"] = result.HasReasoning
-	resp["degraded"] = result.Degraded
-	if reason := degradeResponseReason(result); reason != "" {
-		resp["degrade_reason"] = reason
-	}
-}
-
 // streamChunk 构造一个流式 OpenAI chunk。
 // [参数] model: 模型名；conversationID: 上游会话 id；delta: 增量内容；
 // finishReason: 结束原因，空表示未结束。
@@ -751,4 +727,26 @@ func splitReasoning(text string) (answer string, reasoning string) {
 		answer = strings.TrimSpace(answer[:idx])
 	}
 	return answer, strings.Join(collected, "\n\n")
+}
+
+// randomUUID 生成 UUID v4 字符串。
+// [参数] 无。
+// [返回] 标准 UUID v4 文本；随机源失败时返回全零 UUID。
+// 最近修改时间：2027-01-01 20:15:00；改动原因：从已删除的旧协议文件迁入响应标识生成函数。
+func randomUUID() string {
+	var b [16]byte
+	if _, errRead := rand.Read(b[:]); errRead != nil {
+		return "00000000-0000-4000-8000-000000000000"
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+// nowMillis 返回当前 Unix 毫秒时间戳。
+// [参数] 无。
+// [返回] 毫秒时间戳。
+// 最近修改时间：2027-01-01 20:15:00；改动原因：从已删除的旧完成模块迁入响应时间戳函数。
+func nowMillis() int64 {
+	return time.Now().UnixMilli()
 }

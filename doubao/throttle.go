@@ -2,244 +2,191 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"strings"
 	"sync"
-	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 )
 
-// 本文件是账号级上游闸门的唯一实现：同一账号同时只允许有限个在途请求，两次发起
-// 之间保持最小间隔，被上游判为访问频繁后进入短时软退避。
-//
-// 对话、消息链、保活、模型发现四类出上游的调用都必须经 acquireUpstream 取槽、
-// releaseUpstream 归还，不得绕开本文件直接调 client.Do。
-
-// upstreamKind 标识一次上游调用的用途。
-type upstreamKind int
+// 本文件实现命令行进程并发闸与全局有界等待队列。
 
 const (
-	// upstreamKindChat 是对话与生成主链路。
-	upstreamKindChat upstreamKind = iota
-	// upstreamKindChain 是消息链回灌轮询。
-	upstreamKindChain
-	// upstreamKindProbe 是保活探测与模型发现等后台请求。
-	upstreamKindProbe
+	// cliDefaultAccountKey 是缺少账号数据目录时的默认并发分组键。
+	cliDefaultAccountKey = "__default__"
+	// cliQueueBusyRetryAfterSeconds 是队列已满时给出的建议重试间隔（秒）。
+	cliQueueBusyRetryAfterSeconds = 1
+	// cliQueueBusyMessage 是队列已满时的统一错误说明。
+	cliQueueBusyMessage = "命令行执行队列已满，请稍后重试"
+	// cliQueueWaitCanceledFormat 是排队等待被取消或超时的统一错误格式。
+	cliQueueWaitCanceledFormat = "命令行执行排队取消或超时：%w"
 )
 
-// rateLimitFrequentCode 是上游「当前服务访问频繁」的业务码。
-const rateLimitFrequentCode = 710022002
-
-const (
-	// defaultAccountMaxInflight 是同一账号默认最大在途请求数。
-	defaultAccountMaxInflight = 1
-	// defaultAccountMinIntervalMs 是同一账号两次请求的默认最小间隔（毫秒）。
-	defaultAccountMinIntervalMs = 2000
-	// defaultRateLimitBackoffSeconds 是被判访问频繁后的默认软退避时长（秒）。
-	defaultRateLimitBackoffSeconds = 60
-)
-
-// upstreamTicket 是一次已取到的上游发起许可。
-type upstreamTicket struct {
-	// authID 是许可所属账号。
-	authID string
-	// kind 是本次调用的用途。
-	kind upstreamKind
+// cliConcurrencyGate 是命令行进程并发闸与全局有界等待队列。
+type cliConcurrencyGate struct {
+	// mu 保护账号槽位表与等待计数。
+	mu sync.Mutex
+	// accounts 按账号保存运行数与等待队列。
+	accounts map[string]*cliAccountSlots
+	// waiting 是全局排队中的请求数。
+	waiting int
 }
 
-// accountGate 是单个账号的闸门状态。
-type accountGate struct {
-	// inflight 是当前在途请求数。
-	inflight int
-	// nextAt 是下一次允许发起的时刻。
-	nextAt time.Time
-	// softUntil 是软退避截止时刻；零值表示未退避。
-	softUntil time.Time
+// cliAccountSlots 是单个账号的运行名额与等待队列。
+type cliAccountSlots struct {
+	// running 是该账号当前运行中的进程数。
+	running int
+	// waiters 是按到达顺序排列的等待请求。
+	waiters []*cliQueueWaiter
 }
 
-var (
-	// upstreamGateMu 保护 upstreamGates 与 upstreamGateChanged。
-	upstreamGateMu sync.Mutex
-	// upstreamGates 按账号标识保存闸门状态。
-	upstreamGates = make(map[string]*accountGate)
-	// upstreamGateChanged 在每次归还许可时关闭并替换，用来唤醒排队者。
-	upstreamGateChanged = make(chan struct{})
-)
+// cliQueueWaiter 是单个排队请求的唤醒通道与授予状态。
+type cliQueueWaiter struct {
+	// ch 在名额转交给该请求时关闭。
+	ch chan struct{}
+	// granted 标记名额是否已转交给该请求。
+	granted bool
+}
 
-// acquireUpstream 取得某账号的一次上游发起许可，必要时排队等待。
-//
-// 等待上限由调用方的 ctx 决定：每个请求本身都带超时，闸门不再叠加第二层等待上限。
-// [参数] ctx: 上下文；authID: 账号标识；kind: 调用用途。
-// [返回] 许可票据与错误；ctx 结束时返回 ctx 的错误。
-// 最近修改时间：2026-11-22 15:10:00；改动原因：新增，账号级并发与速率闸门。
-func acquireUpstream(ctx context.Context, authID string, kind upstreamKind) (*upstreamTicket, error) {
-	authID = strings.TrimSpace(authID)
-	if authID == "" {
-		return &upstreamTicket{kind: kind}, nil
+// cliProcessGate 是插件进程内的命令行并发闸单例。
+var cliProcessGate = newCLIConcurrencyGate()
+
+// newCLIConcurrencyGate 创建并发闸实例。
+// [参数] 无。
+// [返回] 初始化后的并发闸。
+// 最近修改时间：2027-01-01 21:30:00；改动原因：新增，统一命令行并发闸与有界队列。
+func newCLIConcurrencyGate() *cliConcurrencyGate {
+	return &cliConcurrencyGate{accounts: make(map[string]*cliAccountSlots)}
+}
+
+// acquire 申请一个账号的运行名额；名额已满时进入全局有界等待队列。
+// [参数] ctx: 请求上下文；accountKey: 账号并发分组键；maxProcesses: 单账号并发上限；maxQueue: 全局等待队列上限。
+// [返回] 释放函数与错误；队列已满时返回 429 契约错误。
+// 最近修改时间：2027-01-01 21:30:00；改动原因：新增，单账号并发上限与全局队列上限判定。
+func (g *cliConcurrencyGate) acquire(ctx context.Context, accountKey string, maxProcesses, maxQueue int) (func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if maxProcesses <= 0 {
+		maxProcesses = defaultMaxProcesses
+	}
+	if maxQueue < 0 {
+		maxQueue = 0
+	}
+	accountKey = strings.TrimSpace(accountKey)
+	if accountKey == "" {
+		accountKey = cliDefaultAccountKey
 	}
 
-	for {
-		if errCtx := ctx.Err(); errCtx != nil {
-			return nil, errCtx
+	g.mu.Lock()
+	slots := g.accounts[accountKey]
+	if slots == nil {
+		slots = &cliAccountSlots{}
+		g.accounts[accountKey] = slots
+	}
+	if slots.running < maxProcesses {
+		slots.running++
+		g.mu.Unlock()
+		return g.releaser(accountKey, slots), nil
+	}
+	if g.waiting >= maxQueue {
+		g.mu.Unlock()
+		return nil, newCLIQueueBusyError()
+	}
+	waiter := &cliQueueWaiter{ch: make(chan struct{})}
+	slots.waiters = append(slots.waiters, waiter)
+	g.waiting++
+	g.mu.Unlock()
+
+	select {
+	case <-waiter.ch:
+		if ctx.Err() != nil {
+			g.release(accountKey, slots)
+			return nil, fmt.Errorf(cliQueueWaitCanceledFormat, ctx.Err())
 		}
-
-		now := time.Now()
-		setting := effectiveThrottleSetting()
-		maxInflight := setting.maxInflight
-		minInterval := setting.minInterval
-
-		upstreamGateMu.Lock()
-		gate := upstreamGates[authID]
-		if gate == nil {
-			gate = &accountGate{}
-			upstreamGates[authID] = gate
+		return g.releaser(accountKey, slots), nil
+	case <-ctx.Done():
+		g.mu.Lock()
+		if waiter.granted {
+			// 唤醒与取消同时发生时名额已转交给本请求，归还给下一个等待者。
+			g.releaseLocked(accountKey, slots)
+			g.mu.Unlock()
+			return nil, fmt.Errorf(cliQueueWaitCanceledFormat, ctx.Err())
 		}
-
-		// 1. 软退避最优先：窗口内该账号不发起任何请求。
-		if now.Before(gate.softUntil) {
-			wait := gate.softUntil.Sub(now)
-			changed := upstreamGateChanged
-			upstreamGateMu.Unlock()
-			if errWait := waitUpstreamGate(ctx, changed, wait); errWait != nil {
-				return nil, errWait
-			}
-			continue
+		if removeCLIWaiter(slots, waiter) {
+			g.waiting--
 		}
-
-		// 2. 在途已满：等任意一次归还。
-		if gate.inflight >= maxInflight {
-			changed := upstreamGateChanged
-			upstreamGateMu.Unlock()
-			if errWait := waitUpstreamGate(ctx, changed, 0); errWait != nil {
-				return nil, errWait
-			}
-			continue
-		}
-
-		// 3. 未到最小间隔：等到该时刻。
-		if now.Before(gate.nextAt) {
-			wait := gate.nextAt.Sub(now)
-			changed := upstreamGateChanged
-			upstreamGateMu.Unlock()
-			if errWait := waitUpstreamGate(ctx, changed, wait); errWait != nil {
-				return nil, errWait
-			}
-			continue
-		}
-
-		gate.inflight++
-		gate.nextAt = now.Add(minInterval)
-		upstreamGateMu.Unlock()
-		return &upstreamTicket{authID: authID, kind: kind}, nil
+		g.mu.Unlock()
+		return nil, fmt.Errorf(cliQueueWaitCanceledFormat, ctx.Err())
 	}
 }
 
-// releaseUpstream 归还许可，上游判为访问频繁时顺带写入该账号的软退避。
-// [参数] ticket: acquireUpstream 返回的票据，可为 nil；err: 本次调用的错误，可为 nil。
+// releaser 构造一次性释放函数。
+// [参数] accountKey: 账号并发分组键；slots: 账号槽位状态。
+// [返回] 幂等释放函数。
+// 最近修改时间：2027-01-01 21:30:00；改动原因：新增，保证成功、失败、取消三条路径释放不重复。
+func (g *cliConcurrencyGate) releaser(accountKey string, slots *cliAccountSlots) func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			g.release(accountKey, slots)
+		})
+	}
+}
+
+// release 归还一个账号运行名额。
+// [参数] accountKey: 账号并发分组键；slots: 账号槽位状态。
 // [返回] 无。
-// 最近修改时间：2026-11-22 15:10:00；改动原因：新增，归还许可并记录软退避。
-func releaseUpstream(ticket *upstreamTicket, err error) {
-	if ticket == nil {
+// 最近修改时间：2027-01-01 21:30:00；改动原因：新增，统一释放入口。
+func (g *cliConcurrencyGate) release(accountKey string, slots *cliAccountSlots) {
+	g.mu.Lock()
+	g.releaseLocked(accountKey, slots)
+	g.mu.Unlock()
+}
+
+// releaseLocked 在持锁状态归还名额，优先把名额转交给等待队列中的下一个请求。
+// [参数] accountKey: 账号并发分组键；slots: 账号槽位状态。
+// [返回] 无。
+// 最近修改时间：2027-01-01 21:30:00；改动原因：新增，名额转交与空状态清理。
+func (g *cliConcurrencyGate) releaseLocked(accountKey string, slots *cliAccountSlots) {
+	if len(slots.waiters) > 0 {
+		waiter := slots.waiters[0]
+		slots.waiters = slots.waiters[1:]
+		waiter.granted = true
+		g.waiting--
+		close(waiter.ch)
 		return
 	}
-	_, code := classifyUpstreamError(err)
-
-	upstreamGateMu.Lock()
-	if gate := upstreamGates[ticket.authID]; gate != nil {
-		if gate.inflight > 0 {
-			gate.inflight--
-		}
-		if code == rateLimitFrequentCode {
-			gate.softUntil = time.Now().Add(rateLimitBackoffValue())
-		}
+	if slots.running > 0 {
+		slots.running--
 	}
-	close(upstreamGateChanged)
-	upstreamGateChanged = make(chan struct{})
-	upstreamGateMu.Unlock()
-}
-
-// waitUpstreamGate 等待闸门状态变化或超时，wait <= 0 时只等状态变化。
-// [参数] ctx: 上下文；changed: 状态变化信号；wait: 最长等待时长。
-// [返回] ctx 的错误；正常唤醒或到时返回 nil。
-// 最近修改时间：2026-11-22 15:10:00；改动原因：新增，闸门排队原语。
-func waitUpstreamGate(ctx context.Context, changed <-chan struct{}, wait time.Duration) error {
-	if wait <= 0 {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-changed:
-			return nil
-		}
-	}
-
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-changed:
-		return nil
-	case <-timer.C:
-		return nil
+	if slots.running == 0 && len(slots.waiters) == 0 && g.accounts[accountKey] == slots {
+		delete(g.accounts, accountKey)
 	}
 }
 
-// rateLimitBackoffValue 返回当前生效的软退避时长。
+// removeCLIWaiter 从账号等待队列中移除指定请求。
+// [参数] slots: 账号槽位状态；target: 待移除的等待请求。
+// [返回] 移除成功返回 true。
+// 最近修改时间：2027-01-01 21:30:00；改动原因：新增，取消等待时释放队列位置。
+func removeCLIWaiter(slots *cliAccountSlots, target *cliQueueWaiter) bool {
+	for i, waiter := range slots.waiters {
+		if waiter == target {
+			slots.waiters = append(slots.waiters[:i], slots.waiters[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+// newCLIQueueBusyError 构造队列已满的宿主契约错误。
 // [参数] 无。
-// [返回] 软退避时长。
-// 最近修改时间：2026-11-22 15:10:00；改动原因：新增，读取软退避配置。
-func rateLimitBackoffValue() time.Duration {
-	return effectiveThrottleSetting().backoff
-}
-
-// softBackoffRemaining 返回账号软退避的剩余时长，未退避时为 0。
-// [参数] authID: 账号标识。
-// [返回] 剩余时长。
-// 最近修改时间：2026-11-22 15:10:00；改动原因：新增，供面板与用例观察退避状态。
-func softBackoffRemaining(authID string) time.Duration {
-	authID = strings.TrimSpace(authID)
-	if authID == "" {
-		return 0
-	}
-
-	upstreamGateMu.Lock()
-	defer upstreamGateMu.Unlock()
-	gate := upstreamGates[authID]
-	if gate == nil {
-		return 0
-	}
-	if remaining := time.Until(gate.softUntil); remaining > 0 {
-		return remaining
-	}
-	return 0
-}
-
-// resetUpstreamGates 清空全部闸门状态（仅测试使用）。
-// [参数] 无。
-// [返回] 无。
-// 最近修改时间：2026-11-22 15:10:00；改动原因：新增，避免测试间状态串扰。
-func resetUpstreamGates() {
-	upstreamGateMu.Lock()
-	defer upstreamGateMu.Unlock()
-	upstreamGates = make(map[string]*accountGate)
-	upstreamGateChanged = make(chan struct{})
-}
-
-// throttleSettingOverride 是闸门设置的测试覆盖值；nil 表示走正常读取路径。
-//
-// 存在的理由：把轮询节奏压到毫秒级的用例（video_chain_test.go 的
-// swapVideoPollTiming）会让闸门的最小间隔成为新的瓶颈，用例本该几百毫秒
-// 结束却要等满 2000ms 一轮。用例需要能把闸门一起放开。
-var throttleSettingOverride *throttleSetting
-
-// swapThrottleSetting 临时覆盖闸门设置，返回恢复函数。
-// [参数] setting: 覆盖值；传零值表示使用最小间隔 0 与较大的在途上限。
-// [返回] 恢复原值的函数。
-// 最近修改时间：2026-11-22 15:10:00；改动原因：新增，让压测与轮询用例能绕开真实节流。
-func swapThrottleSetting(setting throttleSetting) func() {
-	prev := throttleSettingOverride
-	throttleSettingOverride = &setting
-	resetUpstreamGates()
-	return func() {
-		throttleSettingOverride = prev
-		resetUpstreamGates()
-	}
+// [返回] 带 429 状态码与重试建议的契约错误。
+// 最近修改时间：2027-01-01 21:30:00；改动原因：新增，队列超限立即返回可重试的 429 错误。
+func newCLIQueueBusyError() error {
+	abiErr := pluginabi.NewError(pluginabi.ErrorCodeTransientRateLimit, cliQueueBusyMessage, http.StatusTooManyRequests)
+	abiErr.Retryable = true
+	abiErr.RetryAfterSeconds = cliQueueBusyRetryAfterSeconds
+	return abiErr
 }

@@ -3,7 +3,11 @@
 // instance_pid_windows.go 提供 Windows 平台的进程存活判定。
 package main
 
-import "os"
+import (
+	"os"
+	"os/exec"
+	"strconv"
+)
 
 // processAlive 报告 pid 对应的进程是否仍然存在。
 //
@@ -26,4 +30,49 @@ func processAlive(pid int) bool {
 		return false
 	}
 	return true
+}
+
+// setCommandProcessGroup 在 Windows 下保持默认启动方式。
+// [参数] cmd：待启动的命令。
+// [返回] 无。
+// 最近修改时间：2027-01-01 18:40:00；改动原因：新增，保持 Windows 构建兼容。
+func setCommandProcessGroup(cmd *exec.Cmd) {
+	_ = cmd
+}
+
+// killProcessGroup 在 Windows 下终止指定进程树。
+// [参数] pid：目标进程号。
+// [返回] 错误。
+// 最近修改时间：2027-01-01 22:00:00；改动原因：新增进程组温和终止信号与存活探测辅助。
+func killProcessGroup(pid int) error {
+	if pid <= 0 {
+		return nil
+	}
+	if err := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)).Run(); err != nil {
+		proc, findErr := os.FindProcess(pid)
+		if findErr != nil {
+			return findErr
+		}
+		return proc.Kill()
+	}
+	return nil
+}
+
+// signalProcessGroupTerm 在 Windows 下尝试温和终止指定进程树。
+// [参数] pid：目标进程号。
+// [返回] 错误。
+// 最近修改时间：2027-01-01 22:00:00；改动原因：新增先温和终止进程树的平台辅助。
+func signalProcessGroupTerm(pid int) error {
+	if pid <= 0 {
+		return nil
+	}
+	return exec.Command("taskkill", "/T", "/PID", strconv.Itoa(pid)).Run()
+}
+
+// processGroupAlive 在 Windows 下判断目标进程是否仍存活。
+// [参数] pid：目标进程号。
+// [返回] true 表示进程仍存在。
+// 最近修改时间：2027-01-01 22:00:00；改动原因：新增存活探测，用于宽限期后决定是否强制终止。
+func processGroupAlive(pid int) bool {
+	return processAlive(pid)
 }

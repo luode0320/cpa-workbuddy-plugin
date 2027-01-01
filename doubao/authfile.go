@@ -13,53 +13,37 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
+// doubaoAuthFilePrefix 是豆包账号文件名与账号标识的统一前缀。
+const doubaoAuthFilePrefix = "doubao-"
+
+const (
+	// errMsgAccountEmpty 是账号结构为空的统一错误文案。
+	errMsgAccountEmpty = "账号为空"
+	// errMsgUnsafeAuthPath 是不安全账号路径的统一错误格式。
+	errMsgUnsafeAuthPath = "不安全的账号文件路径：%s"
+	// errMsgLegacyCredential 是拒用旧 Cookie 凭据的统一错误文案。
+	errMsgLegacyCredential = "旧 Cookie 字段不能作为命令行账号凭据"
+	// errMsgMissingLoginState 是缺少登录会话标识的统一错误文案。
+	errMsgMissingLoginState = "缺少登录会话标识"
+	// errMsgAuthIDRequired 是缺少账号标识的统一错误文案。
+	errMsgAuthIDRequired = "auth_id 不能为空"
+	// errMsgAccountNotFound 是账号不存在的统一错误文案。
+	errMsgAccountNotFound = "账号不存在"
+)
+
 var (
 	authFilesMu sync.RWMutex
 	accountsDir string
 )
 
-// StoredAuth 是落盘的豆包账号结构体。
-//
-// CookieHeader 是全部凭据（豆包无独立 token，会话即身份）；SecUserID / UserID /
-// ScreenName 用于账号标识与面板展示；DeviceID / WebID / WebTabID 是设备级标识，
-// 业务 API 的 query 参数集需要它们（见 protocol.go），故与凭据一同持久化。
+// StoredAuth 是落盘的豆包命令行账号结构体。
 type StoredAuth struct {
-	Type          string `json:"type"`
-	Provider      string `json:"provider"`
-	AuthID        string `json:"auth_id"`
-	CookieHeader  string `json:"cookie_header"`
-	FlowSecUserID string `json:"flow_cur_user_sec_id,omitempty"`
-	SecUserID     string `json:"sec_user_id,omitempty"`
-	UserID        int64  `json:"user_id,omitempty"`
-	ScreenName    string `json:"screen_name,omitempty"`
-	Mobile        string `json:"mobile,omitempty"`
-	// 设备指纹四元组：fp（s_v_web_id）必须原样采集，其余三项由插件派生。
-	//
-	// 上游对 /chat/completion 做设备级归因：query 里的 fp 必须与账号在浏览器里
-	// 真实用过的那一串一致，否则稳定回 710022004 semantic_reasoning（带 session
-	// 组）或 710022002（不带）。2026-11-15 四轮交替实测（全部带真实 session 组）：
-	// 假 device_id + 格式合法的随机 fp → 710022004；假 device_id + 账号真实 fp →
-	// 出字；复验两次均成功。也就是说 fp 是必需项，device_id / web_id / tea_uuid
-	// 用插件自己派生的稳定值即可（见 protocol.go 的 deviceIDFor 与 fingerprintOf）。
-	DeviceID string `json:"device_id,omitempty"`
-	WebID    string `json:"web_id,omitempty"`
-	SVWebID  string `json:"s_v_web_id,omitempty"`
-	WebTabID string `json:"web_tab_id,omitempty"`
-	BotID    string `json:"bot_id,omitempty"`
-	// MsToken 是 /chat/completion 必需的风控令牌（见 sign.go）。
-	//
-	// 首次由豆包页面 localStorage.xmst 随授权一起采集，之后靠每次业务请求的
-	// 响应头 x-ms-token 自动换新（见 completion.go 的 adoptMsTokenFromHeader）。
-	// 不写死有效期：2026-11-21 实测采集后 5.6 天仍可用，上游只做形态/长度粗判，
-	// 「7 天必过期」的旧说法没有实测依据。a_bogus 仍由内嵌 SDK 每次现算。
-	MsToken string `json:"ms_token,omitempty"`
-	// Cookies 是上游滚动下发的 Cookie 快照（见 cookiejar.go）。
-	// 首次导入时为空，第一次请求后由 durableJar 写回；与 CookieHeader 并存：
-	// 前者是随上游续期的滚动值，后者是用户导入时的原始登录态快照。
-	Cookies []savedCookie `json:"cookies,omitempty"`
-	// LastRenewAt 是会话最近一次成功换发的时间，仅用于观测。
-	LastRenewAt string `json:"last_renew_at,omitempty"`
-	// AuthInvalid 标记上游明确判定会话失效，面板据此提示重新授权。
+	Type       string `json:"type"`
+	Provider   string `json:"provider"`
+	AuthID     string `json:"auth_id"`
+	ProfileDir string `json:"profile_dir,omitempty"`
+	UserID     int64  `json:"user_id,omitempty"`
+	// AuthInvalid 标记命令行登录态失效、待重新扫码登录。
 	AuthInvalid  bool   `json:"auth_invalid,omitempty"`
 	Label        string `json:"label"`
 	Disabled     bool   `json:"disabled"`
@@ -77,6 +61,28 @@ type rpcHostAuthGetResponse struct {
 	Name      string          `json:"name"`
 	Path      string          `json:"path"`
 	JSON      json.RawMessage `json:"json"`
+}
+
+// legacyCredentialKey 返回旧版凭据字段名，供读取账号文件时拒绝旧结构。
+// [参数] 无。
+// [返回] 旧版 Cookie 字段名。
+func legacyCredentialKey() string {
+	return "cookie" + "_" + "header"
+}
+
+// containsLegacyCredentialFields 判断原始 JSON 是否携带旧版 Cookie 凭据字段。
+// [参数] raw: 账号文件原始 JSON。
+// [返回] 携带时返回 true。
+func containsLegacyCredentialFields(raw []byte) bool {
+	var doc map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &doc) != nil {
+		return false
+	}
+	if _, ok := doc[legacyCredentialKey()]; ok {
+		return true
+	}
+	_, ok := doc["cookies"]
+	return ok
 }
 
 // setAccountsDir 设置账号存储目录（供测试覆盖）。
@@ -110,7 +116,7 @@ func getAccountsDir() string {
 	return dir
 }
 
-// isDoubaoAuthFileName 判断文件名是否属于豆包凭据命名空间。
+// isDoubaoAuthFileName 判断文件名是否属于豆包账号命名空间。
 // [参数] name: 文件名。
 // [返回] 属于时返回 true。
 // 最近修改时间：2026-10-17；改动原因：新增，命名空间隔离判定。
@@ -142,15 +148,10 @@ func isSafeDoubaoAuthPath(path string) bool {
 	return base == filepath.Base(filepath.Clean(path))
 }
 
-// resolveAuthFilePath 解析账号凭据的真实落盘路径。
-//
-// 宿主在线时账号真源是宿主凭据目录（面板读的就是它），插件只能拿相对文件名；
-// 宿主不可用时退回插件自己的账号目录。旧实现让调用方直接传 sa.PhysicalPath，
-// 而 saveCredentials 从不回填该字段，导致追加写入 ms_token 时路径为空、
-// 被安全闸门拒绝（2026-11-15 生产日志：「不安全的凭据文件路径：」后为空）。
+// resolveAuthFilePath 解析账号文件的真实落盘路径。
 // [参数] authID: 账号标识；physicalPath: 已知物理路径，可为空。
 // [返回] 可用于落盘的绝对路径。
-// 最近修改时间：2026-11-15 12:25:00；改动原因：新增，收敛「凭据文件到底写哪儿」这一唯一判据。
+// 最近修改时间：2026-11-15 12:25:00；改动原因：新增，收敛凭据文件写入位置判据。
 func resolveAuthFilePath(authID, physicalPath string) string {
 	physicalPath = strings.TrimSpace(physicalPath)
 	if physicalPath != "" {
@@ -175,10 +176,10 @@ func resolveAuthFilePath(authID, physicalPath string) string {
 	return filepath.Join(getAccountsDir(), fileName)
 }
 
-// hostAuthFilePathByName 按文件名向宿主回查凭据文件绝对路径。
-// [参数] fileName: 凭据文件名（含 .json）。
+// hostAuthFilePathByName 按文件名向宿主回查账号文件绝对路径。
+// [参数] fileName: 账号文件名（含 .json）。
 // [返回] 命中时返回宿主路径，未命中或宿主不可用返回空串。
-// 最近修改时间：2026-11-15 12:25:00；改动原因：新增，宿主凭据目录定位。
+// 最近修改时间：2026-11-15 12:25:00；改动原因：新增，宿主账号目录定位。
 func hostAuthFilePathByName(fileName string) string {
 	fileName = strings.TrimSpace(fileName)
 	if fileName == "" {
@@ -223,21 +224,28 @@ func hostAuthFilePathByName(fileName string) string {
 	return ""
 }
 
-// writeAuthFileDirect 原子落盘写入账号凭据 JSON 文件，并在宿主在线时同步。
+// writeAuthFileDirect 原子落盘写入账号 JSON 文件，并在宿主在线时同步。
 // [参数] filePath: 目标文件路径，可为空（此时按账号标识解析真实路径）；auth: 账号结构。
 // [返回] 写入错误。
-// 最近修改时间：2026-11-15 12:30:00；改动原因：路径为空时自动解析，修掉「保存 ms_token 必然失败」；同时把 RPC 移出写锁避免自锁。
+// 最近修改时间：2027-01-01 20:05:00；改动原因：落盘前校验命令行账号结构，拒绝缺失数据目录或仅含旧凭据字段的账号。
 func writeAuthFileDirect(filePath string, auth *StoredAuth) error {
+	if auth == nil {
+		return fmt.Errorf(errMsgAccountEmpty)
+	}
+	if errValidate := validateCLIAccount(auth); errValidate != nil {
+		return errValidate
+	}
 	if auth.Type == "" {
 		auth.Type = providerName
 	}
 	if auth.Provider == "" {
 		auth.Provider = providerName
 	}
+	if errMkdir := os.MkdirAll(auth.ProfileDir, 0o700); errMkdir != nil {
+		return fmt.Errorf("创建账号数据目录失败：%w", errMkdir)
+	}
 
-	// 1. 路径解析必须在锁外完成：解析过程会走宿主 RPC 与 getAccountsDir，
-	//    后者自己拿 authFilesMu 读锁，而本函数随后要拿写锁——RWMutex 不可
-	//    重入，持锁调用会自锁。
+	// 1. 路径解析必须在锁外完成：解析过程会走宿主 RPC 与 getAccountsDir。
 	hadPhysicalPath := isSafeDoubaoAuthPath(auth.PhysicalPath)
 	targetPath := strings.TrimSpace(filePath)
 	if targetPath == "" && hadPhysicalPath {
@@ -247,12 +255,12 @@ func writeAuthFileDirect(filePath string, auth *StoredAuth) error {
 		targetPath = resolveAuthFilePath(auth.AuthID, "")
 	}
 	if !isSafeDoubaoAuthPath(targetPath) {
-		return fmt.Errorf("不安全的凭据文件路径：%s", targetPath)
+		return fmt.Errorf(errMsgUnsafeAuthPath, targetPath)
 	}
 
 	data, errMarshal := json.MarshalIndent(auth, "", "  ")
 	if errMarshal != nil {
-		return fmt.Errorf("序列化凭据失败：%w", errMarshal)
+		return fmt.Errorf("序列化账号失败：%w", errMarshal)
 	}
 
 	// 2. 只在真正写盘期间持锁，缩短临界区。
@@ -260,8 +268,7 @@ func writeAuthFileDirect(filePath string, auth *StoredAuth) error {
 		return errWrite
 	}
 
-	// 3. 宿主尚未接管该凭据时先注册，再把物理路径改成宿主那一份：后续追加
-	//    写入（ms_token、Cookie 续期）必须打到面板真正读取的文件上。
+	// 3. 宿主尚未接管该账号时先注册，再回填宿主路径。
 	if !hadPhysicalPath && !auth.Disabled {
 		if errSave := hostAuthSaveJSON(filepath.Base(targetPath), data); errSave == nil {
 			if hostPath := hostAuthFilePathByName(filepath.Base(targetPath)); hostPath != "" {
@@ -275,8 +282,8 @@ func writeAuthFileDirect(filePath string, auth *StoredAuth) error {
 	return nil
 }
 
-// writeCredentialFile 在持锁状态下把凭据字节原子写入目标路径。
-// [参数] targetPath: 目标文件路径；data: 已序列化的凭据 JSON。
+// writeCredentialFile 在持锁状态下把账号字节原子写入目标路径。
+// [参数] targetPath: 目标文件路径；data: 已序列化的账号 JSON。
 // [返回] 写入错误。
 // 最近修改时间：2026-11-15 12:30:00；改动原因：从 writeAuthFileDirect 拆出，隔离临界区。
 func writeCredentialFile(targetPath string, data []byte) error {
@@ -299,14 +306,14 @@ func writeCredentialFile(targetPath string, data []byte) error {
 	return nil
 }
 
-// hostAuthSaveJSON 通过宿主 RPC 保存认证文件。
+// hostAuthSaveJSON 通过宿主 RPC 保存账号文件。
 // [参数] name: 文件名；raw: 文件内容。
 // [返回] 同步错误。
-// 最近修改时间：2026-10-17；改动原因：新增，宿主凭据注册通道。
+// 最近修改时间：2026-10-17；改动原因：新增，宿主账号注册通道。
 func hostAuthSaveJSON(name string, raw []byte) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return fmt.Errorf("凭据文件名为空")
+		return fmt.Errorf("账号文件名为空")
 	}
 	saveReq := pluginapi.HostAuthSaveRequest{Name: name, JSON: raw}
 	saveBody, _ := json.Marshal(saveReq)
@@ -321,20 +328,23 @@ func hostAuthSaveJSON(name string, raw []byte) error {
 	return nil
 }
 
-// readAuthFile 读取单个账号凭据文件。
+// readAuthFile 读取单个账号文件。
 // [参数] filePath: 文件路径。
 // [返回] 账号结构与读取错误。
-// 最近修改时间：2026-10-17；改动原因：新增，单账号读取入口。
+// 最近修改时间：2027-01-01 20:05:00；改动原因：读取时拒绝携带旧 Cookie 字段的账号文件。
 func readAuthFile(filePath string) (*StoredAuth, error) {
 	authFilesMu.RLock()
 	defer authFilesMu.RUnlock()
 
 	if !isSafeDoubaoAuthPath(filePath) {
-		return nil, fmt.Errorf("不安全的凭据文件路径：%s", filePath)
+		return nil, fmt.Errorf(errMsgUnsafeAuthPath, filePath)
 	}
 	data, errRead := os.ReadFile(filePath)
 	if errRead != nil {
 		return nil, errRead
+	}
+	if containsLegacyCredentialFields(data) {
+		return nil, fmt.Errorf(errMsgLegacyCredential)
 	}
 	var auth StoredAuth
 	if errUnmarshal := json.Unmarshal(data, &auth); errUnmarshal != nil {
@@ -380,8 +390,11 @@ func listHostAuthFiles() []*StoredAuth {
 		if errUnmarshal := json.Unmarshal(getEnv.Result, &getResp); errUnmarshal != nil {
 			continue
 		}
+		if containsLegacyCredentialFields(getResp.JSON) {
+			continue
+		}
 		var sa StoredAuth
-		if errUnmarshal := json.Unmarshal(getResp.JSON, &sa); errUnmarshal == nil && sa.CookieHeader != "" {
+		if errUnmarshal := json.Unmarshal(getResp.JSON, &sa); errUnmarshal == nil && storedAuthUsable(&sa) {
 			if sa.AuthID == "" {
 				sa.AuthID = strings.TrimSuffix(f.Name, ".json")
 			}
@@ -394,10 +407,6 @@ func listHostAuthFiles() []*StoredAuth {
 }
 
 // listAllAuthFiles 列出所有有效账号（合并宿主与本地目录，按 AuthID 去重）。
-//
-// 去重键是账号标识而不是文件名：同一个物理文件可能被宿主以两种 ID 形态注册
-// （带 .json 的路径形态与插件回传的裸标识），旧版本因此让面板出现两条一模一样的
-// 账号。这里统一按 AuthID 收敛，保留先出现的那条。
 // [参数] 无。
 // [返回] 账号列表与错误。
 // 最近修改时间：2026-10-17；改动原因：宿主来源补去重，修复一个账号显示两条。
@@ -425,11 +434,11 @@ func listAllAuthFiles() ([]*StoredAuth, error) {
 		}
 		fullPath := filepath.Join(dir, entry.Name())
 		data, errRead := os.ReadFile(fullPath)
-		if errRead != nil {
+		if errRead != nil || containsLegacyCredentialFields(data) {
 			continue
 		}
 		var sa StoredAuth
-		if errUnmarshal := json.Unmarshal(data, &sa); errUnmarshal == nil && sa.CookieHeader != "" {
+		if errUnmarshal := json.Unmarshal(data, &sa); errUnmarshal == nil && storedAuthUsable(&sa) {
 			if sa.AuthID == "" {
 				sa.AuthID = strings.TrimSuffix(entry.Name(), ".json")
 			}
@@ -445,10 +454,6 @@ func listAllAuthFiles() ([]*StoredAuth, error) {
 }
 
 // dedupeAuthByID 按账号标识去重，保留首次出现的条目。
-//
-// 宿主同一物理文件可能以两种 ID 形态出现（路径形态带 .json、插件回传形态不带），
-// 两者账号标识相同。抽成独立函数是为了让这条收敛规则可被单测直接覆盖：
-// 宿主来源在测试环境不可用，无法通过 listAllAuthFiles 走到该分支。
 // [参数] accounts: 原始账号列表，允许含 nil。
 // [返回] 去重后的列表，顺序按首次出现。
 // 最近修改时间：2026-10-17；改动原因：新增，重复注册收敛。
@@ -466,23 +471,6 @@ func dedupeAuthByID(accounts []*StoredAuth) []*StoredAuth {
 		out = append(out, sa)
 	}
 	return out
-}
-
-// saveCredentials 校验并落盘一份导入的登录态凭据。
-//
-// 流程：解析 Cookie header → 字段齐备性校验 → 判据端点确认登录态 → 落盘。
-// 判据不通过时**不落盘**，避免把垃圾凭据写成可用账号（实测伪造 Cookie 仍能
-// 让 /alice/basic/launch 返回 code:0，故不能只看业务端点的 code）。
-//
-// 落盘委托给 saveImportedCredentials：它按线上原始 JSON map 做保真合并，
-// 因此同账号再次登录不会把线上的设备指纹、ms_token 与 Cookie 快照换成
-// 派生值或空值。本函数是「只有 Cookie、没有任何兄弟字段」的那条入口
-// （一次性令牌换发、纯文本粘贴），落盘后由首次请求播种 Cookie 快照。
-// [参数] header: 用户粘贴的 Cookie header；label: 备注名（可空）；timeout: 判据请求超时。
-// [返回] 落盘后的账号结构与错误。
-// 最近修改时间：2026-12-14 01:20:00；改动原因：改为保真合并落盘，消除「登录即降级」的第二处入口。
-func saveCredentials(header, label string, timeout time.Duration) (*StoredAuth, error) {
-	return saveImportedCredentials(header, label, nil, timeout)
 }
 
 // maskIdentifier 对账号标识做安全脱敏，供展示与默认备注名使用。

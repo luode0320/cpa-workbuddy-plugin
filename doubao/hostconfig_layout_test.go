@@ -3,18 +3,18 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
-	"time"
 )
 
-// TestLoadKeepaliveSettingReadsRealHostLayout 校验能解析宿主真实配置层级。
+// TestLoadHostConfigYAMLReadsRealHostLayout 校验能解析宿主真实配置层级。
 //
 // 宿主的 config.yaml 顶层键带引号（"plugins" / "configs"），本插件条目还混在
 // 十几个其它插件之间；这条用例用生产配置的真实形态固定解析路径。
 // [参数] t: 测试上下文。
 // [返回] 无。
 // 最近修改时间：2026-11-22 02:30:00；改动原因：新增，用生产层级样本固定解析行为。
-func TestLoadKeepaliveSettingReadsRealHostLayout(t *testing.T) {
+func TestLoadHostConfigYAMLReadsRealHostLayout(t *testing.T) {
 	const sample = `"config-version": 8
 "plugins":
   "configs":
@@ -40,15 +40,12 @@ func TestLoadKeepaliveSettingReadsRealHostLayout(t *testing.T) {
 	hostConfigPathOverride = path
 	t.Cleanup(func() { hostConfigPathOverride = prev })
 
-	setting, ok := loadKeepaliveSetting()
+	setting, ok := loadHostConfigYAML()
 	if !ok {
 		t.Fatal("生产层级样本应解析成功")
 	}
-	if !setting.enabled {
-		t.Error("样本里 keepalive_enabled 为 true")
-	}
-	if setting.interval != 120*time.Second {
-		t.Errorf("间隔应为 120s，实际 %v", setting.interval)
+	if !strings.Contains(setting, "cli_path") && !strings.Contains(setting, "keepalive") {
+		t.Fatalf("样本 config_yaml 应读取到原文：%q", setting)
 	}
 }
 

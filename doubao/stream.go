@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 )
@@ -13,6 +14,24 @@ import (
 // 宿主的流式 RPC 是「请求/响应」形态：插件在 executor.execute_stream 里立即返回
 // 响应头，随后通过 host.stream.emit 逐帧回推，最后 host.stream.close 收尾。
 // 帧内容是 OpenAI chat.completion.chunk JSON，SSE 的 "data: " 分帧由宿主添加。
+
+// resumePoint 是会话续接点；命令行路径不携带续接点，保留零值结构供流式帧 API 复用。
+type resumePoint struct {
+	// ConversationID 是会话 id。
+	ConversationID string
+	// SectionID 是分节 id。
+	SectionID string
+	// MessageIndex 是消息序号。
+	MessageIndex int64
+}
+
+// isZero 判断续接点是否为空。
+// [参数] 无。
+// [返回] 三个字段全空时返回 true。
+// 最近修改时间：2027-01-01 20:20:00；改动原因：从已删除旧完成模块迁入最小续接点类型。
+func (r resumePoint) isZero() bool {
+	return strings.TrimSpace(r.ConversationID) == "" && strings.TrimSpace(r.SectionID) == "" && r.MessageIndex == 0
+}
 
 // streamHeaders 返回流式响应的标准头。
 // [参数] 无。

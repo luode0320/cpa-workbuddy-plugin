@@ -245,27 +245,23 @@ func TestBuildPromptReserveOversizeSystemClipsSystemOnly(t *testing.T) {
 	}
 }
 
-// TestBuildPromptReserveIncludesTailSections 校验预留预算让尾部工具规则与纠正指令完整保留。
+// TestBuildPromptReserveIncludesTailSections 校验预留预算让尾部固定段完整保留。
 // [参数] t: 测试上下文。
 // [返回] 无。
-// 最近修改时间：2026-12-15 23:10:00；改动原因：新增，验证工具规则不会被兜底裁剪从末尾截断。
+// 最近修改时间：2027-01-01 23:45:00；改动原因：TASK-17 方案二移除工具提示段后改为通用尾部固定段预算回归。
 func TestBuildPromptReserveIncludesTailSections(t *testing.T) {
 	raw := buildHistoryMessages(200, 0, "SYS-MARK", 1480, map[int]string{100: "MID-FACT-100"}, "LATEST-END-MARK")
-	toolSection := toolPromptSection([]toolCallSpec{{
-		Name:        "read_file",
-		Description: "读取文件",
-		Parameters:  json.RawMessage("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}"),
-	}})
-	reserve := utf8.RuneCountInString(toolSection) + utf8.RuneCountInString(toolRetryHint)
+	tailSection := "\n\n【尾部固定段】\n" + strings.Repeat("保留末尾规则。", 20)
+	reserve := utf8.RuneCountInString(tailSection)
 	prompt, err := buildPromptWithReserve(raw, reserve)
 	if err != nil {
 		t.Fatalf("折叠失败：%v", err)
 	}
-	final := prompt + toolSection + toolRetryHint
+	final := prompt + tailSection
 	if n := utf8.RuneCountInString(final); n > promptCharLimit {
 		t.Fatalf("追加尾部固定段后总长 %d 超过上游上限 %d", n, promptCharLimit)
 	}
-	for _, want := range []string{"【工具调用规则】", "禁止重复调用同一个工具", "【纠正要求】", "LATEST-END-MARK"} {
+	for _, want := range []string{"【尾部固定段】", "LATEST-END-MARK"} {
 		if !strings.Contains(final, want) {
 			t.Fatalf("最终提示词缺少 %q", want)
 		}

@@ -1,3 +1,47 @@
+## 2.0.0 (2027-01-02)
+
+### 破坏性变更
+
+- **执行链路从豆包网页端逆向协议改为官方命令行程序**：插件不再使用 `Cookie` 登录、网页请求签名、设备指纹、工作模式菜单或上游私有接口，改为在部署环境定位并调用官方 `@bytedance/doubao-cli`（已用 `2.43.1` 完成真实链路验证）。官方命令行程序为专有软件，插件不打包、不分发，需部署层自行安装；找不到时返回包含已检查路径的明确错误。
+- **旧网页与桌面逆向链路全部删除**：旧协议、签名、Cookie Jar、凭据、请求阶段、续期/保活、配额/冷却/降职观测、会话锚点/黏性、工作模式目录、旧导入导出与账号调度器模块一并移除；插件注册能力去掉 `Scheduler`，账号选号交还宿主。
+- **视频、图片、配额、签到与 Cookie 管理能力下线**：`doubao/video`、图片输入上传、额度查询、签到/邀请码、Cookie 导入导出、书签一键授权、msToken 续期与空闲保活均不可用。仍在依赖这些能力的部署应停留在 `1.5.8`。
+- **账号凭据切换为官方命令行登录态**：每账号一份独立 `profile_dir`，登录态由官方命令行扫码产生；旧 Cookie 账号文件缺少 `profile_dir` 时拒绝执行，并明确提示重新扫码登录。旧 Cookie 无法导入命令行登录态。
+- **支持平台缩减为官方命令行程序覆盖的四个平台**：Linux x64、Linux arm64、Windows x64、macOS arm64；macOS x64 与 Windows arm64 不再提供 `2.0.0` 资产。
+- **配置项全部替换为命令行配置**：旧 `work_*`、`keepalive_*`、`video_*`、`account_*`、`rate_limit_*` 等配置键不再生效；旧配置键保留在 YAML 中会被宽松忽略。
+- **工具调用语义变更**：不承接客户端外层 `tools` 声明，也不返回 `tool_calls`；命令行内部 `tool_use` / `tool_result` 事件降级为思考摘要展示，不复制工具返回内容；不宣称支持宿主工具注入。
+
+### 新增与变更
+
+- 新增命令行执行路径：`cli_bin.go` 定位二进制并探测版本；`cli_oneshot.go` 启动一次性进程、写入提示词、逐行解析 `stream-json`、处理超时/取消/输出上限并终止进程组；`cli_exec.go` 把三种协议的宿主请求接入命令行执行。
+- 新增模型目录适配：`cli_models.go` 解析官方 `model list --json`，按稳定展示名生成 `doubao/` 别名并映射到当期模型编号，按账号缓存并保留上次成功目录兜底；面板可强制刷新全部账号目录。
+- 新增命令行账号与登录：`cli_auth.go` 校验账号结构、解析独立数据目录并执行 `auth status --verify`；`login.go` 启动 `doubao login --qr=png`、读取二维码、轮询三态、写入账号文件，并把登录切换期间的 `conflict: 正在切换账号` 识别为过渡态保持 `pending`；退出登录先执行 `doubao logout` 再删除账号文件。
+- 新增会话通道传输：`cli_acp.go` 实现 ACP 握手、会话创建、提示、通知、权限请求拒绝与空闲进程池；`cli_transport` 默认 `stream-json`，可切换 `acp`，支持 `warm_processes`、`idle_timeout_minutes` 与单账号上限。
+- 新增并发闸与有界队列：`throttle.go` 按账号限制 `max_processes`（默认 4），全局 `max_queue`（默认 16）满时返回 `429` 与 `Retry-After: 1`，取消或超时释放名额。
+- 新增错误分类：登录失效映射 `401` 且标记凭据级，权限拒绝 `403`，限流/容量不足 `429`（解析 `retry_after`，缺省 5 秒），超时 `504`，其余失败 `500`。
+- 管理面板精简为命令行形态：保留登录/账号/主题与密钥机制，新增总览（安装状态、版本、二进制路径、模型数量、账号登录状态）和 `POST /models/refresh`；账号卡支持启停、退出登录、删除与单账号测试；旧额度、导入导出、书签授权、续期风控、视频图片与签到区块全部删除。
+- 思考档位适配为命令行参数：保留 ThinkingApplier 能力，按宿主归一档位映射到命令行 `--effort`；未配置时使用模型默认档位。
+- 权限模式配置为 `ask_always`（默认）/`ask_risky`/`always_allow`；已知边界：`ask_always` 只拦工作目录外写入，不拦工作目录外读取，ACP 权限拒绝可被 Bash 绕过，部署层需提供 OS 级隔离或使敏感文件对命令行进程不可读。
+
+### 移除
+
+- 旧协议与登录态：`protocol.go`、`sign.go`、`cookiejar.go`、`credentials.go`、`tokenbeat.go`、`transport.go`、`request_stage.go`。
+- 续期、保活、配额与冷却：`renew.go`、`renew_loop.go`、`renew_schedule.go`、`keepalive.go`、`quota.go`、`quota_panel.go`、`quota_refresh_loop.go`、`quota_snapshot.go`、`quota_text.go`、`cooldown_model.go`、`cooldown_probe.go`、`cooldown_status.go`、`degrade_probe.go`、`risk_state.go`。
+- 旧完成与上游能力：`completion.go`、`samantha.go`、`thinking_bridge.go`、`thinking_rpc.go`、`image_input.go`、`video_chain.go`、`creation.go`、`creation_merge.go`、`creation_parse.go`、`creation_render.go`。
+- 旧调度、会话与目录：`scheduler.go`、`usage_rotation.go`、`failover.go`、`executor_failover.go`、`session_anchor.go`、`session_sticky.go`、`upstream_session.go`、`work_model_discovery.go`、`model_discovery.go`、`catalog.go`。
+- 旧管理与导入导出：`export.go`、`import.go`、`import_merge.go`、`active_ping.go`；对应旧测试与 `test/doubao/` 旧镜像测试同步删除。
+
+### 涉及文件
+
+- 新增：`doubao/cli_bin.go`、`doubao/cli_oneshot.go`、`doubao/cli_models.go`、`doubao/cli_auth.go`、`doubao/cli_acp.go`、`doubao/cli_exec.go`。
+- 修改：`doubao/main.go`、`doubao/authfile.go`、`doubao/convert.go`、`doubao/executor.go`、`doubao/executor_stream.go`、`doubao/formats.go`、`doubao/hostconfig.go`、`doubao/login.go`、`doubao/management.go`、`doubao/models.go`、`doubao/panel.html`、`doubao/panel.go`、`doubao/stream.go`、`doubao/thinking_applier.go`、`doubao/throttle.go`、`doubao/tool_bridge.go`、`doubao/tool_retry.go`、`doubao/VERSION`、`doubao/README.md`、`doubao/CHANGELOG.md`、`registry.json`。
+- 测试：新增 `cli_acp_pool_test.go`、`cli_acp_test.go`、`cli_auth_test.go`、`cli_exec_test.go`、`cli_models_test.go`、`cli_oneshot_test.go`、`error_mapping_test.go`；重写/保留 `completion_live_test.go`、`executor_live_test.go`、`executor_test.go`、`formats_test.go`、`hostconfig_layout_test.go`、`hostconfig_test.go`、`login_test.go`、`main_test.go`、`memory_limit_test.go`、`models_test.go`、`panel_contract_test.go`、`panel_script_test.go`、`prompt_budget_test.go`、`prompt_limit_test.go`、`tool_bridge_test.go`。
+
+### 验证
+
+- `python3 scripts/cgo-shim-build.py doubao --timeout 900`：`go build ./...`、`go vet ./...` 与 `go test ./...` 全部通过（6.009s）。
+- `CGO_ENABLED=1 go test -count=1 ./...`：通过（5.938s）。
+- 真实命令行链路（已迁移账号与第二独立账号，经临时本地代理）：`TestCLILive`、`TestCLIMultiAccount`、`TestCompletionLive*`、`TestExecutorLive*` 全部通过（整层 167.189s）。
+
 ## 1.5.8 (2026-12-23)
 
 
