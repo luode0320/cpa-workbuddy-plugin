@@ -62,15 +62,20 @@
 
 ## 当前状态
 
-- 目标：把 `doubao-provider` 从依赖官方命令行子进程的 `2.0.0` 改为插件内 Passport 扫码登录直连豆包 CLI 账号接口的 `3.0.0`，完成发布、生产热加载与真实请求验收。
-- 状态：`3.0.0` 已完成代码、测试、Release 资产、registry 与生产热重载部署；生产 `doubao-provider` 在线路径 `plugins/linux/amd64/doubao-provider-v3.0.0.so`，`configured`、`registered`、`enabled`、`effective_enabled` 全 `true`，`restart_required=false`，未重启容器。
-- 生产验证：`/v0/management/plugins/doubao-provider/overview` 返回 `mode=direct`、`version=3.0.0`、账号 10 个全部可用、`models_count=21`；`POST /models/refresh` 真实调用返回 `ok=true`、`refreshed=10`、`errors=[]`；`/test-active` 返回 `ok=true`；`/v1/models` 暴露 21 个 `doubao/` 模型；`/v1/chat/completions` 非流式与流式均返回 200 且正文正常。
-- 回滚槽位：`registry.json` 的 `versions` 保留 `3.0.0`、`2.0.0`、`1.1.1`、`1.1.2`、`1.2.0`、`1.2.1`、`1.3.0`、`1.5.8`，旧账号文件字段保留兼容。
+- 目标：`doubao-provider` 在 3.0.0 直连改造基础上补齐面板账号授权时间、授权过期时间与测试模型响应时间展示，并完成 3.0.1 发布与生产验收。
+- 状态：`3.0.1` 已完成代码、测试、Release 资产、registry 与生产热重载部署；生产 `doubao-provider` 在线路径 `plugins/linux/amd64/doubao-provider-v3.0.1.so`，`configured`、`registered`、`enabled`、`effective_enabled` 全 `true`，`restart_required=false`，未重启容器。
+- 生产验证：`/v0/management/plugins/doubao-provider/overview` 返回 `mode=direct`、`version=3.0.1`、账号 10 个全部可用、`models_count=21`；`/accounts` 10 个账号均返回非空 `authorized_at` 与 `expires_at`（示例账号 `doubao-58ecea3943b0fbe4`：授权时间 `2026-12-15T22:25:51+08:00`，授权过期时间 `2027-01-26T07:35:49+08:00`）；`/test-active` 返回 `ok=true`、`duration_ms=3011`；面板资源页 200 且包含「授权时间」「授权过期时间」「响应时间」「duration_ms」。
+- 回滚槽位：`registry.json` 的 `versions` 保留 `3.0.1`、`3.0.0`、`2.0.0`、`1.5.8`、`1.3.0`、`1.2.1`、`1.2.0`、`1.1.2`，旧账号文件字段保留兼容。
 - 证据缺口：生产日志文件功能关闭且宿主机 SSH 不可用，无法读取 `docker logs` 的 `hot reloaded` 行与落盘 `.so` 的 `sha256`。
 - 非范围：CLIProxyAPI 宿主本体；其它插件。
 
 ## 已完成
 
+- 2027-01-03：doubao-provider `3.0.1` 面板授权时间、授权过期时间与测试响应时间：
+  - 代码：`StoredAuth` 新增 `authorized_at` 与 `expires_at`；直连登录回调解析 `Set-Cookie` 的 `Max-Age`/`Expires` 并记录会话主 Cookie 过期时间；旧账号以 `created_at` 回退授权时间、从旧 `cookies` 快照的 `sessionid`/`sessionid_ss`/`sid_tt` 取最晚非零 `Expires`；`/accounts` 返回两个新字段；`/test-active` 返回 `duration_ms`；面板账号卡展示授权时间与授权过期时间、排序改为授权时间，测试结果显示响应时间。
+  - 本地验证：`CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./...`、`cgo-shim-build.py doubao` 通过；`gofmt -l doubao/*.go` 无输出；`CODE RULES GATE`、`POLLUTION` 与风格路由 `STYLE: PASS`；6-review 与计划文档门禁通过。
+  - 发布：代码提交 `7c7e539`、registry 提交 `2ac6761` 已推送；CI run `53184821916` success（29 作业），6 平台 zip + checksums 下载 `ALL CHECKSUMS OK`；`validate-registry.py` OK，远端 raw version=3.0.1、槽位保留 3.0.0/2.0.0/1.5.8，linux zip HEAD 200。
+  - 生产：`plugin-store install` 返回 `installed`、`restart_required=false`、落盘 `doubao-provider-v3.0.1.so`；overview `version=3.0.1`、10 账号可用、21 模型；`/accounts` 10 个账号均返回非空授权时间与过期时间；`/test-active` `ok=true`、`duration_ms=3011`；面板资源页 200 且含新增文案；未重启容器。
 - 2027-01-03：doubao-provider `3.0.0` 直连改造与发布闭环：
   - 代码：新增 `doubao/direct_auth.go`、`doubao/direct_api.go`、`doubao/direct_exec.go`、`doubao/direct_error.go`，重写 `authfile.go`、`models.go`、`login.go`、`executor.go`、`executor_stream.go`、`main.go`、`management.go`、`panel.html` 与直连测试，删除旧命令行源文件与测试；代码提交 `ecaba71`。
   - 验证：`CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./...`、`cgo-shim-build.py doubao` 全绿；`gofmt -l` 无输出；编码扫描 41 文件无问题；`CODE RULES GATE`、`POLLUTION` 均 PASS；计划文档与 6-review 文档三门禁通过。
@@ -95,22 +100,22 @@
 
 ## 待办
 
-- 无必需待办；后续按线上请求观测 `3.0.0` 稳定性与需要时按回滚路径退回 `2.0.0`。
+- 无必需待办；后续按线上请求观测 `3.0.1` 稳定性与需要时按回滚路径退回 `3.0.0` 或 `2.0.0`。
 
 ## 阻断
 
-- 管理面日志文件功能关闭且宿主机 SSH 不可用，无法在本机取 `docker logs | grep "hot reloaded"` 证据与落盘 `.so` sha256；以安装响应、`path` 切换、运行态 `version` 与真实 `/v1` 请求结果作为生效证据。
+- 管理面日志文件功能关闭且宿主机 SSH 不可用，无法在本机取 `docker logs | grep "hot reloaded"` 证据与落盘 `.so` sha256；以安装响应、`path` 切换、运行态 `version` 与真实接口结果作为生效证据。
 - 本机无法访问豆包域名，扫码登录新链路仅在本进程假 passport 服务完成协议测试；生产旧账号 Cookie 实测可用，尚无真实扫码登录动作验收。
 
 ## 验证
 
-- 本地：`CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./...`、`python3 scripts/cgo-shim-build.py doubao --timeout 900` 全绿；`gofmt -l doubao/*.go` 无输出；`CODE RULES GATE` 与 `POLLUTION` PASS。
-- 发布：CI run `53171503117` success；6 平台资产 `ALL CHECKSUMS OK`；`validate-registry.py` OK；远端 raw registry 与 linux zip 均 200。
-- 生产：`plugin-store install` 返回 `installed` / `restart_required=false` / `path=plugins/linux/amd64/doubao-provider-v3.0.0.so`；overview `mode=direct`、`version=3.0.0`、10 账号可用、21 模型；`/models/refresh` 返回 `refreshed=10`、`errors=[]`；`/test-active` `ok=true`；`/v1/models` 21 个 `doubao/` 模型；非流式与流式 `/v1/chat/completions` 均 200。
+- 本地：`CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./...`、`python3 scripts/cgo-shim-build.py doubao --timeout 900` 全绿；`gofmt -l doubao/*.go` 无输出；`CODE RULES GATE` 与 `POLLUTION` PASS；风格路由 `STYLE: PASS`。
+- 发布：CI run `53184821916` success；6 平台资产 `ALL CHECKSUMS OK`；`validate-registry.py` OK；远端 raw registry 与 linux zip 均 200；槽位保留 3.0.1/3.0.0/2.0.0/1.5.8。
+- 生产：`plugin-store install` 返回 `installed` / `restart_required=false` / `path=plugins/linux/amd64/doubao-provider-v3.0.1.so`；overview `mode=direct`、`version=3.0.1`、10 账号可用、21 模型；`/accounts` 10 个账号均返回非空 `authorized_at` 与 `expires_at`；`/test-active` 返回 `ok=true`、`duration_ms=3011`；面板资源页 200 含新增文案。
 
 ## 交接点
 
-- 本轮提交（均已推送 `origin/main`）：`ecaba71`（doubao 直连改造与文档、版本 3.0.0）、`02ca1d2`（registry 指向 3.0.0 Release 资产并保留 2.0.0 槽位）。
-- 发布链路：GitHub Actions run `53171503117`（6 平台资产 + checksums）；生产 `plugin-store install` 已热加载 `3.0.0`，未重启容器。
+- 本轮提交（均已推送 `origin/main`）：`7c7e539`（doubao 3.0.1 面板授权时间、授权过期时间与测试响应时间）、`2ac6761`（registry 指向 3.0.1 Release 资产并保留 3.0.0/2.0.0/1.5.8 槽位）。
+- 发布链路：GitHub Actions run `53184821916`（6 平台资产 + checksums）；生产 `plugin-store install` 已热加载 `3.0.1`，未重启容器。
 - 未完成/受限项：`hot reloaded` 日志行与落盘 `.so` sha256 因 SSH 不可用无法取证；新扫码登录真实动作未执行；文档更新待本轮收口提交。
-- 回滚方式：需要时 `POST /v0/management/plugin-store/doubao-provider/install?version=2.0.0&source=source-636fa01121af`，槽位与旧账号字段均保留。
+- 回滚方式：需要时 `POST /v0/management/plugin-store/doubao-provider/install?version=3.0.0&source=source-636fa01121af` 或 `version=2.0.0`，槽位与旧账号字段均保留。

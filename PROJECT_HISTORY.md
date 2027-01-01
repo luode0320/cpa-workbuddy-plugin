@@ -4,6 +4,13 @@
 
 ## 事件
 
+- 2027-01-03 15:20：doubao-provider 3.0.1 面板授权时间、授权过期时间与测试响应时间 —— 用户反馈账号卡缺少授权时间与授权过期时间、测试弹窗缺少响应时间：
+  - 实现：`StoredAuth` 新增 `authorized_at`、`expires_at`；直连登录回调解析 `Set-Cookie` 的 `Max-Age`/`Expires` 并落盘主会话 Cookie 过期时间；旧账号授权时间回退 `created_at`，过期时间从旧版 `cookies` 快照的 `sessionid`、`sessionid_ss`、`sid_tt` 取最晚非零 `Expires`；`/accounts` 返回新字段；`/test-active` 返回真实耗时 `duration_ms`；面板账号卡改为展示授权时间与授权过期时间、排序改为授权时间，测试结果显示响应时间。
+  - 本地验证：`CGO_ENABLED=1 go test -count=1 ./...`、`go test -race -count=1 ./...`、`python3 scripts/cgo-shim-build.py doubao --timeout 900` 均通过；`gofmt -l doubao/*.go` 无输出；`CODE RULES GATE`、`POLLUTION` PASS；风格路由 `STYLE: PASS`；6-review 与计划文档门禁通过。
+  - 发布：代码提交 `7c7e539`，registry 提交 `2ac6761`，均已推送；CI run `53184821916` success（29 作业），6 平台 zip + checksums 下载 `ALL CHECKSUMS OK`；`validate-registry.py` OK，`versions` 保留 `3.0.1`、`3.0.0`、`2.0.0`、`1.5.8` 等最近 8 个槽位。
+  - 生产：`POST /v0/management/plugin-store/doubao-provider/install?version=3.0.1&source=source-636fa01121af` 返回 200 `installed`、`restart_required=false`、`path=plugins/linux/amd64/doubao-provider-v3.0.1.so`，启用态保持全 true；overview 返回 `version=3.0.1`、10 个账号全部可用、21 模型；`/accounts` 10 个账号均返回非空 `authorized_at` 与 `expires_at`（例：`2026-12-15T22:25:51+08:00` / `2027-01-26T07:35:49+08:00`）；`/test-active` 返回 `ok=true`、`duration_ms=3011`；生产面板资源页 200 且含「授权时间」「授权过期时间」「响应时间」「duration_ms」。
+  - 缺口：生产日志文件功能关闭且宿主机 SSH 不可用，无法读取 `hot reloaded` 日志行与落盘 `.so` sha256；未重启容器；新扫码登录真实动作尚未执行（旧 Cookie 账号实测可用）。
+
 - 2027-01-03 12:30：doubao-provider 3.0.0 直连改造发布与生产热加载 —— 从官方命令行子进程改为插件内 Passport 扫码登录并直连豆包 CLI 账号模型接口：
   - 背景：2.0.0 依赖生产容器安装官方 `doubao` 命令行程序，生产未安装导致登录与推理全部阻断；按用户裁定改为插件内直连，目标版本 3.0.0。
   - 实现：新增 `doubao/direct_auth.go`、`direct_api.go`、`direct_exec.go`、`direct_error.go`；重写 `authfile.go`、`models.go`、`login.go`、`executor.go`、`executor_stream.go`、`main.go`、`management.go`、`panel.html` 及直连测试；删除九个命令行源文件与对应旧测试；账号复用 `cookie_header` 与设备字段并兼容旧 Cookie 账号，配置只保留 `default_effort`、`timeout_seconds`、`stream_timeout_seconds`、`model_cache_seconds`、`max_output_bytes`。
