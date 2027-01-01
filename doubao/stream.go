@@ -174,3 +174,19 @@ func streamStopFrameWithUsage(model string, resume resumePoint, prompt, completi
 	}
 	return payload
 }
+
+// streamThinkingDelta 构造思考增量帧。
+// [参数] model: 客户端模型名；delta: 思考增量；first: 是否首帧。
+// [返回] 帧 JSON；序列化失败时返回 nil。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：从旧命令行执行模块迁入流式思考帧构造。
+func streamThinkingDelta(model, delta string, first bool) []byte {
+	body := map[string]any{"reasoning_content": delta}
+	if first {
+		body["role"] = "assistant"
+	}
+	payload, errMarshal := json.Marshal(streamChunk(model, "", body, ""))
+	if errMarshal != nil {
+		return nil
+	}
+	return payload
+}

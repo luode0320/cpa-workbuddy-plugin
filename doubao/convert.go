@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -749,4 +750,37 @@ func randomUUID() string {
 // 最近修改时间：2027-01-01 20:15:00；改动原因：从已删除的旧完成模块迁入响应时间戳函数。
 func nowMillis() int64 {
 	return time.Now().UnixMilli()
+}
+
+// rawString 取出 JSON 字符串原文。
+// [参数] raw: 字段原文。
+// [返回] 字符串值；非字符串返回空串。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：从已删除命令行工具桥模块迁入公共辅助。
+func rawString(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return ""
+	}
+	return value
+}
+
+// compactRaw 压缩 JSON 原文，去掉多余空白。
+// [参数] raw: 字段原文。
+// [返回] 压缩后的原文；无效时返回原样。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：从已删除命令行工具桥模块迁入公共辅助。
+func compactRaw(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return nil
+	}
+	if string(raw) == "null" {
+		return nil
+	}
+	var buf bytes.Buffer
+	if json.Compact(&buf, raw) != nil {
+		return raw
+	}
+	return json.RawMessage(buf.String())
 }

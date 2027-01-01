@@ -1,19 +1,13 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"net/url"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,178 +15,88 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-// 本文件实现官方命令行扫码登录、宿主登录三态协议与账号文件回写。
+// 本文件实现插件内置的豆包 Passport 扫码登录、2046 短信二次验证与账号文件回写。
 //
-// 宿主通过 auth.login.start 启动隔离数据目录的 doubao login --qr=png 子进程，
-// 读取二维码图片并返回登录页地址；auth.login.poll 通过 auth status --verify
-// 探测登录态，成功后写入每账号独立 profile_dir 的账号文件。
+// 扫码登录不再依赖官方命令行程序：插件直接调用 passport get_qrcode /
+// check_qrconnect 接口获取二维码并轮询，确认登录后收集回调 Cookie 写入账号文件。
+// 宿主 auth.login.start / auth.login.poll 与面板登录页共用同一组会话。
 
-// loginStateTTL 是一次扫码登录会话的有效期。
+// loginStateTTL 是一次扫码登录会话在内存中的保留时长。
 const loginStateTTL = 15 * time.Minute
 
-// scanLoginSession 是一次官方命令行扫码登录会话。
+const (
+	// directLoginQRTimeoutMsg 是获取登录二维码超时的统一文案。
+	directLoginQRTimeoutMsg = "获取登录二维码超时，请重试"
+	// directLoginSuccessMsg 是登录成功的统一文案。
+	directLoginSuccessMsg = "豆包登录成功"
+	// directLoginSuccessStatus 是登录成功状态的统一提示。
+	directLoginSuccessStatus = directLoginSuccessLabel
+	// directLoginScanPrompt 是等待扫码确认的统一提示。
+	directLoginScanPrompt = "请使用豆包 App（或飞书 App）扫码并确认登录"
+	// directLoginConfirmPrompt 是已扫码待手机确认的统一提示。
+	directLoginConfirmPrompt = "已扫码，请在手机上确认登录"
+	// directLoginVerificationPrompt 是二次验证的统一提示。
+	directLoginVerificationPrompt = "为保证账号安全，请完成身份验证"
+	// directLoginCodeInterval 是同一登录会话两次发送验证码的最短间隔。
+	directLoginCodeInterval = 60 * time.Second
+	// scanLoginQRWait 是获取二维码请求的超时时间。
+	scanLoginQRWait = 20 * time.Second
+	// scanLoginProbeWait 是单次轮询扫码状态的超时时间。
+	scanLoginProbeWait = 20 * time.Second
+	// directLoginSuccessLabel 是登录成功状态展示文案。
+	directLoginSuccessLabel = "登录成功"
+	// directLoginSessionMissingMsg 是扫码会话不存在或过期的统一文案。
+	directLoginSessionMissingMsg = "登录会话不存在或已过期"
+	// directQRExpiredMsg 是二维码过期的统一文案。
+	directQRExpiredMsg = "二维码已过期，请重新获取"
+	// directWriteAccountFailedPrefix 是写入登录账号失败的前缀。
+	directWriteAccountFailedPrefix = "写入登录账号失败："
+	// directMFANotRequiredMsg 是当前登录无需短信验证码的统一文案。
+	directMFANotRequiredMsg = "当前登录不需要短信验证码"
+	// directMarkInvalidLogFormat 是标记账号登录失效失败的日志格式。
+	directMarkInvalidLogFormat = "[doubao] 标记账号 %s 登录失效失败：%v"
+)
+
+// scanLoginSession 是一次插件内置扫码登录会话。
 type scanLoginSession struct {
-	startedAt      time.Time
-	label          string
-	profileDir     string
-	workDir        string
-	command        *exec.Cmd
-	canceled       bool
-	done           chan struct{}
-	qrReady        chan struct{}
-	qrImage        string
-	lastError      string
+	// mu 保护会话内协议状态与完成结果。
+	mu sync.Mutex
+	// startedAt 是会话开始时间。
+	startedAt time.Time
+	// expiresAt 是二维码过期时间。
+	expiresAt time.Time
+	// label 是用户为账号填写的备注名。
+	label string
+	// state 是会话标识。
+	state string
+	// client 是本会话使用的直连客户端。
+	client *directClient
+	// protocol 是 passport 扫码协议状态。
+	protocol *directLoginSession
+	// qrImage 是二维码 data URL。
+	qrImage string
+	// status 是最近一次轮询的状态文案。
+	status string
+	// message 是最近一次轮询的说明文案。
+	message string
+	// verification 是 2046 二次验证状态。
+	verification *directPassportVerification
+	// codeSentAt 是最近一次发送验证码时间。
+	codeSentAt time.Time
+	// completedAuth 是登录成功后返回宿主的账号数据。
+	completedAuth *pluginapi.AuthData
+	// importedAuthID 是写入的账号标识。
 	importedAuthID string
-	completedAuth  *pluginapi.AuthData
+	// lastError 是终止性错误说明。
+	lastError string
 }
 
 var (
 	scanLoginSessionsMu sync.Mutex
 	scanLoginSessions   = make(map[string]*scanLoginSession)
-	scanLoginQRWait     = 20 * time.Second
-	scanLoginProbeWait  = 30 * time.Second
 )
 
-const (
-	// scanLoginQRTimeoutMsg 是二维码生成超时的统一文案。
-	scanLoginQRTimeoutMsg = "生成登录二维码超时，请重试"
-	// cliLoginSuccessMsg 是命令行登录成功的统一文案。
-	cliLoginSuccessMsg = "豆包命令行登录成功"
-	// cliLoginSuccessStatus 是登录成功状态的统一提示。
-	cliLoginSuccessStatus = "登录成功"
-	// cliLoginScanPrompt 是等待扫码确认的统一提示。
-	cliLoginScanPrompt = "请使用豆包移动端扫码并确认登录"
-)
-
-// cliAuthIDForUser 按稳定用户标识生成账号文件名标识。
-func cliAuthIDForUser(userID string) string {
-	digest := sha256.Sum256([]byte("doubao-cli:" + strings.TrimSpace(userID)))
-	return doubaoAuthFilePrefix + fmt.Sprintf("%x", digest[:8])
-}
-
-// readQRImageDataURL 读取二维码 PNG 并编码为页面可展示的数据地址。
-func readQRImageDataURL(path string) (string, error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return "", fmt.Errorf("二维码图片路径为空")
-	}
-	data, errRead := os.ReadFile(path)
-	if errRead != nil {
-		return "", fmt.Errorf("读取二维码图片失败：%w", errRead)
-	}
-	if len(data) == 0 {
-		return "", fmt.Errorf("二维码图片为空")
-	}
-	if len(data) > 2*1024*1024 {
-		return "", fmt.Errorf("二维码图片过大")
-	}
-	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data), nil
-}
-
-// startScanLoginCommand 启动隔离数据目录的命令行扫码登录。
-func startScanLoginCommand(session *scanLoginSession, binaryPath string) error {
-	if session == nil || strings.TrimSpace(binaryPath) == "" {
-		return errEmptyCLIBinaryPath
-	}
-	cmd := exec.Command(binaryPath, "login", "--qr=png")
-	cmd.Dir = session.workDir
-	cmd.Env = applyProfileEnv(os.Environ(), session.profileDir)
-	cmd.Stdin = strings.NewReader("")
-	stdout, errPipe := cmd.StdoutPipe()
-	if errPipe != nil {
-		return fmt.Errorf("创建登录命令输出管道失败：%w", errPipe)
-	}
-	var stderr cappedBuffer
-	stderr.max = 64 * 1024
-	cmd.Stderr = &stderr
-	setCommandProcessGroup(cmd)
-	if errStart := cmd.Start(); errStart != nil {
-		return fmt.Errorf("启动命令行登录失败：%w", errStart)
-	}
-	session.command = cmd
-	go func() {
-		defer close(session.done)
-		scanner := bufio.NewScanner(stdout)
-		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-		var output strings.Builder
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" {
-				continue
-			}
-			if output.Len() < 4096 {
-				output.WriteString(line)
-				output.WriteByte('\n')
-			}
-			if strings.HasPrefix(line, "QR_IMAGE=") {
-				qrPath := strings.TrimSpace(strings.TrimPrefix(line, "QR_IMAGE="))
-				dataURL, errRead := readQRImageDataURL(qrPath)
-				scanLoginSessionsMu.Lock()
-				if errRead != nil {
-					session.lastError = errRead.Error()
-				} else {
-					session.qrImage = dataURL
-				}
-				scanLoginSessionsMu.Unlock()
-				select {
-				case session.qrReady <- struct{}{}:
-				default:
-				}
-			}
-		}
-		errWait := cmd.Wait()
-		outText := strings.TrimSpace(output.String() + "\n" + stderr.String())
-		scanLoginSessionsMu.Lock()
-		if errWait != nil && !session.canceled {
-			session.lastError = fmt.Sprintf("命令行登录失败：%s", outText)
-		}
-		scanLoginSessionsMu.Unlock()
-	}()
-	return nil
-}
-
-// stopScanLoginSession 结束登录命令并清理工作目录，保留账号数据目录。
-func stopScanLoginSession(session *scanLoginSession) {
-	if session == nil {
-		return
-	}
-	scanLoginSessionsMu.Lock()
-	session.canceled = true
-	cmd := session.command
-	workDir := session.workDir
-	scanLoginSessionsMu.Unlock()
-	if cmd != nil && cmd.Process != nil {
-		_ = killProcessTree(cmd)
-	}
-	select {
-	case <-session.done:
-	case <-time.After(2 * time.Second):
-	}
-	if strings.TrimSpace(workDir) != "" {
-		_ = os.RemoveAll(workDir)
-	}
-}
-
-// takeScanLoginSession 从会话表移除并返回指定会话。
-func takeScanLoginSession(state string) *scanLoginSession {
-	scanLoginSessionsMu.Lock()
-	defer scanLoginSessionsMu.Unlock()
-	session := scanLoginSessions[state]
-	delete(scanLoginSessions, state)
-	return session
-}
-
-// pruneScanLoginSessionsLocked 清理过期扫码登录会话。
-func pruneScanLoginSessionsLocked() {
-	for state, session := range scanLoginSessions {
-		if session == nil || time.Since(session.startedAt) > loginStateTTL {
-			delete(scanLoginSessions, state)
-			go stopScanLoginSession(session)
-		}
-	}
-}
-
-// beginScanLogin 启动扫码登录并等待二维码生成。
+// scanLoginStarted 是开始扫码登录的返回结果。
 type scanLoginStarted struct {
 	State     string
 	URL       string
@@ -200,82 +104,80 @@ type scanLoginStarted struct {
 	ExpiresAt time.Time
 }
 
+// pruneScanLoginSessionsLocked 清理内存里过期的扫码登录会话。
+// [参数] 无（调用方需持有 scanLoginSessionsMu）。
+// [返回] 无。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：新增，扫码会话不再依赖子进程清理。
+func pruneScanLoginSessionsLocked() {
+	now := time.Now()
+	for state, session := range scanLoginSessions {
+		if session == nil || now.Sub(session.startedAt) > loginStateTTL {
+			delete(scanLoginSessions, state)
+		}
+	}
+}
+
+// scanLoginTerminal 判断扫码会话是否已经进入终止状态。
+// [参数] session: 登录会话。
+// [返回] 终止时返回 true。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：新增，避免对已结束会话重复请求上游。
+func scanLoginTerminal(session *scanLoginSession) bool {
+	if session == nil {
+		return true
+	}
+	switch session.status {
+	case "confirmed", "error", "expired", "cancelled":
+		return true
+	}
+	return false
+}
+
+// beginScanLogin 启动插件内置扫码登录并等待二维码生成。
+// [参数] label: 账号备注名。
+// [返回] 登录起点信息与错误。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：改为插件直接请求 passport 获取二维码。
 func beginScanLogin(label string) (*scanLoginStarted, error) {
-	cfg := currentConfig()
-	binaryPath, errBin := locateCLIBinary(cfg)
-	if errBin != nil {
-		return nil, errBin
+	client := directClientFactory()
+	device := directNewDevice()
+	ctx, cancel := context.WithTimeout(context.Background(), scanLoginQRWait)
+	defer cancel()
+	qr, errQR := client.fetchDirectQRCode(ctx, device)
+	if errQR != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf(directLoginQRTimeoutMsg)
+		}
+		return nil, errQR
 	}
 	state := randomUUID()
-	profileDir, errProfile := profileDirForAuthID("pending-" + state)
-	if errProfile != nil {
-		return nil, errProfile
-	}
-	workDir := filepath.Join(getAccountsDir(), "login-work", state)
-	if errMkdir := os.MkdirAll(workDir, 0o700); errMkdir != nil {
-		return nil, fmt.Errorf("创建登录工作目录失败：%w", errMkdir)
-	}
+	next := client.siteBase() + "/chat/"
 	session := &scanLoginSession{
-		startedAt:  time.Now(),
-		label:      strings.TrimSpace(label),
-		profileDir: profileDir,
-		workDir:    workDir,
-		done:       make(chan struct{}),
-		qrReady:    make(chan struct{}, 1),
+		startedAt: time.Now(),
+		expiresAt: qr.ExpiresAt,
+		label:     strings.TrimSpace(label),
+		state:     state,
+		client:    client,
+		protocol: &directLoginSession{
+			ID:        state,
+			Token:     qr.Token,
+			Device:    device,
+			Next:      next,
+			Jar:       &directCookieJar{},
+			ExpiresAt: qr.ExpiresAt,
+			Status:    "waiting_scan",
+		},
+		qrImage: qr.DataURL,
+		status:  "waiting_scan",
+		message: directLoginScanPrompt,
 	}
-	if errStart := startScanLoginCommand(session, binaryPath); errStart != nil {
-		_ = os.RemoveAll(workDir)
-		_ = os.RemoveAll(profileDir)
-		return nil, errStart
+	if session.expiresAt.IsZero() || session.expiresAt.Before(time.Now()) {
+		session.expiresAt = time.Now().Add(directLoginTTL)
+		session.protocol.ExpiresAt = session.expiresAt
 	}
 	scanLoginSessionsMu.Lock()
 	pruneScanLoginSessionsLocked()
 	scanLoginSessions[state] = session
 	scanLoginSessionsMu.Unlock()
 
-	select {
-	case <-session.qrReady:
-	case <-session.done:
-		scanLoginSessionsMu.Lock()
-		hasQR := session.qrImage != ""
-		errMsg := session.lastError
-		scanLoginSessionsMu.Unlock()
-		if hasQR && errMsg == "" {
-			break
-		}
-		takeScanLoginSession(state)
-		stopScanLoginSession(session)
-		_ = os.RemoveAll(profileDir)
-		if errMsg == "" {
-			errMsg = "命令行登录命令提前退出"
-		}
-		return nil, fmt.Errorf("%s", errMsg)
-	case <-time.After(scanLoginQRWait):
-		takeScanLoginSession(state)
-		scanLoginSessionsMu.Lock()
-		session.lastError = scanLoginQRTimeoutMsg
-		scanLoginSessionsMu.Unlock()
-		stopScanLoginSession(session)
-		_ = os.RemoveAll(profileDir)
-		return nil, fmt.Errorf("%s", scanLoginQRTimeoutMsg)
-	}
-
-	scanLoginSessionsMu.Lock()
-	qrImage := session.qrImage
-	lastError := session.lastError
-	scanLoginSessionsMu.Unlock()
-	if lastError != "" {
-		takeScanLoginSession(state)
-		stopScanLoginSession(session)
-		_ = os.RemoveAll(profileDir)
-		return nil, fmt.Errorf("%s", lastError)
-	}
-	if qrImage == "" {
-		takeScanLoginSession(state)
-		stopScanLoginSession(session)
-		_ = os.RemoveAll(profileDir)
-		return nil, fmt.Errorf("命令行登录未输出可用二维码")
-	}
 	bridgeURL := loginBridgeURL(state)
 	absoluteURL := bridgeURL
 	if origin := currentPublicOrigin(); origin != "" {
@@ -284,37 +186,56 @@ func beginScanLogin(label string) (*scanLoginStarted, error) {
 	return &scanLoginStarted{
 		State:     state,
 		URL:       absoluteURL,
-		QRImage:   qrImage,
-		ExpiresAt: session.startedAt.Add(loginStateTTL).UTC(),
+		QRImage:   qr.DataURL,
+		ExpiresAt: session.expiresAt.UTC(),
 	}, nil
 }
 
-// completeScanLogin 把登录成功的数据目录写入命令行账号文件。
-func completeScanLogin(session *scanLoginSession, status cliAuthStatus) (*StoredAuth, error) {
+// completeDirectScanLogin 把登录成功的 Cookie 与设备参数写入账号文件。
+// [参数] ctx: 上下文；session: 登录会话；cookie: 登录后的 Cookie 串；device: 登录使用的设备参数。
+// [返回] 写入的账号结构或错误。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：新增，直连扫码账号落盘与旧账号标识对齐。
+func completeDirectScanLogin(ctx context.Context, session *scanLoginSession, cookie string, device directDevice) (*StoredAuth, error) {
 	if session == nil {
 		return nil, fmt.Errorf("登录会话为空")
 	}
-	if strings.TrimSpace(status.UserID) == "" {
-		return nil, fmt.Errorf("命令行登录成功但未返回用户标识")
+	cookie = directNormalizeCookie(cookie)
+	if !directCookieHasSessionID(cookie) {
+		return nil, fmt.Errorf(errMsgCookieMissing)
 	}
-	userID, errParse := strconv.ParseInt(strings.TrimSpace(status.UserID), 10, 64)
-	if errParse != nil {
-		return nil, fmt.Errorf("解析用户标识失败：%w", errParse)
+	info := session.client.probeDirectAccountInfo(ctx, cookie)
+	secUserID := ""
+	if info != nil {
+		secUserID = info.SecUserID
 	}
-	authID := cliAuthIDForUser(status.UserID)
+	authID := directAuthIDForIdentity(secUserID, cookie)
+	if authID == "" {
+		return nil, fmt.Errorf("无法生成账号标识")
+	}
 	now := time.Now().Format(time.RFC3339)
 	sa := &StoredAuth{
-		Type:       providerName,
-		Provider:   providerName,
-		AuthID:     authID,
-		ProfileDir: session.profileDir,
-		UserID:     userID,
-		Label:      strings.TrimSpace(session.label),
-		CreatedAt:  now,
-		UpdatedAt:  now,
+		Type:          providerName,
+		Provider:      providerName,
+		AuthID:        authID,
+		CookieHeader:  cookie,
+		SecUserID:     secUserID,
+		FlowSecUserID: secUserID,
+		DeviceID:      device.DeviceID,
+		WebID:         device.WebID,
+		FP:            device.FP,
+		IID:           device.IID,
+		BotID:         directBotID,
+		Label:         strings.TrimSpace(session.label),
+		CreatedAt:     now,
+		UpdatedAt:     now,
 	}
-	if sa.Label == "" {
-		sa.Label = "豆包账号 " + maskIdentifier(status.UserID)
+	if info != nil {
+		sa.UserID = info.UserID
+		sa.ScreenName = info.ScreenName
+		sa.Mobile = info.Mobile
+		if sa.Label == "" && sa.ScreenName != "" {
+			sa.Label = sa.ScreenName
+		}
 	}
 	targetPath := ""
 	if accounts, errList := listAllAuthFiles(); errList == nil {
@@ -329,7 +250,10 @@ func completeScanLogin(session *scanLoginSession, status cliAuthStatus) (*Stored
 			targetPath = existing.PhysicalPath
 		}
 	}
-	if errValidate := validateCLIAccount(sa); errValidate != nil {
+	if sa.Label == "" {
+		sa.Label = "豆包账号 " + maskIdentifier(sa.AuthID)
+	}
+	if errValidate := validateDirectAccount(sa); errValidate != nil {
 		return nil, errValidate
 	}
 	if targetPath == "" {
@@ -341,138 +265,346 @@ func completeScanLogin(session *scanLoginSession, status cliAuthStatus) (*Stored
 	return sa, nil
 }
 
-// isLoginSwitchPendingError 判断状态探测错误是否表示命令行登录进程正在切换账号。
-// [参数] err: 状态探测返回的错误。
-// [返回] 属于登录过渡期冲突时返回 true。
-// 最近修改时间：2027-01-02 00:45:00；改动原因：真实扫码登录进程持锁期间状态探测会返回 conflict，应视为等待态。
-func isLoginSwitchPendingError(err error) bool {
-	if err == nil {
-		return false
-	}
-	text := err.Error()
-	lower := strings.ToLower(text)
-	return strings.Contains(lower, "conflict") || strings.Contains(text, "正在切换账号")
+// scanLoginPollExtra 是轮询结果的附加展示字段。
+type scanLoginPollExtra struct {
+	Status       string
+	Message      string
+	QRImage      string
+	Verification map[string]any
+	AuthID       string
+	Label        string
 }
 
 // pollScanLogin 执行一次扫码登录轮询并在成功后写出账号文件。
-func pollScanLogin(state string) (pluginapi.AuthLoginPollResponse, string) {
+// [参数] state: 登录会话标识。
+// [返回] 宿主登录轮询响应与附加展示字段。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：改为 passport 轮询并支持 2046 二次验证状态。
+func pollScanLogin(state string) (pluginapi.AuthLoginPollResponse, scanLoginPollExtra) {
 	scanLoginSessionsMu.Lock()
-	session, ok := scanLoginSessions[state]
-	if ok && time.Since(session.startedAt) > loginStateTTL {
+	session := scanLoginSessions[state]
+	if session != nil && time.Since(session.startedAt) > loginStateTTL {
 		delete(scanLoginSessions, state)
-		go stopScanLoginSession(session)
-		ok = false
+		session = nil
 	}
-	if !ok || session == nil {
-		scanLoginSessionsMu.Unlock()
+	scanLoginSessionsMu.Unlock()
+	if session == nil {
 		return pluginapi.AuthLoginPollResponse{
 			Status:  pluginapi.AuthLoginStatusError,
-			Message: "登录会话不存在或已过期，请回到管理页重新发起",
-		}, ""
+			Message: directLoginSessionMissingMsg + "，请回到管理页重新发起",
+		}, scanLoginPollExtra{Status: "error", Message: directLoginSessionMissingMsg}
 	}
-	completed := session.completedAuth
-	qrImage := session.qrImage
-	lastError := session.lastError
-	if completed != nil {
-		scanLoginSessionsMu.Unlock()
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if session.completedAuth != nil {
+		extra := scanLoginPollExtra{
+			Status:  "success",
+			Message: directLoginSuccessStatus,
+			AuthID:  session.importedAuthID,
+			Label:   session.completedAuth.Label,
+		}
 		return pluginapi.AuthLoginPollResponse{
 			Status:  pluginapi.AuthLoginStatusSuccess,
-			Message: cliLoginSuccessMsg,
-			Auth:    *completed,
-		}, ""
+			Message: directLoginSuccessMsg,
+			Auth:    *session.completedAuth,
+		}, extra
 	}
-	if lastError != "" {
-		scanLoginSessionsMu.Unlock()
-		return pluginapi.AuthLoginPollResponse{Status: pluginapi.AuthLoginStatusError, Message: lastError}, ""
+	if session.lastError != "" {
+		return pluginapi.AuthLoginPollResponse{
+			Status:  pluginapi.AuthLoginStatusError,
+			Message: session.lastError,
+		}, scanLoginPollExtra{Status: "error", Message: session.lastError}
 	}
-	profileDir := session.profileDir
-	scanLoginSessionsMu.Unlock()
+	if session.status == "verification_required" {
+		message := session.message
+		if message == "" {
+			message = directLoginVerificationPrompt
+		}
+		extra := scanLoginPollExtra{
+			Status:       "verification_required",
+			Message:      message,
+			QRImage:      session.qrImage,
+			Verification: publicDirectVerification(session.verification),
+		}
+		return pluginapi.AuthLoginPollResponse{
+			Status:  pluginapi.AuthLoginStatusPending,
+			Message: message,
+		}, extra
+	}
+	if scanLoginTerminal(session) {
+		message := session.message
+		if message == "" {
+			message = "登录会话已结束，请重新发起"
+		}
+		return pluginapi.AuthLoginPollResponse{
+			Status:  pluginapi.AuthLoginStatusError,
+			Message: message,
+		}, scanLoginPollExtra{Status: "error", Message: message}
+	}
+	if time.Now().After(session.expiresAt) {
+		session.status = "expired"
+		session.message = directQRExpiredMsg
+		return pluginapi.AuthLoginPollResponse{
+			Status:  pluginapi.AuthLoginStatusError,
+			Message: session.message,
+		}, scanLoginPollExtra{Status: "error", Message: session.message}
+	}
 
-	binaryPath, errBin := locateCLIBinary(currentConfig())
-	if errBin != nil {
-		return pluginapi.AuthLoginPollResponse{Status: pluginapi.AuthLoginStatusError, Message: errBin.Error()}, qrImage
+	ctx, cancel := context.WithTimeout(context.Background(), scanLoginProbeWait)
+	defer cancel()
+	result := session.client.pollDirectLogin(ctx, session.protocol)
+	session.status = result.Status
+	session.message = result.Message
+	if result.Verification != nil {
+		session.verification = result.Verification
+	}
+	switch result.Status {
+	case "confirmed":
+		cookie := session.protocol.Cookie
+		if cookie == "" {
+			cookie = session.protocol.Jar.String()
+		}
+		sa, errWrite := completeDirectScanLogin(ctx, session, cookie, session.protocol.Device)
+		if errWrite != nil {
+			message := directWriteAccountFailedPrefix + errWrite.Error()
+			session.lastError = message
+			return pluginapi.AuthLoginPollResponse{
+				Status:  pluginapi.AuthLoginStatusError,
+				Message: message,
+			}, scanLoginPollExtra{Status: "error", Message: message}
+		}
+		authData := authDataForLogin(sa)
+		session.importedAuthID = sa.AuthID
+		session.completedAuth = &authData
+		session.lastError = ""
+		return pluginapi.AuthLoginPollResponse{
+			Status:  pluginapi.AuthLoginStatusSuccess,
+			Message: directLoginSuccessMsg,
+			Auth:    authData,
+		}, scanLoginPollExtra{
+			Status:  "success",
+			Message: directLoginSuccessStatus,
+			AuthID:  sa.AuthID,
+			Label:   authData.Label,
+		}
+	case "verification_required":
+		extra := scanLoginPollExtra{
+			Status:       "verification_required",
+			Message:      result.Message,
+			QRImage:      session.qrImage,
+			Verification: publicDirectVerification(session.verification),
+		}
+		return pluginapi.AuthLoginPollResponse{
+			Status:  pluginapi.AuthLoginStatusPending,
+			Message: result.Message,
+		}, extra
+	case "waiting_scan", "scanned":
+		message := result.Message
+		if result.Status == "scanned" && message == "" {
+			message = directLoginConfirmPrompt
+		}
+		return pluginapi.AuthLoginPollResponse{
+			Status:  pluginapi.AuthLoginStatusPending,
+			Message: message,
+		}, scanLoginPollExtra{Status: "pending", Message: message, QRImage: session.qrImage}
+	case "expired", "cancelled", "error":
+		if result.Message == "" {
+			session.message = "扫码登录失败"
+		}
+		session.lastError = session.message
+		return pluginapi.AuthLoginPollResponse{
+			Status:  pluginapi.AuthLoginStatusError,
+			Message: session.lastError,
+		}, scanLoginPollExtra{Status: "error", Message: session.lastError}
+	default:
+		return pluginapi.AuthLoginPollResponse{
+			Status:  pluginapi.AuthLoginStatusPending,
+			Message: directLoginScanPrompt,
+		}, scanLoginPollExtra{Status: "pending", Message: directLoginScanPrompt, QRImage: session.qrImage}
+	}
+}
+
+// handleScanLoginSendCodeRoute 处理二次验证短信验证码发送请求。
+// [参数] req: 宿主管理请求（body 含 state）。
+// [返回] 管理响应。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：新增，面板与登录页发起短信验证码。
+func handleScanLoginSendCodeRoute(req pluginapi.ManagementRequest) ([]byte, error) {
+	state := strings.TrimSpace(gjsonString(req.Body, "state"))
+	if state == "" {
+		state = strings.TrimSpace(req.Query.Get("state"))
+	}
+	if state == "" {
+		return makeHTTPResponse(http.StatusBadRequest, []byte(fmt.Sprintf(`{"error":%q}`, errMsgMissingLoginState)))
+	}
+	session := lookupScanLoginSession(state)
+	if session == nil {
+		return makeHTTPResponse(http.StatusNotFound, []byte(`{"error":directLoginSessionMissingMsg}`))
+	}
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if session.status != "verification_required" || session.verification == nil || session.verification.SMS == nil {
+		return makeHTTPResponse(http.StatusBadRequest, []byte(`{"error":directMFANotRequiredMsg}`))
+	}
+	if !session.codeSentAt.IsZero() && time.Since(session.codeSentAt) < directLoginCodeInterval {
+		return makeHTTPResponse(http.StatusTooManyRequests, []byte(`{"error":"验证码发送过于频繁，请稍后再试"}`))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), scanLoginProbeWait)
 	defer cancel()
-	status, errProbe := probeAuthStatus(ctx, binaryPath, profileDir)
-	if errProbe != nil {
-		if isLoginSwitchPendingError(errProbe) {
-			return pluginapi.AuthLoginPollResponse{
-				Status:  pluginapi.AuthLoginStatusPending,
-				Message: cliLoginScanPrompt,
-			}, qrImage
+	mobile, errSend := session.client.sendDirectLoginCode(ctx, session.protocol)
+	if errSend != nil {
+		return makeJSONResponse(map[string]any{"ok": false, "error": errSend.Error()})
+	}
+	session.codeSentAt = time.Now()
+	return makeJSONResponse(map[string]any{
+		"ok":      true,
+		"mobile":  mobile,
+		"message": "验证码已发送至 " + mobile,
+	})
+}
+
+// handleScanLoginVerifyCodeRoute 处理二次验证短信验证码提交请求。
+// [参数] req: 宿主管理请求（body 含 state 与 code）。
+// [返回] 管理响应。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：新增，校验验证码后重发扫码轮询并完成登录。
+func handleScanLoginVerifyCodeRoute(req pluginapi.ManagementRequest) ([]byte, error) {
+	state := strings.TrimSpace(gjsonString(req.Body, "state"))
+	if state == "" {
+		state = strings.TrimSpace(req.Query.Get("state"))
+	}
+	code := strings.TrimSpace(gjsonString(req.Body, "code"))
+	if state == "" {
+		return makeHTTPResponse(http.StatusBadRequest, []byte(fmt.Sprintf(`{"error":%q}`, errMsgMissingLoginState)))
+	}
+	if code == "" {
+		return makeHTTPResponse(http.StatusBadRequest, []byte(`{"error":"请输入短信验证码"}`))
+	}
+	session := lookupScanLoginSession(state)
+	if session == nil {
+		return makeHTTPResponse(http.StatusNotFound, []byte(`{"error":directLoginSessionMissingMsg}`))
+	}
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if session.status != "verification_required" || session.verification == nil || session.verification.SMS == nil {
+		return makeHTTPResponse(http.StatusBadRequest, []byte(`{"error":directMFANotRequiredMsg}`))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), scanLoginProbeWait)
+	defer cancel()
+	result, errVerify := session.client.verifyDirectLoginCode(ctx, session.protocol, code)
+	if errVerify != nil {
+		return makeJSONResponse(map[string]any{"ok": false, "error": errVerify.Error()})
+	}
+	session.status = result.Status
+	session.message = result.Message
+	if result.Status == "confirmed" {
+		cookie := session.protocol.Cookie
+		if cookie == "" {
+			cookie = session.protocol.Jar.String()
 		}
-		message := "探测登录状态失败：" + errProbe.Error()
-		scanLoginSessionsMu.Lock()
-		session.lastError = message
-		scanLoginSessionsMu.Unlock()
-		return pluginapi.AuthLoginPollResponse{Status: pluginapi.AuthLoginStatusError, Message: message}, qrImage
+		sa, errWrite := completeDirectScanLogin(ctx, session, cookie, session.protocol.Device)
+		if errWrite != nil {
+			session.lastError = directWriteAccountFailedPrefix + errWrite.Error()
+			return makeJSONResponse(map[string]any{"ok": false, "error": session.lastError})
+		}
+		authData := authDataForLogin(sa)
+		session.importedAuthID = sa.AuthID
+		session.completedAuth = &authData
+		return makeJSONResponse(map[string]any{
+			"ok":      true,
+			"status":  "success",
+			"message": directLoginSuccessMsg,
+			"auth_id": sa.AuthID,
+			"label":   authData.Label,
+		})
 	}
-	if !status.LoggedIn {
-		return pluginapi.AuthLoginPollResponse{
-			Status:  pluginapi.AuthLoginStatusPending,
-			Message: cliLoginScanPrompt,
-		}, qrImage
+	if result.Status == "verification_required" {
+		return makeJSONResponse(map[string]any{
+			"ok":           false,
+			"status":       "verification_required",
+			"message":      result.Message,
+			"verification": publicDirectVerification(session.verification),
+		})
 	}
-	sa, errWrite := completeScanLogin(session, status)
-	if errWrite != nil {
-		message := "写入登录账号失败：" + errWrite.Error()
-		scanLoginSessionsMu.Lock()
-		session.lastError = message
-		scanLoginSessionsMu.Unlock()
-		return pluginapi.AuthLoginPollResponse{Status: pluginapi.AuthLoginStatusError, Message: message}, qrImage
+	if result.Status == "expired" || result.Status == "cancelled" || result.Status == "error" {
+		session.lastError = result.Message
+		return makeJSONResponse(map[string]any{"ok": false, "status": "error", "message": result.Message})
 	}
-	authData := authDataForLogin(sa)
+	return makeJSONResponse(map[string]any{
+		"ok":      true,
+		"status":  "pending",
+		"message": result.Message,
+	})
+}
+
+// lookupScanLoginSession 按 state 取出未过期的扫码会话。
+// [参数] state: 登录会话标识。
+// [返回] 会话指针；不存在或已过期时返回 nil。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：新增，统一会话查询与过期清理。
+func lookupScanLoginSession(state string) *scanLoginSession {
+	state = strings.TrimSpace(state)
+	if state == "" {
+		return nil
+	}
 	scanLoginSessionsMu.Lock()
-	session.importedAuthID = sa.AuthID
-	session.completedAuth = &authData
-	session.lastError = ""
-	scanLoginSessionsMu.Unlock()
-	go stopScanLoginSession(session)
-	return pluginapi.AuthLoginPollResponse{
-		Status:  pluginapi.AuthLoginStatusSuccess,
-		Message: cliLoginSuccessMsg,
-		Auth:    authData,
-	}, ""
+	defer scanLoginSessionsMu.Unlock()
+	session := scanLoginSessions[state]
+	if session != nil && time.Since(session.startedAt) > loginStateTTL {
+		delete(scanLoginSessions, state)
+		return nil
+	}
+	return session
 }
 
 // handleScanLoginStatus 返回扫码登录状态，供二维码页面轮询。
 // [参数] req: 宿主透传请求；urlQuery: 路径解析出的查询参数。
 // [返回] 管理响应（JSON）。
-// 最近修改时间：2027-01-01 19:35:00；改动原因：新增，登录页状态查询读取扫码会话。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：状态映射支持二次验证状态与直连会话。
 func handleScanLoginStatus(req pluginapi.ManagementRequest, urlQuery url.Values) pluginapi.ManagementResponse {
 	state := strings.TrimSpace(req.Query.Get("state"))
 	if state == "" && urlQuery != nil {
 		state = strings.TrimSpace(urlQuery.Get("state"))
 	}
-	scanLoginSessionsMu.Lock()
-	session, ok := scanLoginSessions[state]
-	if ok && time.Since(session.startedAt) > loginStateTTL {
-		delete(scanLoginSessions, state)
-		go stopScanLoginSession(session)
-		ok = false
+	session := lookupScanLoginSession(state)
+	if session == nil {
+		return jsonManagementResponse(http.StatusOK, map[string]any{"status": "error", "message": directLoginSessionMissingMsg})
 	}
+	session.mu.Lock()
+	defer session.mu.Unlock()
 	var payload map[string]any
-	if !ok || session == nil {
-		payload = map[string]any{"status": "error", "message": "登录会话不存在或已过期"}
-	} else if session.completedAuth != nil {
+	switch {
+	case session.completedAuth != nil:
 		label := session.completedAuth.Label
 		if label == "" {
 			label = session.completedAuth.ID
 		}
-		payload = map[string]any{"status": "success", "message": cliLoginSuccessStatus, "auth_id": session.importedAuthID, "label": label}
-	} else if session.lastError != "" {
+		payload = map[string]any{"status": "success", "message": directLoginSuccessStatus, "auth_id": session.importedAuthID, "label": label}
+	case session.lastError != "":
 		payload = map[string]any{"status": "error", "message": session.lastError}
-	} else if session.importedAuthID != "" && session.completedAuth == nil {
-		payload = map[string]any{"status": "pending", "message": "正在写入账号文件…"}
-	} else {
-		payload = map[string]any{"status": "pending", "message": cliLoginScanPrompt, "qr_image": session.qrImage}
+	case session.status == "verification_required":
+		message := session.message
+		if message == "" {
+			message = directLoginVerificationPrompt
+		}
+		payload = map[string]any{"status": "verification_required", "message": message, "verification": publicDirectVerification(session.verification)}
+	case scanLoginTerminal(session):
+		payload = map[string]any{"status": "error", "message": session.message}
+	default:
+		message := session.message
+		if message == "" {
+			message = directLoginScanPrompt
+		}
+		status := "pending"
+		if session.status == "scanned" {
+			status = "scanned"
+			message = directLoginConfirmPrompt
+		}
+		payload = map[string]any{"status": status, "message": message, "qr_image": session.qrImage}
 	}
-	scanLoginSessionsMu.Unlock()
 	return jsonManagementResponse(http.StatusOK, payload)
 }
 
 // handleScanLoginStartRoute 处理面板发起的扫码登录启动请求。
+// [参数] req: 宿主管理请求。
+// [返回] 管理响应。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：启动插件内置扫码登录。
 func handleScanLoginStartRoute(req pluginapi.ManagementRequest) ([]byte, error) {
 	label := ""
 	if len(req.Body) > 0 {
@@ -499,11 +631,14 @@ func handleScanLoginStartRoute(req pluginapi.ManagementRequest) ([]byte, error) 
 		"url":        started.URL,
 		"qr_image":   started.QRImage,
 		"expires_at": started.ExpiresAt.Format(time.RFC3339),
-		"message":    "使用豆包移动端扫描二维码并确认登录",
+		"message":    directLoginScanPrompt,
 	})
 }
 
 // handleScanLoginPollRoute 处理面板扫码登录轮询请求。
+// [参数] req: 宿主管理请求；urlQuery: 路径解析出的查询参数。
+// [返回] 管理响应。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：返回二次验证信息与二维码状态。
 func handleScanLoginPollRoute(req pluginapi.ManagementRequest, urlQuery url.Values) ([]byte, error) {
 	state := strings.TrimSpace(req.Query.Get("state"))
 	if state == "" && urlQuery != nil {
@@ -512,27 +647,30 @@ func handleScanLoginPollRoute(req pluginapi.ManagementRequest, urlQuery url.Valu
 	if state == "" {
 		return makeHTTPResponse(http.StatusBadRequest, []byte(`{"error":"`+errMsgMissingLoginState+`"}`))
 	}
-	resp, qrImage := pollScanLogin(state)
+	resp, extra := pollScanLogin(state)
 	payload := map[string]any{
-		"status":  string(resp.Status),
+		"status":  extra.Status,
 		"message": resp.Message,
 	}
 	if resp.Status == pluginapi.AuthLoginStatusSuccess {
-		payload["auth_id"] = resp.Auth.ID
-		payload["label"] = resp.Auth.Label
-		payload["code"] = resp.Auth.ID
+		payload["auth_id"] = extra.AuthID
+		payload["label"] = extra.Label
+		payload["code"] = extra.AuthID
 	}
-	if qrImage != "" && resp.Status == pluginapi.AuthLoginStatusPending {
-		payload["qr_image"] = qrImage
+	if extra.QRImage != "" && extra.Status == "pending" {
+		payload["qr_image"] = extra.QRImage
+	}
+	if extra.Verification != nil {
+		payload["verification"] = extra.Verification
 	}
 	return makeJSONResponse(payload)
 }
 
-// handleLogoutCLI 执行命令行退出登录并删除本地账号文件。
+// handleLogoutAccount 删除本地账号文件。
 // [参数] req: 宿主管理请求（body 含 auth_id）。
 // [返回] 管理响应（JSON）。
-// 最近修改时间：2027-01-01 19:30:00；改动原因：新增，面板退出登录先退出 CLI 登录态再删除账号文件。
-func handleLogoutCLI(req pluginapi.ManagementRequest) pluginapi.ManagementResponse {
+// 最近修改时间：2027-01-03 10:00:00；改动原因：直连模式不再调用命令行退出登录，只删除本地账号文件。
+func handleLogoutAccount(req pluginapi.ManagementRequest) pluginapi.ManagementResponse {
 	authID := extractAuthID(req.Body)
 	if authID == "" {
 		return jsonManagementResponse(http.StatusBadRequest, map[string]any{"error": errMsgAuthIDRequired})
@@ -548,36 +686,16 @@ func handleLogoutCLI(req pluginapi.ManagementRequest) pluginapi.ManagementRespon
 	if sa == nil {
 		return jsonManagementResponse(http.StatusNotFound, map[string]any{"error": errMsgAccountNotFound})
 	}
-	if strings.TrimSpace(sa.ProfileDir) != "" {
-		binaryPath, errBin := locateCLIBinary(currentConfig())
-		if errBin != nil {
-			return jsonManagementResponse(http.StatusInternalServerError, map[string]any{"error": errBin.Error()})
-		}
-		workDir := filepath.Join(getAccountsDir(), "login-work", "logout-"+sa.AuthID)
-		if errMkdir := os.MkdirAll(workDir, 0o700); errMkdir != nil {
-			return jsonManagementResponse(http.StatusInternalServerError, map[string]any{"error": errMkdir.Error()})
-		}
-		defer os.RemoveAll(workDir)
-		ctx, cancel := context.WithTimeout(context.Background(), scanLoginProbeWait)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, binaryPath, "logout")
-		cmd.Dir = workDir
-		cmd.Env = applyProfileEnv(os.Environ(), sa.ProfileDir)
-		output, errRun := cmd.CombinedOutput()
-		if errRun != nil {
-			log.Printf("[doubao] 命令行退出登录失败（%s）：%v；输出：%s", sa.AuthID, errRun, strings.TrimSpace(string(output)))
-		}
-	}
 	if errDelete := deleteAuthFileDirect(sa.AuthID); errDelete != nil {
 		return jsonManagementResponse(http.StatusNotFound, map[string]any{"error": errDelete.Error()})
 	}
-	return jsonManagementResponse(http.StatusOK, map[string]any{"ok": true, "auth_id": sa.AuthID, "message": "已退出登录并删除账号文件"})
+	return jsonManagementResponse(http.StatusOK, map[string]any{"ok": true, "auth_id": sa.AuthID, "message": "已删除账号文件"})
 }
 
 // beginScanLoginFromHost 响应宿主登录入口并保持宿主三态协议。
 // [参数] raw: 宿主登录起点请求载荷。
 // [返回] 登录起点响应信封与错误。
-// 最近修改时间：2027-01-01 19:30:00；改动原因：新增，包装扫码登录会话为宿主协议。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：包装插件内置扫码会话为宿主协议。
 func beginScanLoginFromHost(raw []byte) ([]byte, error) {
 	var req pluginapi.AuthLoginStartRequest
 	if len(raw) > 0 {
@@ -601,7 +719,7 @@ func beginScanLoginFromHost(raw []byte) ([]byte, error) {
 		Metadata: map[string]any{
 			"logo":       pluginLogoURL,
 			"bridge_url": started.URL,
-			"prompt":     "请打开登录页，用豆包移动端扫描二维码并确认登录。",
+			"prompt":     "请打开登录页，用豆包 App（或飞书 App）扫描二维码并确认登录。",
 			"qr_image":   started.QRImage,
 		},
 	})
@@ -621,7 +739,7 @@ func loginBridgeURL(state string) string {
 // handleStartLogin 响应宿主 auth.login.start。
 // [参数] raw: 宿主登录起点请求载荷。
 // [返回] 登录起点响应信封与错误。
-// 最近修改时间：2027-01-01 19:30:00；改动原因：改为启动命令行扫码登录并返回二维码登录页。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：改为插件内置扫码登录并返回二维码登录页。
 func handleStartLogin(raw []byte) ([]byte, error) {
 	return beginScanLoginFromHost(raw)
 }
@@ -629,7 +747,7 @@ func handleStartLogin(raw []byte) ([]byte, error) {
 // handlePollLogin 响应宿主 auth.login.poll。
 // [参数] raw: 宿主登录轮询请求载荷。
 // [返回] 轮询结果信封与错误。
-// 最近修改时间：2027-01-01 20:25:00；改动原因：移除旧回调会话分支，只处理命令行扫码会话。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：改为直连护照轮询会话。
 func handlePollLogin(raw []byte) ([]byte, error) {
 	var req pluginapi.AuthLoginPollRequest
 	if len(raw) > 0 {
@@ -645,19 +763,6 @@ func handlePollLogin(raw []byte) ([]byte, error) {
 	return okEnvelope(resp)
 }
 
-// findAccountByID 按账号标识查找账号。
-// [参数] accounts: 账号列表；authID: 账号标识。
-// [返回] 命中的账号；没有时返回 nil。
-// 最近修改时间：2026-10-17；改动原因：新增，轮询结果定位。
-func findAccountByID(accounts []*StoredAuth, authID string) *StoredAuth {
-	for _, sa := range accounts {
-		if sa != nil && sa.AuthID == authID {
-			return sa
-		}
-	}
-	return nil
-}
-
 // authDataForLogin 把账号转成宿主可直接落盘的 AuthData。
 //
 // StorageJSON 用账号文件的完整 JSON：宿主会原样写回 auth 目录，字段与插件
@@ -669,16 +774,13 @@ func findAccountByID(accounts []*StoredAuth, authID string) *StoredAuth {
 // 两个 auth 记录，管理页与插件面板都会出现两条一模一样的账号。
 // [参数] sa: 账号。
 // [返回] AuthData。
-// 最近修改时间：2026-10-17；改动原因：ID 改为带 .json 的文件名形态，消除重复注册。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：保留账号路径标识约定，移除命令行字段展示。
 func authDataForLogin(sa *StoredAuth) pluginapi.AuthData {
 	storage, _ := json.Marshal(sa)
 	fileName := authFileNameOf(sa.AuthID)
 	metadata := map[string]any{
 		"type":  providerName,
 		"label": sa.Label,
-	}
-	if strings.TrimSpace(sa.ProfileDir) != "" {
-		metadata["profile_dir"] = sa.ProfileDir
 	}
 	if sa.UserID != 0 {
 		metadata["user_id"] = sa.UserID
@@ -706,7 +808,7 @@ func authFileNameOf(authID string) string {
 // handleParseAuth 响应宿主 auth.parse。
 // [参数] raw: 宿主解析请求载荷。
 // [返回] 解析响应信封与错误。
-// 最近修改时间：2027-01-01 19:30:00；改动原因：只认领带 profile_dir 的新结构账号，旧 Cookie 文件不认领。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：支持含有效登录 Cookie 的直连账号文件。
 func handleParseAuth(raw []byte) ([]byte, error) {
 	var req pluginapi.AuthParseRequest
 	if len(raw) > 0 {
@@ -716,20 +818,14 @@ func handleParseAuth(raw []byte) ([]byte, error) {
 	if !isDoubaoAuthFileName(fileName) {
 		return okEnvelope(pluginapi.AuthParseResponse{Handled: false})
 	}
-	if containsLegacyCredentialFields(req.RawJSON) {
-		return okEnvelope(pluginapi.AuthParseResponse{Handled: false})
-	}
 	var sa StoredAuth
 	if errUnmarshal := json.Unmarshal(req.RawJSON, &sa); errUnmarshal != nil {
 		return okEnvelope(pluginapi.AuthParseResponse{Handled: false})
 	}
-	if strings.TrimSpace(sa.ProfileDir) == "" {
-		return okEnvelope(pluginapi.AuthParseResponse{Handled: false})
-	}
-	if sa.AuthID == "" {
+	if strings.TrimSpace(sa.AuthID) == "" {
 		sa.AuthID = strings.TrimSuffix(fileName, ".json")
 	}
-	if errValidate := validateCLIAccount(&sa); errValidate != nil {
+	if errValidate := validateDirectAccount(&sa); errValidate != nil {
 		return okEnvelope(pluginapi.AuthParseResponse{Handled: false})
 	}
 	auth := authDataForLogin(&sa)
@@ -740,54 +836,85 @@ func handleParseAuth(raw []byte) ([]byte, error) {
 // handleRefreshAuth 响应宿主 auth.refresh。
 // [参数] raw: 宿主刷新请求载荷。
 // [返回] 刷新响应信封与错误。
-// 最近修改时间：2027-01-01 22:30:00；改动原因：登录失效错误映射为 401 宿主契约错误。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：改为直连模型目录探测登录态并更新身份信息。
 func handleRefreshAuth(raw []byte) ([]byte, error) {
 	var req pluginapi.AuthRefreshRequest
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &req)
 	}
-	if containsLegacyCredentialFields(req.StorageJSON) {
-		return nil, fmt.Errorf(errMsgLegacyCredential)
-	}
 	var sa StoredAuth
 	if len(req.StorageJSON) > 0 {
-		_ = json.Unmarshal(req.StorageJSON, &sa)
+		if errUnmarshal := json.Unmarshal(req.StorageJSON, &sa); errUnmarshal != nil {
+			return nil, fmt.Errorf("解析账号凭据失败：%w", errUnmarshal)
+		}
 	}
 	if sa.AuthID == "" {
 		sa.AuthID = strings.TrimSpace(strings.TrimSuffix(req.AuthID, ".json"))
 	}
-	if errValidate := validateCLIAccount(&sa); errValidate != nil {
+	if errValidate := validateDirectAccount(&sa); errValidate != nil {
 		return nil, fmt.Errorf("账号凭据无效：%w", errValidate)
 	}
-	binaryPath, errBin := locateCLIBinary(currentConfig())
-	if errBin != nil {
-		return nil, errBin
-	}
+	client := directClientFactory()
 	ctx, cancel := context.WithTimeout(context.Background(), scanLoginProbeWait)
 	defer cancel()
-	status, errProbe := probeAuthStatus(ctx, binaryPath, sa.ProfileDir)
-	if errProbe != nil {
-		return nil, fmt.Errorf("刷新账号状态失败：%w", errProbe)
+	_, errModels := client.fetchDirectModels(ctx, sa.CookieHeader, directDeviceForAccount(&sa))
+	if errModels != nil {
+		if markErr := markAccountAuthInvalidOnLoginResult(&sa, errModels); markErr != nil {
+			log.Printf(directMarkInvalidLogFormat, sa.AuthID, markErr)
+		}
+		return nil, mapDirectError(errModels)
 	}
-	if !status.LoggedIn {
-		return nil, mapCLIError(fmt.Errorf("命令行登录态已失效，请重新扫码登录"))
-	}
-	if strings.TrimSpace(status.UserID) != "" {
-		if userID, errParse := strconv.ParseInt(strings.TrimSpace(status.UserID), 10, 64); errParse == nil {
-			sa.UserID = userID
+	if info := client.probeDirectAccountInfo(ctx, sa.CookieHeader); info != nil {
+		if info.SecUserID != "" {
+			sa.SecUserID = info.SecUserID
+			sa.FlowSecUserID = info.SecUserID
+		}
+		if info.UserID != 0 {
+			sa.UserID = info.UserID
+		}
+		if info.ScreenName != "" {
+			sa.ScreenName = info.ScreenName
+		}
+		if info.Mobile != "" {
+			sa.Mobile = info.Mobile
 		}
 	}
+	sa.AuthInvalid = false
 	sa.UpdatedAt = time.Now().Format(time.RFC3339)
+	path := strings.TrimSpace(sa.PhysicalPath)
+	if path == "" {
+		path = resolveAuthFilePath(sa.AuthID, "")
+	}
+	if path != "" {
+		if errWrite := writeAuthFileDirect(path, &sa); errWrite != nil {
+			log.Printf("[doubao] 刷新账号 %s 落盘失败：%v", sa.AuthID, errWrite)
+		}
+	}
 	return okEnvelope(pluginapi.AuthRefreshResponse{
 		Auth:             authDataForLogin(&sa),
 		NextRefreshAfter: time.Now().Add(24 * time.Hour).UTC(),
 	})
 }
 
+// markAccountAuthInvalidOnLoginResult 在错误属于登录失效时标记账号并返回标记错误。
+// [参数] sa: 账号；err: 刷新错误。
+// [返回] 标记落盘错误。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：新增，账号刷新失效标记。
+func markAccountAuthInvalidOnLoginResult(sa *StoredAuth, err error) error {
+	if sa == nil || err == nil {
+		return nil
+	}
+	var apiErr *directAPIError
+	if !errors.As(err, &apiErr) || apiErr == nil || !apiErr.LoginRequired {
+		return nil
+	}
+	return markAccountAuthInvalidByID(sa.AuthID, true)
+}
+
 // handleLoginBridge 渲染扫码登录引导页。
 // [参数] state: 登录会话标识；rawQuery: 原始查询串。
 // [返回] 管理响应（HTML）。
-// 最近修改时间：2027-01-01 19:30:00；改动原因：登录页改为展示命令行二维码。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：登录页改为展示插件内置二维码并支持短信二次验证。
 func handleLoginBridge(state, rawQuery string) pluginapi.ManagementResponse {
 	state = strings.TrimSpace(state)
 	if state == "" && rawQuery != "" {
@@ -796,23 +923,15 @@ func handleLoginBridge(state, rawQuery string) pluginapi.ManagementResponse {
 		}
 	}
 	if state == "" {
-		return loginBridgePage("", "登录会话不存在或已过期，请回到管理页重新发起")
+		return loginBridgePage("", directLoginSessionMissingMsg+"，请回到管理页重新发起")
 	}
-	scanLoginSessionsMu.Lock()
-	session, ok := scanLoginSessions[state]
-	if ok && time.Since(session.startedAt) > loginStateTTL {
-		delete(scanLoginSessions, state)
-		go stopScanLoginSession(session)
-		ok = false
+	session := lookupScanLoginSession(state)
+	if session == nil {
+		return loginBridgePage("", "登录会话不存在或已过期（15 分钟有效）。请回到管理页重新发起。")
 	}
-	var lastError string
-	if ok && session != nil {
-		lastError = session.lastError
-	}
-	scanLoginSessionsMu.Unlock()
-	if !ok {
-		return loginBridgePage("", "登录会话不存在或已过期（5 分钟有效）。请回到管理页重新发起。")
-	}
+	session.mu.Lock()
+	lastError := session.lastError
+	session.mu.Unlock()
 	return loginBridgePage(state, lastError)
 }
 
@@ -822,7 +941,7 @@ func handleLoginBridge(state, rawQuery string) pluginapi.ManagementResponse {
 // 原始字符串字面量（与 copilot / coze 桥接页同一处理）。
 // [参数] state: 登录会话标识；detail: 错误说明。
 // [返回] 管理响应（HTML）。
-// 最近修改时间：2026-11-14；改动原因：改为书签一键授权的引导正文。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：新增二次验证表单与直连提示文案。
 func loginBridgePage(state, detail string) pluginapi.ManagementResponse {
 	var b strings.Builder
 	b.WriteString("<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">")
@@ -836,6 +955,9 @@ func loginBridgePage(state, detail string) pluginapi.ManagementResponse {
 	b.WriteString(".ok{background:#eaf8f2;border:1px solid #a8dcc7;border-radius:8px;padding:10px 14px;margin-top:14px;font-size:14px;color:#0d7a55}")
 	b.WriteString(".note{background:#fdf7e6;border:1px solid #edd9a3;border-radius:8px;padding:10px 14px;margin-top:14px;font-size:13px;color:#8a6a10}")
 	b.WriteString("#qr{display:block;width:240px;height:240px;object-fit:contain;border:1px solid #e3e1db;border-radius:10px;background:#fff;margin:14px auto;padding:8px}")
+	b.WriteString(".mfa{display:none;margin-top:14px;border-top:1px solid #e3e1db;padding-top:14px}")
+	b.WriteString(".mfa input{width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid #d8d5ce;border-radius:8px;margin:8px 0;font-size:14px}")
+	b.WriteString(".mfa button{padding:9px 14px;border-radius:8px;border:1px solid #d8d5ce;background:#fff;cursor:pointer;margin-right:8px}")
 	b.WriteString("</style></head><body><div class=\"card\">")
 	if detail != "" {
 		b.WriteString("<h1>无法继续</h1><div class=\"err\">" + htmlEscape(detail) + "</div></div></body></html>")
@@ -848,22 +970,38 @@ func loginBridgePage(state, detail string) pluginapi.ManagementResponse {
 	}
 	scanLoginSessionsMu.Unlock()
 	b.WriteString("<h1>豆包扫码登录</h1>")
-	b.WriteString("<p>使用豆包移动端扫描下方二维码并确认登录。二维码由本机官方命令行程序生成，登录态只写入本账号独立数据目录。</p>")
+	b.WriteString("<p>使用豆包 App（或飞书 App）扫描下方二维码并确认登录。二维码由插件内置直连登录流程生成，登录态只写入本账号文件。</p>")
 	if qrImage != "" {
 		b.WriteString("<img id=\"qr\" alt=\"豆包登录二维码\" src=\"" + htmlEscape(qrImage) + "\">")
 	} else {
 		b.WriteString("<div id=\"qr\" class=\"note\">二维码尚未生成</div>")
 	}
 	b.WriteString("<div id=\"status\" class=\"note\">等待扫码确认…</div>")
+	b.WriteString("<div id=\"mfa\" class=\"mfa\">")
+	b.WriteString("<div id=\"mfaHint\" class=\"note\"></div>")
+	b.WriteString("<p id=\"mfaMobile\"></p>")
+	b.WriteString("<button id=\"sendCode\" type=\"button\">发送短信验证码</button>")
+	b.WriteString("<input id=\"code\" placeholder=\"请输入短信验证码\" autocomplete=\"one-time-code\">")
+	b.WriteString("<button id=\"verifyCode\" type=\"button\">提交验证</button>")
+	b.WriteString("</div>")
 	b.WriteString("<script>")
 	b.WriteString("var STATE=" + jsLiteral(state) + ";")
-	b.WriteString("var POLL='/v0/resource/plugins/" + providerName + "/login/status?state='+encodeURIComponent(STATE);")
+	b.WriteString("var BASE='/v0/resource/plugins/" + providerName + "/';")
+	b.WriteString("var POLL=BASE+'login/status?state='+encodeURIComponent(STATE);")
+	b.WriteString("var SEND=BASE+'login/send-code';")
+	b.WriteString("var VERIFY=BASE+'login/verify-code';")
 	b.WriteString("var box=document.getElementById('status');")
+	b.WriteString("var mfa=document.getElementById('mfa');")
 	b.WriteString("function show(text,cls){box.className=cls;box.textContent=text}")
+	b.WriteString("function post(url,body){return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.json()})}")
+	b.WriteString("function showMfa(v){if(!v)return;mfa.style.display='block';document.getElementById('mfaHint').textContent='为保证账号安全，请完成身份验证';document.getElementById('mfaMobile').textContent=v.mobile?('已绑定手机：'+v.mobile):''}")
+	b.WriteString("document.getElementById('sendCode').onclick=function(){post(SEND,{state:STATE}).then(function(d){if(d&&d.error){show(d.error,'err')}else if(d&&d.ok){show(d.message||'验证码已发送','ok')}}).catch(function(){show('发送验证码失败','err')})};")
+	b.WriteString("document.getElementById('verifyCode').onclick=function(){var c=document.getElementById('code').value.trim();if(!c){show('请输入短信验证码','err');return}post(VERIFY,{state:STATE,code:c}).then(function(d){if(d&&d.ok&&d.status==='success'){show('登录完成','ok');window.close();return}if(d&&d.status==='verification_required'){show(d.message||'请完成身份验证','note');return}if(d&&d.error){show(d.error,'err');return}show((d&&d.message)||'处理中…','note')}).catch(function(){show('提交验证码失败','err')})};")
 	b.WriteString("var timer=setInterval(function(){")
 	b.WriteString("  fetch(POLL,{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){")
 	b.WriteString("    if(!d)return;")
 	b.WriteString("    if(d.status==='success'){clearInterval(timer);show('登录成功：'+(d.label||''),'ok');window.close()}")
+	b.WriteString("    else if(d.status==='verification_required'){show(d.message||'请完成身份验证','note');showMfa(d.verification)}")
 	b.WriteString("    else if(d.status==='error'){clearInterval(timer);show(d.message||'登录失败','err')}")
 	b.WriteString("    else if(d.message){show(d.message,'note')}")
 	b.WriteString("  }).catch(function(){})")
@@ -979,7 +1117,7 @@ func htmlManagementResponse(page string) pluginapi.ManagementResponse {
 	return pluginapi.ManagementResponse{StatusCode: http.StatusOK, Headers: h, Body: []byte(page)}
 }
 
-// jsonManagementResponse 把结果编码成 JSON 管理响应。
+// jsonManagementResponse 把结果编码为 JSON 管理响应。
 // [参数] status: HTTP 状态码；payload: 结果对象。
 // [返回] 管理响应。
 // 最近修改时间：2026-10-17；改动原因：新增，桥接页提交结果回写。
@@ -998,4 +1136,20 @@ func jsonManagementResponse(status int, payload map[string]any) pluginapi.Manage
 func htmlEscape(s string) string {
 	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\"", "&quot;", "'", "&#39;")
 	return r.Replace(s)
+}
+
+// gjsonString 从请求体 JSON 读取字符串字段。
+// [参数] body: 请求体字节；key: 字段名。
+// [返回] 去空白后的字段值；缺失或类型不符时返回空串。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：新增，管理请求体字符串提取。
+func gjsonString(body []byte, key string) string {
+	if len(body) == 0 || strings.TrimSpace(key) == "" {
+		return ""
+	}
+	var payload map[string]any
+	if errUnmarshal := json.Unmarshal(body, &payload); errUnmarshal != nil {
+		return ""
+	}
+	value, _ := payload[key].(string)
+	return strings.TrimSpace(value)
 }

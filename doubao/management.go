@@ -68,23 +68,27 @@ func managementRegistration() managementRegistrationResponse {
 	base := "/plugins/" + providerName
 	return managementRegistrationResponse{
 		Routes: []managementRoute{
-			{Method: http.MethodGet, Path: base + "/overview", Description: "读取命令行安装状态、版本、二进制路径与模型数量。"},
+			{Method: http.MethodGet, Path: base + "/overview", Description: "读取插件版本、模型数量与账号登录概览。"},
 			{Method: http.MethodGet, Path: base + "/accounts", Description: "列出豆包账号。"},
 			{Method: http.MethodGet, Path: base + "/status", Description: "列出豆包账号状态。"},
-			{Method: http.MethodPost, Path: base + "/login/start", Description: "启动命令行扫码登录并返回二维码图片（body: {label?}）。"},
+			{Method: http.MethodPost, Path: base + "/login/start", Description: "启动插件内置扫码登录并返回二维码图片（body: {label?}）。"},
 			{Method: http.MethodGet, Path: base + "/login/poll", Description: "轮询扫码登录状态（query: state）。"},
-			{Method: http.MethodPost, Path: base + "/logout", Description: "退出命令行登录并删除账号（body: {auth_id}）。"},
+			{Method: http.MethodPost, Path: base + "/login/send-code", Description: "发送二次验证短信验证码（body: {state}）。"},
+			{Method: http.MethodPost, Path: base + "/login/verify-code", Description: "提交二次验证短信验证码（body: {state, code}）。"},
+			{Method: http.MethodPost, Path: base + "/logout", Description: "删除一个豆包账号（body: {auth_id}）。"},
 			{Method: http.MethodPost, Path: base + "/delete", Description: "删除一个豆包账号。"},
 			{Method: http.MethodPost, Path: base + "/enable", Description: "启用一个豆包账号。"},
 			{Method: http.MethodPost, Path: base + "/disable", Description: "禁用一个豆包账号。"},
 			{Method: http.MethodGet, Path: base + "/models", Description: "列出账号可测试的模型（query: auth_index）。"},
-			{Method: http.MethodPost, Path: base + "/models/refresh", Description: "强制刷新账号的命令行模型目录。"},
+			{Method: http.MethodPost, Path: base + "/models/refresh", Description: "强制刷新账号的豆包模型目录。"},
 			{Method: http.MethodPost, Path: base + "/test-active", Description: "对单个账号发起一次真实推理测试（body: {auth_index, model?}）。"},
 		},
 		Resources: []resourceRoute{
 			{Path: "/panel", Menu: "Doubao", Description: "豆包 Provider 管理面板：扫码登录、账号管理与状态诊断。"},
-			{Path: "/login", Description: "命令行扫码登录页：展示二维码并轮询登录结果。"},
+			{Path: "/login", Description: "扫码登录页：展示二维码、轮询登录结果与处理二次验证。"},
 			{Path: "/login/status", Description: "扫码登录状态查询（免管理密钥，供登录页轮询）。"},
+			{Path: "/login/send-code", Description: "二次验证短信验证码发送（供登录页调用）。"},
+			{Path: "/login/verify-code", Description: "二次验证短信验证码提交（供登录页调用）。"},
 		},
 	}
 }
@@ -169,8 +173,12 @@ func handleManagement(raw []byte) ([]byte, error) {
 		return handleScanLoginStartRoute(req)
 	case method == http.MethodGet && subPath == "/login/poll":
 		return handleScanLoginPollRoute(req, urlQuery)
+	case method == http.MethodPost && subPath == "/login/send-code":
+		return handleScanLoginSendCodeRoute(req)
+	case method == http.MethodPost && subPath == "/login/verify-code":
+		return handleScanLoginVerifyCodeRoute(req)
 	case method == http.MethodPost && subPath == "/logout":
-		return okEnvelope(handleLogoutCLI(req))
+		return okEnvelope(handleLogoutAccount(req))
 	case method == http.MethodGet && subPath == "/overview":
 		return makeJSONResponse(handlePanelOverview())
 	case method == http.MethodPost && subPath == "/models/refresh":
@@ -198,25 +206,20 @@ func handleManagement(raw []byte) ([]byte, error) {
 	}
 }
 
-const (
-	panelOverviewProbeTimeout = 5 * time.Second
-	panelModelRefreshTimeout  = 30 * time.Second
-)
+const panelModelRefreshTimeout = 30 * time.Second
 
-// handlePanelOverview 汇总命令行安装状态、版本、二进制路径、模型数量与账号登录概览。
+// handlePanelOverview 汇总插件版本、模型数量与账号登录概览。
 // [参数] 无。
 // [返回] 面板总览对象。
-// 最近修改时间：2027-01-02 00:15:00；改动原因：新增，替代旧额度总览向面板提供命令行运行状态。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：改为直连运行态，移除命令行安装状态探测。
 func handlePanelOverview() map[string]any {
 	cfg := currentConfig()
 	payload := map[string]any{
-		"installed":       false,
-		"cli_path":        "",
-		"version":         "",
-		"models_count":    len(cliCatalogueModels()),
-		"transport":       cfg.CLITransport,
-		"permission_mode": cfg.PermissionMode,
-		"accounts":        map[string]int{"total": 0, "ok": 0, "disabled": 0, "expired": 0},
+		"mode":           "direct",
+		"version":        version,
+		"models_count":   len(testableModelIDs()),
+		"default_effort": cfg.DefaultEffort,
+		"accounts":       map[string]int{"total": 0, "ok": 0, "disabled": 0, "expired": 0},
 	}
 	if accounts, errList := listAllAuthFiles(); errList == nil {
 		counts := map[string]int{"total": 0, "ok": 0, "disabled": 0, "expired": 0}
@@ -236,28 +239,13 @@ func handlePanelOverview() map[string]any {
 		}
 		payload["accounts"] = counts
 	}
-	binaryPath, errBin := locateCLIBinary(cfg)
-	if errBin != nil {
-		payload["error"] = errBin.Error()
-		return payload
-	}
-	payload["installed"] = true
-	payload["cli_path"] = binaryPath
-	ctx, cancel := context.WithTimeout(context.Background(), panelOverviewProbeTimeout)
-	defer cancel()
-	versionText, errVersion := probeCLIVersion(ctx, binaryPath)
-	if errVersion != nil {
-		payload["error"] = errVersion.Error()
-		return payload
-	}
-	payload["version"] = versionText
 	return payload
 }
 
-// handleRefreshModels 强制刷新全部账号的命令行模型目录并返回成功数量与错误清单。
+// handleRefreshModels 强制刷新全部账号的直连模型目录并返回成功数量与错误清单。
 // [参数] 无。
 // [返回] 含 ok、refreshed、models、errors 的结果对象。
-// 最近修改时间：2027-01-02 00:15:00；改动原因：新增，面板刷新模型目录绕过缓存 TTL 并逐账号刷新。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：改为逐账号强制刷新直连模型目录。
 func handleRefreshModels() map[string]any {
 	accounts, errList := listAllAuthFiles()
 	if errList != nil {
@@ -265,27 +253,19 @@ func handleRefreshModels() map[string]any {
 	}
 	targets := make([]*StoredAuth, 0, len(accounts))
 	for _, acc := range accounts {
-		if acc == nil || strings.TrimSpace(acc.ProfileDir) == "" {
+		if acc == nil || !storedAuthUsable(acc) {
 			continue
 		}
 		targets = append(targets, acc)
 	}
 	if len(targets) == 0 {
-		message := "暂无可刷新的账号"
-		if len(accounts) > 0 {
-			message = "账号缺少数据目录，无法刷新模型目录"
-		}
-		return map[string]any{"ok": false, "error": message}
-	}
-	binaryPath, errBin := locateCLIBinary(currentConfig())
-	if errBin != nil {
-		return map[string]any{"ok": false, "error": errBin.Error()}
+		return map[string]any{"ok": false, "error": "暂无可刷新模型目录的账号"}
 	}
 	refreshed := 0
 	errors := make([]string, 0)
 	for _, acc := range targets {
 		ctx, cancel := context.WithTimeout(context.Background(), panelModelRefreshTimeout)
-		_, errRefresh := forceRefreshModelCatalog(ctx, binaryPath, acc.ProfileDir)
+		_, errRefresh := forceRefreshDirectModelCatalog(ctx, acc)
 		cancel()
 		if errRefresh != nil {
 			errors = append(errors, acc.AuthID+": "+errRefresh.Error())
@@ -296,7 +276,7 @@ func handleRefreshModels() map[string]any {
 	result := map[string]any{
 		"ok":        refreshed > 0,
 		"refreshed": refreshed,
-		"models":    len(cliCatalogueModels()),
+		"models":    len(testableModelIDs()),
 		"errors":    errors,
 	}
 	if refreshed == 0 {

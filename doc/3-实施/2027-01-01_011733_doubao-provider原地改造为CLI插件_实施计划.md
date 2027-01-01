@@ -4,11 +4,11 @@ doc_id: IMPL-doubao-provider-cli-rewrite-20270101
 doc_type: implementation_overview
 source_ids: [SRC-doubao-cli-20270101]
 status: confirmed
-version: 2.0
-current_slice: CYCLE-05
-updated_at: 2027-01-02 00:33
+version: 3.0
+current_slice: CYCLE-06
+updated_at: 2027-01-03 09:30
 template_version: 4
-complexity: 5 周期 21 任务 27 生产文件（含 6 新增） 17 测试条目
+complexity: 6 周期 29 任务 27 生产文件（含 6 新增） 22 测试条目
 baseline_commit: 08d751be6486e4ac49e95574e9f4d6413283292f
 reader_level: business_general
 writing_style: plain_chinese
@@ -17,7 +17,7 @@ appendix_policy: preserve_existing_or_one_terminal_appendix
 
 # doubao-provider 原地改造为 CLI 插件实施总览
 
-结论：本计划把现有豆包插件原地改造成调用官方命令行程序的文本对话插件，版本按破坏性升级到二点零，旧协议链路全部下线。影响：改动全部落在豆包插件目录与发布清单，插件标识和模型前缀保持不变，生产现有十个账号的可用性取决于第一阶段实测结论。范围：第一阶段环境与旧号闸门、第二阶段最小文本插件骨架、第三阶段并发与失败语义、第四阶段会话复用通道与工具桥取舍、第五阶段面板迁移删旧码与发布回滚。非范围：不恢复视频生成、图片输入、配额查询、签到与旧网页登录续期，不打包官方命令行程序，不新建插件标识。变化：请求链路从网页逆向协议换成读取官方命令行程序的流式事件，配置项、账号文件结构与面板界面随之下线或更新，视频图片等能力一并移除。完成标准：五个阶段按序通过各自验收，真实命令行账号完成非流式与流式请求，三种客户端请求格式回归通过，异常边界与资源回收有测试证据，新版本完成发布热加载与回滚演练。术语说明：命令行程序是指豆包官方提供的可执行客户端工具，由部署环境负责安装，不随插件分发；插件标识是指注册表中区分各插件的固定名称；模型前缀是指客户端请求模型名时使用的前缀；流式事件是指命令行程序逐行输出的分段结果。验证状态：计划依据来自包元数据、说明文档与第三方公开实现，当前环境尚未实测官方命令行程序与生产容器运行条件，第一阶段以探针报告作为进入编码的闸门。
+结论：本计划把现有豆包插件原地改造成文本对话插件，原命令行子进程方案已按二点零发布，但生产容器缺少官方命令行程序导致登录与推理被阻断，二〇二七年一月三日按用户裁定改为插件内 Passport 扫码登录与直连豆包 CLI 账号接口，不依赖官方命令行程序，版本按破坏性升级到三点零，旧协议链路全部下线。影响：改动全部落在豆包插件目录与发布清单，插件标识和模型前缀保持不变，生产现有十个账号的可用性取决于第一阶段实测结论。范围：第一阶段环境与旧号闸门、第二阶段最小文本插件骨架、第三阶段并发与失败语义、第四阶段会话复用通道与工具桥取舍、第五阶段面板迁移删旧码与发布回滚。非范围：不恢复视频生成、图片输入、配额查询、签到与旧网页登录续期，不打包官方命令行程序，不新建插件标识。变化：请求链路从网页逆向协议换成读取官方命令行程序的流式事件，配置项、账号文件结构与面板界面随之下线或更新，视频图片等能力一并移除。完成标准：五个阶段按序通过各自验收，直连账号完成非流式与流式请求，三种客户端请求格式回归通过，异常边界与资源回收有测试证据，新版本完成发布热加载与回滚演练。术语说明：命令行程序是指豆包官方提供的可执行客户端工具，由部署环境负责安装，不随插件分发；插件标识是指注册表中区分各插件的固定名称；模型前缀是指客户端请求模型名时使用的前缀；流式事件是指命令行程序逐行输出的分段结果。验证状态：命令行方案的探针已确认生产容器没有官方命令行程序，第一阶段闸门记为阻断；直连方案的协议字段来自参考实现与公开接口分析，本地以本进程假服务完成协议与登录闭环单测，真实上游请求在生产部署后验收。
 
 ## 1. 当前计划最终方案简要说明
 
@@ -57,6 +57,49 @@ appendix_policy: preserve_existing_or_one_terminal_appendix
 | R15 图形与图片决策 | §3.1、§4.6、§6.5、§11 | 三张 Mermaid 图与图片资产决策声明 |
 | R16 复用资产排查与反 demo 结论 | §6.4 | 复用阶梯表与反 demo 结论 |
 
+
+**架构调整：由命令行子进程改为插件内直连（2027-01-03）**
+
+调整原因：命令行方案按 `2.0.0` 发布后，生产容器没有官方 `doubao` 可执行文件，扫码登录、账号状态探测、模型目录与推理请求全部无法执行，环境闸门被阻断。用户裁定改为插件内 Passport 扫码登录并直连豆包 CLI 账号模型接口，不依赖官方命令行程序；生产当前保持 `2.0.0`，由新版本 `3.0.0` 替换。历史命令行周期的任务与证据继续保留在本文档中，仅作为已发生的记录，不再作为继续实施入口。
+
+直连方案边界：账号文件复用 `cookie_header` 与 `device_id`、`web_id`、`fp`、`iid` 字段，兼容读取旧版 `1.5.8` 与 `2.0.0` 的 Cookie 账号；扫码登录由插件直接调用 passport `get_qrcode` 与 `check_qrconnect`，参数对齐官方 CLI（`aid=1072024`、桌面端、SDK `5.4.1 lite`、`next`、aid-sign 与 Saix 签名），确认登录后跟随回调收集 Cookie 并跳过 `passport_csrf_token`，支持 `2046` 短信二次验证的发送与校验；模型目录调用 `brief_list` 并按 `menu_conf_v2` 解析模式、默认模型与推理档位，按账号缓存；推理请求调用 `/chat/completion`，固定 `agent_mode=2` 并解析 SSE 的 `10000`、`10040`、`10101`、`10024`、`10025`、`patch_op`、`gateway-error`、`STREAM_ERROR`、`SSE_ACK`；错误按登录失效 `401` 凭据级、权限与风控 `403` 请求级、限流 `429` 可重试、其余 `5xx` 映射给宿主，登录失效同步落盘账号待重新登录标记；配置只保留 `timeout_seconds`、`stream_timeout_seconds`、`model_cache_seconds`、`default_effort`、`max_output_bytes` 五项；面板改为直连总览、扫码登录与二次验证、账号管理、模型刷新与测试，不再展示命令行安装状态。
+
+**CYCLE-06 任务拆分**
+
+| 任务编号 | 目标 | 文件与符号落点 | 状态 | 验收编号 |
+| --- | --- | --- | --- | --- |
+| TASK-22 | 修订实施计划并锁定直连协议基线 | 本文档 §1.1 | 已完成 | AC-22 |
+| TASK-23 | 实现直连 passport 扫码登录、签名、MFA、身份探测与账号结构 | 新增 `doubao/direct_auth.go`；重写 `doubao/authfile.go` | 已完成 | AC-22、AC-23 |
+| TASK-24 | 实现直连模型目录、请求体与 SSE 解析 | 新增 `doubao/direct_api.go`；重写 `doubao/models.go` | 已完成 | AC-23、AC-24 |
+| TASK-25 | 实现直连执行器、流式回推与宿主错误映射 | 新增 `doubao/direct_exec.go`、`doubao/direct_error.go`；重写 `doubao/executor.go`、`doubao/executor_stream.go` | 已完成 | AC-24、AC-25 |
+| TASK-26 | 实现插件内登录会话、2046 二次验证与账号回写 | 重写 `doubao/login.go` | 已完成 | AC-23、AC-26 |
+| TASK-27 | 迁移管理面、配置项与面板 | 修改 `doubao/management.go`、`doubao/main.go`、`doubao/panel.html`；删除九个命令行源文件与对应旧测试 | 已完成 | AC-26、AC-27 |
+| TASK-28 | 重写直连测试并执行构建、静态检查、格式与污染门禁 | `doubao/*_test.go` 与仓库门禁脚本 | 已完成 | AC-27 |
+| TASK-29 | 发布 `3.0.0` 到生产并完成热加载、真实请求与回滚验收 | `doubao/VERSION`、`doubao/main.go`、`registry.json`、发布资产 | 待执行 | AC-28 |
+
+**CYCLE-06 验收条件与验证方式**
+
+| 验收编号 | 验收条件 | 验证方式 | 预期结果 |
+| --- | --- | --- | --- |
+| AC-22 | 签名算法与固定向量一致，扫码请求与轮询不携带 Cookie | 运行 `TestDirectSignatureVectors`、`TestLoginStartReturnsQRCode`、`TestLoginPollPendingThenConfirmWritesAccount` | 签名向量逐字相等，二维码接口无 Cookie，轮询复用 token |
+| AC-23 | 扫码登录支持等待、已扫码、过期、错误与 2046 短信二次验证，确认后账号落盘 | 运行登录测试集合，使用本进程假 passport 服务 | 状态流转与账号字段断言通过，Cookie 不含 csrf |
+| AC-24 | 模型菜单解析、别名解析、请求体构造与 SSE 增量解析符合参考协议 | 运行模型与协议测试集合 | 默认模型、档位、`agent_mode=2`、思考与正文分流断言通过 |
+| AC-25 | 非流式、同步流式与异步流式执行器输出符合三种客户端协议，错误映射完整 | 运行执行器与错误映射测试集合 | OpenAI 响应、流式帧与用量、401 凭据级、403 请求级、429 重试秒数与 5xx 断言通过 |
+| AC-26 | 面板与管理路由改为直连扫码、二次验证与账号管理，移除命令行文案 | 运行管理面与面板契约测试集合 | 路由清单、HTML 元素与 goja 脚本解析通过 |
+| AC-27 | 全量构建、静态检查、格式检查与测试通过 | 运行 `python3 scripts/cgo-shim-build.py doubao --timeout 900` 与 `gofmt -l doubao/*.go` | 输出 `all green (doubao)`，格式输出为空 |
+| AC-28 | 新版本完成提交、推送、资产发布、注册表更新、生产热加载与真实请求验收；保留 `2.0.0` 与 `1.5.8` 回滚槽位 | 发布链路脚本与生产管理接口核对 | 生产版本为 `3.0.0`，请求返回真实文本且回滚槽位仍在 |
+
+**CYCLE-06 风险、回滚与停止条件**
+
+| 风险编号 | 风险说明 | 缓解措施 |
+| --- | --- | --- |
+| RISK-06-01 | 本地无法访问豆包域名，真实上游行为未在生产前实测 | 先以假服务覆盖协议字段与状态机，发布后立即在生产管理接口发起真实请求；失败时保留旧版本槽位回滚 |
+| RISK-06-02 | 旧 Cookie 账号可能被直连接口判定登录失效 | 保留旧账号文件字段，登录失效自动落盘待重新登录，必要时通过生产扫码登录建立新账号 |
+| RISK-06-03 | 2046 二次验证流程依赖账号风控触发，常规扫码登录路径不会触发 | 以假 passport 服务覆盖 2046 发送与校验状态机，面板和桥接页展示脱敏手机号与验证码输入 |
+| RISK-06-04 | 现有 `2.0.0` 与 `1.5.8` 账号字段口径不一致 | 新账号结构保留旧字段并使用 Cookie 存在性判据，回滚旧版本时原 Cookie 字段仍可读取 |
+
+回滚路径：生产 `plugin-store install` 安装 `3.0.0` 后若真实请求连续失败，重新安装 `2.0.0` 槽位并验证版本回退；不删除 `2.0.0` 与 `1.5.8` 的注册表记录与资产。停止条件：生产热加载无该插件加载记录且无其它可用证据时不继续重试；需要重启生产容器时停止并等待用户明确确认；新版本发布后若账号 Cookie 全部失效且无法完成扫码登录，停止继续变更并回报状态。
+
 ## 2. 基本信息
 
 | 项 | 内容 |
@@ -64,17 +107,17 @@ appendix_policy: preserve_existing_or_one_terminal_appendix
 | 来源文档 | `doc/3-实施/2027-01-01_011500_doubao插件改造成CLI插件_可行性评估与改造方案.md` |
 | 计划文档 | `doc/3-实施/2027-01-01_011733_doubao-provider原地改造为CLI插件_实施计划.md`，唯一维护落点，不新建平行同义文档 |
 | 仓库 | `luode0320/cpa-workbuddy-plugin`，工作目录 `/usr/local/src/github/cpa-workbuddy-plugin`，分支 `main` |
-| 代码基线提交 | `08d751be6486e4ac49e95574e9f4d6413283292f`；全部行号与符号引用以该提交为准 |
-| 插件基线 | `doubao/` 目录，模块路径 `github.com/luode0320/cpa-workbuddy-plugin/doubao`；`doubao/VERSION` 为 `1.5.8`，`doubao/main.go:69` 与 `doubao/main.go:70` 的 `version` 变量同为 `1.5.8` |
+| 代码基线提交 | 历史命令行基线 `08d751be6486e4ac49e95574e9f4d6413283292f`；2027-01-03 直连调整基线为当时 `main` 分支提交；全部新任务文件与符号引用以本轮工作树与提交为准 |
+| 插件基线 | `doubao/` 目录，模块路径 `github.com/luode0320/cpa-workbuddy-plugin/doubao`；历史命令行基线版本 `1.5.8`，当前生产版本 `2.0.0`，直连调整目标版本 `3.0.0` |
 | 代码规模 | 非测试源码 66 个文件、测试文件 62 个、`test/doubao/` 下 6 个测试文件，`doubao/*.go` 合计 41207 行 |
 | 注册信息 | `registry.json:1351` 条目 `id` 为 `doubao-provider`；当前发布资产指向 `doubao-provider-v1.5.8` 的六个平台压缩包 |
 | 本轮范围 | 第一阶段环境与旧号闸门、第二阶段最小文本插件、第三阶段并发与失败语义、第四阶段会话复用通道与工具桥、第五阶段面板迁移删旧码与 `2.0.0` 发布 |
 | 非范围 | 视频生成、图片输入、配额查询、签到、旧网页 Cookie 续期与导入导出、独立插件标识、随插件分发的官方二进制、生产容器重启（非必要不执行） |
-| 当前优先闭环 | CYCLE-01 的 TASK-01 至 TASK-04，产出探针报告与闸门结论 |
+| 当前优先闭环 | CYCLE-06 的 TASK-29，完成 `3.0.0` 发布、生产热加载与真实请求验收 |
 | 关键假设 | 官方命令行程序可在生产容器运行并被插件启动；旧账号可通过导入或同账号重新扫码获得命令行登录态；多账号可用独立数据目录隔离 |
 | 假设登记 | FEAS-N/A + 原因：改造方向已由用户裁定且可行性资料已取证，没有会改变方向的方向级假设；证据：§1 的用户裁定与来源文档的包元数据、能力清单结论。所有待实测事实按 GAP-C0 系列登记，见 §6.1 与 §9.3 |
 | 开放项登记 | unresolved_decisions：无。原因：插件身份、版本号、旧能力下线、旧号保留策略均已锁定；CYCLE-01 待核实事实以 GAP-C0 系列登记并附核实命令与判定标准，不需要外部裁决 |
-| 依赖登记 | 已满足：仓库基线、构建脚本 `scripts/cgo-shim-build.py`、注册表校验脚本 `scripts/validate-registry.py`；待满足：部署环境安装官方命令行程序与持久化登录态目录；未知：旧号可用性与多账号隔离方式，见 GAP-C0-02 与 GAP-C0-03 |
+| 依赖登记 | 已满足：仓库基线、构建脚本 `scripts/cgo-shim-build.py`、注册表校验脚本 `scripts/validate-registry.py`、本地直连协议单测；待满足：生产部署后的真实上游请求与账号可用性；未知：生产旧 Cookie 账号是否仍被直连接口接受 |
 | 构建与测试入口 | `python3 scripts/cgo-shim-build.py doubao`（退出码 0 表示 shim build、vet、test 全绿，用法以 `--help` 为准）；局部验证可在有 C 工具链环境执行 `cd doubao && CGO_ENABLED=1 go test -count=1 ./...` |
 | 基线核对命令 | `git status --short && git rev-parse HEAD`，期望输出为空与 `08d751be6486e4ac49e95574e9f4d6413283292f`；若不一致按 §10.2 停止条件处理 |
 | 计划门禁命令 | `python3 /usr/local/src/github/luode-skills/planning-rules/scripts/check_plan_readiness.py "<本文件>" --explain`；`python3 /usr/local/src/github/luode-skills/delivery-rules/scripts/validate_engineering_docs.py --profile implementation_overview --doc "<本文件>" --root /usr/local/src/github/cpa-workbuddy-plugin`；`python3 /usr/local/src/github/luode-skills/delivery-rules/scripts/check_punctuation.py --lang zh "<本文件>"` |
@@ -764,6 +807,7 @@ GAP-C0 当前状态（2027-01-01 18:26）：GAP-C0-01 至 GAP-C0-06 全部取得
 | 风险与回滚 | 通过 | 风险、回滚、失败识别与停止规则齐全，旧版本与旧账号快照保留可回退 |
 | 图形与图片决策 | 通过 | 三张 Mermaid 图均带图形目的与关联 ID；图片决策为明确声明 |
 | 外部引用与复用 | 通过 | EXT-001 至 EXT-008 登记地址、时点、许可、可达性与只读边界；复用资产与反 demo 结论已写 |
+| 直连架构调整复审 | 通过 | 直连方案在保留历史计划的前提下以 §1.1 追加记录，CYCLE-06 的 TASK-22 至 TASK-28 已完成，TASK-29 发布与验收待执行；风险、回滚与停止条件已登记 |
 | 计划门禁自检 | 通过 | 收口实跑：`check_plan_readiness.py --explain` 输出 `PLAN READINESS: READY (tier=full)` 退出码 0；`validate_engineering_docs.py --profile implementation_overview` 输出 `valid=true`、`status=PASS`、错误与告警均为空、退出码 0；`check_punctuation.py --lang zh` 输出 `punctuation: ok` 退出码 0 |
 
 门禁复核记录：本计划文档在收口时依次运行 `check_plan_readiness.py --explain`（READY，退出码 0）、`validate_engineering_docs.py --profile implementation_overview`（有效且 PASS，退出码 0）、`check_punctuation.py --lang zh`（`punctuation: ok`，退出码 0）。文档质量校验的标题基线检查要求已跟踪文档保留 `HEAD` 标题，本文按正式实施总览补齐必需章节后，经用户授权对本文档单独提交一次刷新基线，随后三项门禁全部通过；该提交未推送，未改动其它文件。

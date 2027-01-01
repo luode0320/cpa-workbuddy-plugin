@@ -50,6 +50,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -63,24 +64,13 @@ const (
 	providerName  = "doubao-provider"
 	pluginLogoURL = "https://raw.githubusercontent.com/luode0320/cpa-workbuddy-plugin/main/assets/icons/Doubao.png"
 
-	// 命令行执行配置的默认取值。
-	defaultPermissionMode     = "ask_always"
-	permissionModeAskAlways   = "ask_always"
-	permissionModeAskRisky    = "ask_risky"
-	permissionModeAlwaysAllow = "always_allow"
-	defaultCLITransport       = "stream-json"
-	cliTransportStreamJSON    = "stream-json"
-	cliTransportACP           = "acp"
-	defaultMaxProcesses       = 4
-	defaultWarmProcesses      = 2
-	defaultIdleTimeoutMinutes = 30
-	defaultMaxQueue           = 16
-	defaultMaxOutputBytes     = 4194304
+	// defaultMaxOutputBytes 是单次上游响应读取字节上限的默认值。
+	defaultMaxOutputBytes = 4194304
 )
 
 var (
 	// version 当前插件版本号。本地构建兜底值，发布流水线用 -ldflags "-X main.version=<v>" 覆盖。
-	version      = "2.0.0"
+	version      = "3.0.0"
 	hostAPI      *C.cliproxy_host_api
 	hostAPIMu    sync.RWMutex
 	activeConfig atomic.Value
@@ -100,47 +90,23 @@ type Config struct {
 	StreamTimeoutSeconds int `yaml:"stream_timeout_seconds" json:"stream_timeout_seconds"`
 	// ModelCacheSecs 模型目录缓存时长（秒）。
 	ModelCacheSecs int `yaml:"model_cache_seconds" json:"model_cache_seconds"`
-	// CLIPath 官方命令行程序路径；留空自动探测。
-	CLIPath string `yaml:"cli_path" json:"cli_path"`
-	// CLIWorkdir 命令行执行工作目录；留空使用插件状态目录下的空目录。
-	CLIWorkdir string `yaml:"cli_workdir" json:"cli_workdir"`
-	// PermissionMode 命令行权限模式；默认 ask_always。
-	PermissionMode string `yaml:"permission_mode" json:"permission_mode"`
 	// DefaultEffort 默认推理强度；留空使用模型默认档位。
 	DefaultEffort string `yaml:"default_effort" json:"default_effort"`
-	// MaxProcesses 单账号并发命令行进程上限。
-	MaxProcesses int `yaml:"max_processes" json:"max_processes"`
-	// WarmProcesses ACP 预热进程数。
-	WarmProcesses int `yaml:"warm_processes" json:"warm_processes"`
-	// IdleTimeoutMinutes 进程空闲回收时长（分钟）。
-	IdleTimeoutMinutes int `yaml:"idle_timeout_minutes" json:"idle_timeout_minutes"`
-	// MaxQueue 等待队列上限。
-	MaxQueue int `yaml:"max_queue" json:"max_queue"`
 	// MaxOutputBytes 单次输出字节上限。
 	MaxOutputBytes int `yaml:"max_output_bytes" json:"max_output_bytes"`
-	// CLITransport 命令行传输方式；默认 stream-json。
-	CLITransport string `yaml:"cli_transport" json:"cli_transport"`
 }
 
 // defaultConfig 返回插件默认配置。
 // [参数] 无。
 // [返回] 带默认值的配置结构。
-// 最近修改时间：2027-01-01 20:30:00；改动原因：配置结构只保留命令行配置字段。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：配置结构改为直连请求配置，移除命令行进程参数。
 func defaultConfig() Config {
 	return Config{
 		TimeoutSeconds:       120,
 		StreamTimeoutSeconds: 600,
 		ModelCacheSecs:       300,
-		CLIPath:              "",
-		CLIWorkdir:           "",
-		PermissionMode:       defaultPermissionMode,
 		DefaultEffort:        "",
-		MaxProcesses:         defaultMaxProcesses,
-		WarmProcesses:        defaultWarmProcesses,
-		IdleTimeoutMinutes:   defaultIdleTimeoutMinutes,
-		MaxQueue:             defaultMaxQueue,
 		MaxOutputBytes:       defaultMaxOutputBytes,
-		CLITransport:         defaultCLITransport,
 	}
 }
 
@@ -290,19 +256,11 @@ func doubaoRegistration() registration {
 			GitHubRepository: "https://github.com/luode0320/cpa-workbuddy-plugin",
 			Logo:             pluginLogoURL,
 			ConfigFields: []pluginapi.ConfigField{
-				{Name: "cli_path", Type: pluginapi.ConfigFieldTypeString, Description: "官方命令行程序路径；留空自动探测。"},
-				{Name: "cli_workdir", Type: pluginapi.ConfigFieldTypeString, Description: "命令行执行工作目录；留空使用插件状态目录下的空目录。"},
-				{Name: "permission_mode", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: []string{permissionModeAskAlways, permissionModeAskRisky, permissionModeAlwaysAllow}, Description: "命令行权限模式，默认 ask_always。"},
-				{Name: "default_effort", Type: pluginapi.ConfigFieldTypeString, Description: "默认推理强度；留空使用模型默认档位。"},
-				{Name: "max_processes", Type: pluginapi.ConfigFieldTypeInteger, Description: "单账号并发命令行进程上限，默认 4。"},
-				{Name: "warm_processes", Type: pluginapi.ConfigFieldTypeInteger, Description: "ACP 预热进程数，默认 2。"},
-				{Name: "idle_timeout_minutes", Type: pluginapi.ConfigFieldTypeInteger, Description: "进程空闲回收时长（分钟），默认 30。"},
-				{Name: "max_queue", Type: pluginapi.ConfigFieldTypeInteger, Description: "等待队列上限，默认 16。"},
-				{Name: "timeout_seconds", Type: pluginapi.ConfigFieldTypeInteger, Description: "非流式请求超时（秒）。"},
-				{Name: "stream_timeout_seconds", Type: pluginapi.ConfigFieldTypeInteger, Description: "流式请求超时（秒）。"},
-				{Name: "model_cache_seconds", Type: pluginapi.ConfigFieldTypeInteger, Description: "模型目录缓存时长（秒）。"},
+				{Name: "default_effort", Type: pluginapi.ConfigFieldTypeString, Description: "默认推理强度（none/minimal/low/medium/high/xhigh/max）；留空使用模型默认档位。"},
+				{Name: "timeout_seconds", Type: pluginapi.ConfigFieldTypeInteger, Description: "非流式请求超时（秒），默认 120。"},
+				{Name: "stream_timeout_seconds", Type: pluginapi.ConfigFieldTypeInteger, Description: "流式请求超时（秒），默认 600。"},
+				{Name: "model_cache_seconds", Type: pluginapi.ConfigFieldTypeInteger, Description: "模型目录缓存时长（秒），默认 300。"},
 				{Name: "max_output_bytes", Type: pluginapi.ConfigFieldTypeInteger, Description: "单次输出字节上限，默认 4194304。"},
-				{Name: "cli_transport", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: []string{cliTransportStreamJSON, cliTransportACP}, Description: "命令行传输方式，默认 stream-json。"},
 			},
 		},
 		Capabilities: registrationCapability{
@@ -390,16 +348,8 @@ type configOverride struct {
 	TimeoutSeconds       int    `yaml:"timeout_seconds"`
 	StreamTimeoutSeconds int    `yaml:"stream_timeout_seconds"`
 	ModelCacheSecs       int    `yaml:"model_cache_seconds"`
-	CLIPath              string `yaml:"cli_path"`
-	CLIWorkdir           string `yaml:"cli_workdir"`
-	PermissionMode       string `yaml:"permission_mode"`
 	DefaultEffort        string `yaml:"default_effort"`
-	MaxProcesses         *int   `yaml:"max_processes"`
-	WarmProcesses        *int   `yaml:"warm_processes"`
-	IdleTimeoutMinutes   *int   `yaml:"idle_timeout_minutes"`
-	MaxQueue             *int   `yaml:"max_queue"`
 	MaxOutputBytes       int    `yaml:"max_output_bytes"`
-	CLITransport         string `yaml:"cli_transport"`
 }
 
 // configurePlugin 解析宿主下发的 YAML 配置并更新运行期配置。
@@ -407,7 +357,7 @@ type configOverride struct {
 // 数值项按缺省保留默认值，字符串项按非空才覆盖。
 // [参数] raw: 宿主 reconfigure 载荷，config_yaml 为 base64 解码后的 YAML 字节。
 // [返回] 解析错误。
-// 最近修改时间：2027-01-01 21:30:00；改动原因：补齐 max_processes 与 max_queue 合法性校验，非法值回落默认。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：配置项改为直连直连请求参数。
 func configurePlugin(raw []byte) error {
 	var req struct {
 		ConfigYAML []byte `json:"config_yaml"`
@@ -431,53 +381,13 @@ func configurePlugin(raw []byte) error {
 		if decoded.ModelCacheSecs > 0 {
 			cfg.ModelCacheSecs = decoded.ModelCacheSecs
 		}
-		if decoded.CLIPath != "" {
-			cfg.CLIPath = decoded.CLIPath
-		}
-		if decoded.CLIWorkdir != "" {
-			cfg.CLIWorkdir = decoded.CLIWorkdir
-		}
 		if decoded.DefaultEffort != "" {
-			cfg.DefaultEffort = decoded.DefaultEffort
-		}
-		if decoded.PermissionMode != "" {
-			switch decoded.PermissionMode {
-			case permissionModeAskAlways, permissionModeAskRisky, permissionModeAlwaysAllow:
-				cfg.PermissionMode = decoded.PermissionMode
-			default:
-				log.Printf("[doubao] unknown permission_mode %q, falling back to %s", decoded.PermissionMode, defaultPermissionMode)
-				cfg.PermissionMode = defaultPermissionMode
-			}
-		}
-		if decoded.CLITransport != "" {
-			switch decoded.CLITransport {
-			case cliTransportStreamJSON, cliTransportACP:
-				cfg.CLITransport = decoded.CLITransport
-			default:
-				log.Printf("[doubao] unknown cli_transport %q, falling back to %s", decoded.CLITransport, defaultCLITransport)
-				cfg.CLITransport = defaultCLITransport
-			}
-		}
-		if decoded.MaxProcesses != nil {
-			if *decoded.MaxProcesses > 0 {
-				cfg.MaxProcesses = *decoded.MaxProcesses
+			effort := strings.ToLower(strings.TrimSpace(decoded.DefaultEffort))
+			if directEffortNumber(effort) > 0 {
+				cfg.DefaultEffort = effort
 			} else {
-				log.Printf("[doubao] invalid max_processes %d, falling back to %d", *decoded.MaxProcesses, defaultMaxProcesses)
-				cfg.MaxProcesses = defaultMaxProcesses
-			}
-		}
-		if decoded.WarmProcesses != nil && *decoded.WarmProcesses >= 0 {
-			cfg.WarmProcesses = *decoded.WarmProcesses
-		}
-		if decoded.IdleTimeoutMinutes != nil && *decoded.IdleTimeoutMinutes > 0 {
-			cfg.IdleTimeoutMinutes = *decoded.IdleTimeoutMinutes
-		}
-		if decoded.MaxQueue != nil {
-			if *decoded.MaxQueue >= 0 {
-				cfg.MaxQueue = *decoded.MaxQueue
-			} else {
-				log.Printf("[doubao] invalid max_queue %d, falling back to %d", *decoded.MaxQueue, defaultMaxQueue)
-				cfg.MaxQueue = defaultMaxQueue
+				log.Printf("[doubao] unknown default_effort %q, falling back to default", decoded.DefaultEffort)
+				cfg.DefaultEffort = ""
 			}
 		}
 		if decoded.MaxOutputBytes > 0 {

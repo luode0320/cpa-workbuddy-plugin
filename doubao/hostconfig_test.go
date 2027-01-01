@@ -43,13 +43,13 @@ func hostConfigWith(pluginYAML string) string {
 	return "plugins:\n  configs:\n    doubao-provider:\n      config_yaml: |\n" + pluginYAML + "      enabled: true\n"
 }
 
-// TestLoadHostConfigYAMLReadsPluginConfig 校验能解析配置里的命令行项。
+// TestLoadHostConfigYAMLReadsPluginConfig 校验能解析配置里的直连项。
 // [参数] t: 测试上下文。
 // [返回] 无。
 // 最近修改时间：2027-01-01 20:45:00；改动原因：宿主配置兜底改为读取命令行配置文本。
 func TestLoadHostConfigYAMLReadsPluginConfig(t *testing.T) {
 	path := installHostConfigDir(t)
-	writeHostConfigFile(t, path, hostConfigWith("        cli_path: /opt/doubao/doubao\n        max_processes: 6\n"))
+	writeHostConfigFile(t, path, hostConfigWith("        default_effort: high\n        timeout_seconds: 45\n"))
 
 	text, ok := loadHostConfigYAML()
 	if !ok {
@@ -62,7 +62,7 @@ func TestLoadHostConfigYAMLReadsPluginConfig(t *testing.T) {
 	if errUnmarshal := yaml.Unmarshal([]byte(text), &decoded); errUnmarshal != nil {
 		t.Fatalf("配置文本解析失败：%v", errUnmarshal)
 	}
-	if decoded.CLIPath != "/opt/doubao/doubao" || decoded.MaxProcesses == nil || *decoded.MaxProcesses != 6 {
+	if decoded.DefaultEffort != "high" || decoded.TimeoutSeconds != 45 {
 		t.Fatalf("配置解析结果不符：%+v", decoded)
 	}
 }

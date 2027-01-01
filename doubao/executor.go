@@ -10,7 +10,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-// 本文件实现 CPA executor 接入入口：按账号结构分流到命令行执行路径。
+// 本文件实现 CPA executor 接入入口：按账号结构解析请求并走直连上游。
 //
 // 宿主的 RPC 是「请求/响应」形态而非长连接：流式请求带 stream_id，插件通过
 // host.stream.emit 逐帧回推，最后 host.stream.close 收尾。
@@ -21,8 +21,8 @@ const errReadAccountsFailed = "读取账号失败：%w"
 // errNoSendableText 是请求既没有可发送文本时的拒绝错误。
 var errNoSendableText = errors.New("请求中没有可发送的文本内容")
 
-// errCLIProfileRequired 是请求账号缺少命令行数据目录时的错误。
-var errCLIProfileRequired = errors.New("账号缺少 profile_dir，请重新扫码登录命令行")
+// errDirectAuthMissing 是请求账号缺少有效登录 Cookie 时的错误。
+var errDirectAuthMissing = errors.New("缺少账号标识或账号存储中没有可用登录 Cookie")
 
 // streamResponse 是 executor.execute_stream 的响应信封。
 type streamResponse struct {
@@ -49,6 +49,8 @@ type chatRequest struct {
 	Tools json.RawMessage `json:"tools,omitempty"`
 	// ToolChoice 是客户端对工具选择的约束，"none" 表示本轮禁止调用。
 	ToolChoice json.RawMessage `json:"tool_choice,omitempty"`
+	// ReasoningEffort 是客户端传入的推理强度提示。
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	// Stream 表示客户端是否要求流式返回。
 	Stream bool `json:"stream"`
 	// openaiBody 是翻译后的 OpenAI 形态请求体原文。
@@ -60,7 +62,7 @@ type chatRequest struct {
 // 优先用宿主下发的凭据快照；没有快照时按 AuthID 在本地池中定位。
 // [参数] req: 宿主执行请求。
 // [返回] 账号与错误。
-// 最近修改时间：2027-01-01 20:20:00；改动原因：移除旧调度兜底，缺少账号或账号不可用时直接报错。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：账号结构改为直连 Cookie 与设备字段。
 func resolveExecutionAuth(req *pluginapi.ExecutorRequest) (*StoredAuth, error) {
 	if req == nil {
 		return nil, fmt.Errorf("执行请求为空")
@@ -77,7 +79,7 @@ func resolveExecutionAuth(req *pluginapi.ExecutorRequest) (*StoredAuth, error) {
 
 	authID := strings.TrimSuffix(strings.TrimSpace(req.AuthID), ".json")
 	if authID == "" {
-		return nil, errCLIProfileRequired
+		return nil, errDirectAuthMissing
 	}
 	accounts, errList := listAllAuthFiles()
 	if errList != nil {
@@ -97,17 +99,15 @@ func resolveExecutionAuth(req *pluginapi.ExecutorRequest) (*StoredAuth, error) {
 // executorExecute 处理非流式推理请求。
 // [参数] raw: 宿主请求 JSON。
 // [返回] 含客户端格式响应的信封 JSON 与错误。
-// 最近修改时间：2027-01-01 22:30:00；改动原因：执行入口错误统一经宿主契约映射出口返回。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：执行入口改走直连流式对话并聚合结果。
 func executorExecute(raw []byte) ([]byte, error) {
-	input, isCLI, errCLI := decodeCLIExecutorRequest(raw)
-	if !isCLI {
-		return nil, normalizeExecutorError(errCLIProfileRequired)
+	input, errDecode := decodeDirectExecutorRequest(raw)
+	if errDecode != nil {
+		return nil, normalizeExecutorError(errDecode)
 	}
-	if errCLI != nil {
-		return nil, normalizeExecutorError(errCLI)
-	}
-	out, errExec := executorExecuteCLI(input)
+	out, errExec := executorExecuteDirect(input)
 	if errExec != nil {
+		markDirectAuthInvalidOnLoginError(input.sa, errExec)
 		return nil, normalizeExecutorError(errExec)
 	}
 	return out, nil
@@ -116,7 +116,7 @@ func executorExecute(raw []byte) ([]byte, error) {
 // normalizeExecutorError 统一把执行入口错误映射为宿主契约错误并保留重试秒数。
 // [参数] err: 执行入口错误。
 // [返回] 映射后的错误；nil 输入返回 nil。
-// 最近修改时间：2027-01-01 22:30:00；改动原因：新增，executor 统一错误出口。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：执行入口统一错误出口改为直连错误映射。
 func normalizeExecutorError(err error) error {
-	return mapCLIError(err)
+	return mapDirectError(err)
 }

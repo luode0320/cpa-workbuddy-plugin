@@ -1,3 +1,42 @@
+## 3.0.0 (2027-01-03)
+
+### 破坏性变更
+
+- **执行链路从官方命令行子进程改为插件内直连**：2.0.0 依赖部署环境安装官方 `doubao` 命令行程序，生产容器缺少该程序导致扫码登录与推理全部阻断；3.0.0 改为插件进程内调用豆包 passport 扫码登录（`get_qrcode` / `check_qrconnect`）、模型目录 `brief_list` 与 `/chat/completion` SSE 接口，不再启动子进程、不再要求安装官方命令行程序、不再依赖 `profile_dir`。
+- **账号凭据改为直连 Cookie 与设备参数**：账号文件使用 `cookie_header` 与 `device_id`、`web_id`、`fp`、`iid`，登录时由 passport 回调收集 `sessionid`；账号标识优先由 `sec_user_id` 哈希生成。旧版 `1.5.8` 与 `2.0.0` 中含 `sessionid` 的 `cookie_header` 账号文件可直接读取，旧字段 `cookies`、`ms_token`、`s_v_web_id` 等保留以便回滚。
+- **配置项全部替换为直连请求配置**：仅保留 `default_effort`、`timeout_seconds`、`stream_timeout_seconds`、`model_cache_seconds`、`max_output_bytes`；`cli_path`、`cli_workdir`、`permission_mode`、`max_processes`、`warm_processes`、`idle_timeout_minutes`、`max_queue`、`cli_transport` 全部删除，旧 YAML 键宽松忽略。
+- **面板总览改为直连运行态**：移除安装状态、二进制路径、传输与权限模式字段，展示运行模式、版本、默认推理强度、模型数量与账号登录状态；扫码登录新增 `2046` 短信二次验证交互。
+- **工具调用与旧能力边界不变**：不承接客户端外层 `tools`，也不返回 `tool_calls`；视频、图片、配额、签到、旧 Cookie 导入导出与续期保活保持下线。
+
+### 新增与变更
+
+- 新增直连认证模块 `direct_auth.go`：passport 扫码参数与 aid-sign 签名、Saix 编码、二维码获取、轮询状态机（等待扫码、已扫码、过期、取消、确认）、确认后回调 Cookie 收集（跳过 `passport_csrf_token`）、`2046` 短信发送与校验、账号身份探测与设备参数派生。
+- 新增直连接口模块 `direct_api.go`：CLI 指纹 query 与请求头、模型目录 `brief_list` 请求、`/chat/completion` 请求调用、SSE 解析状态机（`10000`、`10040`、`10101`、`10024`、`10025`、`patch_op`、`SSE_ACK`、`STREAM_ERROR`、`gateway-error`）、上游错误码与响应头分类。
+- 重写 `models.go`：按 `menu_conf_v2` 解析模式、模型列表、默认模型、推理档位与 `support_models` 过滤，生成稳定别名并按账号缓存；`buildDirectCompletionPayload` 构造 `agent_mode=2` 的单轮请求体，包含 `option`、`ext`、`general_task_param`、`model_config` 与 `aggregate_params`。
+- 新增直连执行模块 `direct_exec.go` 与错误映射 `direct_error.go`：非流式聚合、同步流式回帧、异步 `stream_id` 回推、三种客户端协议转换、终止帧估算 `usage`；登录失效映射 `401` 凭据级并落盘账号待重新登录标记，权限与风控 `403` 请求级，限流 `429` 携带重试秒数，超时 `504`，其余 `5xx`。
+- 重写 `login.go`：插件内置扫码登录会话、宿主 `auth.login.start` / `auth.login.poll` 协议、面板登录三态与二次验证路由、登录桥接页、直连账号解析与刷新。
+- 重写 `executor.go`、`executor_stream.go`、`main.go`、`management.go`、`panel.html`：移除命令行分流与安装探测，管理面新增 `/login/send-code` 与 `/login/verify-code`，模型刷新按账号强制刷新直连目录。
+- 重写测试：新增直连测试夹具与 `direct_protocol_test.go`、`login_test.go`、`models_test.go`、`executor_test.go`、`main_test.go`、`panel_contract_test.go`，覆盖签名向量、model 目录解析、请求体、SSE 解析、错误分类、扫码登录与 MFA、账号刷新、三协议执行器与管理路由。
+
+### 移除
+
+- 删除命令行源文件：`cli_acp.go`、`cli_auth.go`、`cli_bin.go`、`cli_exec.go`、`cli_models.go`、`cli_oneshot.go`、`throttle.go`、`tool_bridge.go`。
+- 删除旧测试：`cli_acp_pool_test.go`、`cli_acp_test.go`、`cli_auth_test.go`、`cli_exec_test.go`、`cli_models_test.go`、`cli_oneshot_test.go`、`tool_bridge_test.go`、`completion_live_test.go`、`executor_live_test.go`。
+- 旧版 `1.5.8` 与 `2.0.0` 发布物及注册表回滚槽位保留不删除。
+
+### 涉及文件
+
+- 新增：`doubao/direct_auth.go`、`doubao/direct_api.go`、`doubao/direct_exec.go`、`doubao/direct_error.go`。
+- 修改：`doubao/authfile.go`、`doubao/models.go`、`doubao/login.go`、`doubao/executor.go`、`doubao/executor_stream.go`、`doubao/main.go`、`doubao/management.go`、`doubao/panel.html`、`doubao/convert.go`、`doubao/stream.go`、`doubao/VERSION`、`doubao/README.md`、`doubao/CHANGELOG.md`、`registry.json`。
+- 测试：`doubao/direct_test_helpers_test.go`、`doubao/direct_protocol_test.go`、`doubao/login_test.go`、`doubao/models_test.go`、`doubao/executor_test.go`、`doubao/main_test.go`、`doubao/panel_contract_test.go` 重写或新增；`hostconfig_test.go` 同步配置字段。
+
+### 验证
+
+- 本地 `CGO_ENABLED=1 go test -count=1 ./...`：通过。
+- 本地 `CGO_ENABLED=1 go test -race -count=1 ./...`：通过。
+- 本地 `python3 scripts/cgo-shim-build.py doubao --timeout 900`：`go build ./...`、`go vet ./...` 与 `go test ./...` 全部通过，输出 `all green (doubao)`。
+- 生产版本与真实请求验收记录在发布完成后补充。
+
 ## 2.0.0 (2027-01-02)
 
 ### 破坏性变更

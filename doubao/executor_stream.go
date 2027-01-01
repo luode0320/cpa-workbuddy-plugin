@@ -12,17 +12,15 @@ import (
 // executorExecuteStream 处理流式推理请求。
 // [参数] raw: 宿主请求 JSON。
 // [返回] 含响应头的信封 JSON 与错误。
-// 最近修改时间：2027-01-01 22:30:00；改动原因：流式执行入口错误统一经宿主契约映射出口返回。
+// 最近修改时间：2027-01-03 10:00:00；改动原因：流式执行入口改走直连 SSE。
 func executorExecuteStream(raw []byte) ([]byte, error) {
-	input, isCLI, errCLI := decodeCLIExecutorRequest(raw)
-	if !isCLI {
-		return nil, normalizeExecutorError(errCLIProfileRequired)
+	input, errDecode := decodeDirectExecutorRequest(raw)
+	if errDecode != nil {
+		return nil, normalizeExecutorError(errDecode)
 	}
-	if errCLI != nil {
-		return nil, normalizeExecutorError(errCLI)
-	}
-	out, errExec := executorExecuteStreamCLI(input, streamIDOf(raw, input.req))
+	out, errExec := executorExecuteStreamDirect(input, streamIDOf(raw, input.req))
 	if errExec != nil {
+		markDirectAuthInvalidOnLoginError(input.sa, errExec)
 		return nil, normalizeExecutorError(errExec)
 	}
 	return out, nil

@@ -176,7 +176,7 @@ button.sec .spin{border-color:var(--fg);border-top-color:transparent}
 <body>
 <div class="wrap">
   <h1>豆包 Provider</h1>
-  <div class="sub">通过本机官方豆包命令行程序提供文本对话服务；扫码登录后登录态写入每个账号的独立数据目录。</div>
+  <div class="sub">通过插件内置直连登录与豆包模型接口提供文本对话服务，不依赖本地命令行程序；登录态只写入账号文件。</div>
   <div id="authBox" class="card" style="display:none;margin-bottom:16px">
     <div style="margin-bottom:8px;color:var(--mut)">需要管理密钥（management key）才能访问账号数据。从 CPA 主面板嵌入时会自动获取，无需输入。错误密钥请勿连点，避免 IP 封禁。</div>
     <div style="display:flex;gap:8px">
@@ -205,9 +205,20 @@ button.sec .spin{border-color:var(--fg);border-top-color:transparent}
       <button type="button" class="modal-x" onclick="closeLoginModal()" aria-label="关闭">×</button>
     </div>
     <div class="modal-bd">
-      <p class="hint">使用豆包移动端扫描下方二维码并确认登录。登录态由本机官方命令行程序生成，只写入该账号独立的数据目录。</p>
+      <p class="hint">使用豆包 App（或飞书 App）扫描下方二维码并确认登录。二维码由插件内置登录流程生成，登录态只写入该账号文件。</p>
       <div class="login-box" id="loginQRBox"><div class="loading">等待二维码…</div></div>
       <div class="login-status" id="loginStatus">准备中…</div>
+      <div id="loginMfaBox" style="display:none;margin-top:12px">
+        <p class="hint" id="loginMfaHint">为保证账号安全，请完成身份验证。</p>
+        <p class="hint" id="loginMfaMobile"></p>
+        <div style="display:flex;gap:8px;margin-bottom:8px">
+          <button type="button" class="sec" id="loginSendCodeBtn" onclick="sendLoginCode()">发送短信验证码</button>
+        </div>
+        <div style="display:flex;gap:8px">
+          <input id="loginCodeInput" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="请输入短信验证码" style="flex:1;padding:8px 10px;border:1px solid var(--line);border-radius:8px">
+          <button type="button" id="loginVerifyCodeBtn" onclick="verifyLoginCode()">提交验证</button>
+        </div>
+      </div>
     </div>
     <div class="modal-ft">
       <button type="button" class="sec" onclick="closeLoginModal()">关闭</button>
@@ -238,7 +249,7 @@ button.sec .spin{border-color:var(--fg);border-top-color:transparent}
     </div>
     <div class="modal-bd">
       <p class="hint" id="logoutModalHint">确定要退出该账号的登录吗？</p>
-      <p class="hint" style="color:var(--err)">此操作会执行命令行退出登录并删除该账号文件，且不可恢复。</p>
+      <p class="hint" style="color:var(--err)">此操作会删除该账号文件，且不可恢复。</p>
     </div>
     <div class="modal-ft">
       <button type="button" class="sec" onclick="closeLogoutModal()">取消</button>
@@ -457,9 +468,9 @@ function renderOverview(ov){
   const box=document.getElementById("overviewBox");
   if(!box)return;
   const data=ov||{};
-  const installed=!!data.installed;
-  const pathText=data.cli_path?String(data.cli_path):"未找到命令行程序";
+  const modeText=data.mode==="direct"?"直连":"直连";
   const versionText=data.version?String(data.version):"—";
+  const effortText=data.default_effort?String(data.default_effort):"模型默认";
   const modelsCount=typeof data.models_count==="number"?data.models_count:0;
   const acc=(data.accounts&&typeof data.accounts==="object")?data.accounts:{};
   const total=Number(acc.total||0);
@@ -467,13 +478,13 @@ function renderOverview(ov){
   const disabled=Number(acc.disabled||0);
   const expired=Number(acc.expired||0);
   const loginText=total?("可用 "+ok+" · 已禁用 "+disabled+" · 过期 "+expired):"暂无账号";
-  const meta="传输 "+(data.transport||"stream-json")+" · 权限模式 "+(data.permission_mode||"ask_always");
+  const meta="直连 Passport 登录 · 默认推理强度 "+effortText;
   box.style.display="block";
   box.innerHTML='<div class="summary-hd"><span class="summary-title">总览</span><span class="summary-meta">'+esc(meta)+'</span></div>'+
     '<div class="summary-grid">'+
-    '<div class="summary-item"><div class="k">安装状态</div><div class="v '+(installed?"ok":"err")+'" id="overviewInstalled">'+(installed?"已安装":"未安装")+'</div></div>'+
+    '<div class="summary-item"><div class="k">运行模式</div><div class="v ok" id="overviewMode">'+esc(modeText)+'</div></div>'+
     '<div class="summary-item"><div class="k">版本</div><div class="v" id="overviewVersion" style="font-size:14px">'+esc(versionText)+'</div></div>'+
-    '<div class="summary-item" style="grid-column:span 2"><div class="k">二进制路径</div><div class="v" id="overviewPath" style="font-size:12px;word-break:break-all">'+esc(pathText)+'</div></div>'+
+    '<div class="summary-item"><div class="k">默认推理强度</div><div class="v" id="overviewEffort" style="font-size:14px">'+esc(effortText)+'</div></div>'+
     '<div class="summary-item"><div class="k">模型数量</div><div class="v" id="overviewModels">'+esc(String(modelsCount))+'</div></div>'+
     '<div class="summary-item"><div class="k">账号登录状态</div><div class="v" id="overviewAccounts" style="font-size:13px">'+esc(loginText)+'</div></div>'+
     '</div>'+
@@ -670,8 +681,68 @@ function stopLoginPolling(){
   }
   loginPollState="";
 }
+function resetLoginMfa(){
+  const box=document.getElementById("loginMfaBox");
+  if(box)box.style.display="none";
+  const hint=document.getElementById("loginMfaHint");
+  if(hint)hint.textContent="为保证账号安全，请完成身份验证。";
+  const mob=document.getElementById("loginMfaMobile");
+  if(mob)mob.textContent="";
+  const input=document.getElementById("loginCodeInput");
+  if(input)input.value="";
+}
+function showLoginMfa(v){
+  const box=document.getElementById("loginMfaBox");
+  if(!box)return;
+  box.style.display="block";
+  const hint=document.getElementById("loginMfaHint");
+  if(hint)hint.textContent="为保证账号安全，请完成身份验证。";
+  const mob=document.getElementById("loginMfaMobile");
+  if(mob)mob.textContent=(v&&v.mobile)?("已绑定手机："+v.mobile):"";
+}
+async function sendLoginCode(){
+  if(!loginPollState)return;
+  const btn=document.getElementById("loginSendCodeBtn");
+  busy(btn,true);
+  try{
+    const d=await api("/login/send-code",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({state:loginPollState})});
+    if(d&&d.error){setLoginStatus(d.error,"err");return}
+    if(d&&d.ok){setLoginStatus(d.message||"验证码已发送","ok")}
+  }catch(e){
+    setLoginStatus(e.message||String(e),"err");
+  }finally{
+    busy(btn,false);
+  }
+}
+async function verifyLoginCode(){
+  if(!loginPollState)return;
+  const input=document.getElementById("loginCodeInput");
+  const code=input?input.value.trim():"";
+  if(!code){setLoginStatus("请输入短信验证码","err");return}
+  const btn=document.getElementById("loginVerifyCodeBtn");
+  busy(btn,true);
+  try{
+    const d=await api("/login/verify-code",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({state:loginPollState,code:code})});
+    if(d&&d.status==="success"){
+      stopLoginPolling();
+      const who=d.label||d.auth_id||"";
+      setLoginStatus("登录成功："+who,"ok");
+      toast("扫码登录成功","ok",who);
+      closeLoginModal();
+      load();
+      return;
+    }
+    if(d&&d.error){setLoginStatus(d.error,"err");return}
+    if(d&&d.message){setLoginStatus(d.message,"ok")}
+  }catch(e){
+    setLoginStatus(e.message||String(e),"err");
+  }finally{
+    busy(btn,false);
+  }
+}
 function closeLoginModal(){
   stopLoginPolling();
+  resetLoginMfa();
   document.getElementById("loginModal").classList.remove("show");
 }
 function onLoginMaskClick(e){
@@ -679,6 +750,7 @@ function onLoginMaskClick(e){
 }
 function openLoginModal(){
   stopLoginPolling();
+  resetLoginMfa();
   renderLoginQR("");
   setLoginStatus("正在启动扫码登录…","");
   document.getElementById("loginModal").classList.add("show");
@@ -693,7 +765,7 @@ async function startScanLogin(){
     }
     loginPollState=d.state;
     renderLoginQR(d.qr_image);
-    setLoginStatus(d.message||"使用豆包移动端扫描二维码并确认登录","");
+    setLoginStatus(d.message||"请使用豆包 App（或飞书 App）扫码并确认登录","");
     startLoginPolling(d.state);
   }catch(e){
     setLoginStatus(e.message||String(e),"err");
@@ -714,6 +786,9 @@ function startLoginPolling(state){
         setLoginStatus("登录成功："+who,"ok");
         toast("扫码登录成功","ok",who);
         load();
+      }else if(p.status==="verification_required"){
+        showLoginMfa(p.verification);
+        setLoginStatus(p.message||"请完成身份验证","");
       }else if(p.status==="error"){
         stopLoginPolling();
         setLoginStatus(p.message||"扫码登录失败","err");
@@ -841,7 +916,7 @@ async function setAccountStatus(authId, disabled, btn){
 }
 
 /* ---------- 单账号测试模型 ----------
-   点卡片「测试」打开弹窗，GET /models 拉取命令行模型目录，点某个模型后
+   点卡片「测试」打开弹窗，GET /models 拉取豆包模型目录，点某个模型后
    POST /test-active 发起一次真实文本对话并展示结果。
 */
 let pendingTestAuthIndex="";
