@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.31 (2027-01-02)
+
+### Fix - 上游账号级 400「当前功能被限制」按可重试 429 交给宿主冷却换号
+
+- 触发来源：持续监控生产 `minimax-oauth` / `minimax/MiniMax-M3.1-Flash` 推理流量，发现多波次成片 HTTP 400（2026-12-30、2027-01-02 等），窗口内成功账号与 400 账号完全不重合；本机探测复现上游返回 HTTP 400 `{"error":{"message":"当前功能被限制，请联系客服获取详情","type":"invalid_request_error","param":"","code":null}}`。
+- 缺陷根因：`UpstreamStatusError` 把这类 400 按普通参数错误分类为不可重试，直接透传客户端；客户端反复重试并轮换账号无法触发宿主冷却，单账号临时限制被放大成成片失败。
+- 修复：在 `minimax/internal/errclass/upstream.go` 识别「当前功能被限制」文案并归类为 `ClassRateLimit` / `StatusCode=429` / `Retryable=true`，由宿主 429 冷却该账号并换号；`invalid params (2013)` 等真实 400 仍保持 `ClassUnsupported` / 400 / 不可重试。
+- 测试：`TestUpstreamStatusErrorMiniMaxCodes` 新增 400「当前功能被限制」场景（→ ClassRateLimit / 429 / Retryable=true）。
+- 验证：`go build ./...`、`go vet ./...`、`go test ./... -count=1`、`go test -race ./... -count=1`、`python3 scripts/cgo-shim-build.py minimax` 全绿。
+- 涉及文件：`minimax/internal/errclass/upstream.go`、`minimax/internal/errclass/minimax_test.go`、`minimax/VERSION`、`minimax/CHANGELOG.md`。
+
 ## 0.2.30 (2026-12-14)
 
 ### Fix - 签到与恢复链路：共享限流、429 退避、探活三态与零点对齐

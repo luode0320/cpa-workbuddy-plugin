@@ -23,6 +23,7 @@ func TestUpstreamStatusErrorMiniMaxCodes(t *testing.T) {
 		{"plan throttle 2062 in status_code text", 500, `{"error":{"message":"base_resp status_code: 2062, too many requests"}}`, ClassRateLimit, 429, true},
 		{"endpoint needs plan key 2057", 400, `{"base_resp":{"status_code":2057,"status_msg":"x"}}`, ClassAuth, 403, true},
 		{"bad params 2013", 500, `{"base_resp":{"status_code":2013,"status_msg":"invalid params"}}`, ClassUnsupported, 400, false},
+		{"feature restricted 400", 400, `{"error":{"message":"当前功能被限制，请联系客服获取详情","type":"invalid_request_error","param":"","code":null}}`, ClassRateLimit, 429, true},
 		{"model retired 2069", 400, `{"base_resp":{"status_code":2069,"status_msg":"model retired"}}`, ClassInvalidModel, 404, false},
 		{"no access 2022", 400, `{"error":{"message":"model not found (2022)"}}`, ClassInvalidModel, 404, false},
 		{"transient 1000", 400, `{"base_resp":{"status_code":1000,"status_msg":"unknown error"}}`, ClassUpstream, 503, true},
