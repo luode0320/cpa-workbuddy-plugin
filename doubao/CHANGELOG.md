@@ -41,6 +41,7 @@
 - `python3 scripts/cgo-shim-build.py doubao --timeout 900`：`go build ./...`、`go vet ./...` 与 `go test ./...` 全部通过（6.009s）。
 - `CGO_ENABLED=1 go test -count=1 ./...`：通过（5.938s）。
 - 真实命令行链路（已迁移账号与第二独立账号，经临时本地代理）：`TestCLILive`、`TestCLIMultiAccount`、`TestCompletionLive*`、`TestExecutorLive*` 全部通过（整层 167.189s）。
+- `python3 scripts/validate-registry.py`：退出码 0（`OK registry.json: 21 plugin(s), schema_version=2`）；`doubao-provider` 版本 `2.0.0`，资产为 linux amd64、linux arm64、windows amd64、darwin arm64 四个平台，`versions` 保留 `1.5.8` 回滚槽位。
 
 ## 1.5.8 (2026-12-23)
 
