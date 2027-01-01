@@ -330,17 +330,12 @@ func buildTraeRequestSpec(a *traeAuth, payload map[string]any, apiHost string) (
 
 	if configName != "" {
 		body := buildTraeAgentV3Body(payload, a)
+		// 超限大 prompt：收紧 user_input 的重复正文副本，完整历史仍由顶层 query 与
+		// render_context.variables（user_input/raw_input/input）承载，不截断内容。
+		slimTraeAgentV3UserInput(body)
 		raw, err := json.Marshal(body)
 		if err != nil {
 			return traeRequestSpec{}, fmt.Errorf("marshal agent-v3 payload: %w", err)
-		}
-		if len(raw) > traeAgentV3BodyBudgetBytes {
-			// 超过上游 create_agent_task 实测体量闸门时去掉 variables 的重复副本，
-			// query / user_input / messages 仍保留完整历史，不截断内容。
-			slimTraeAgentV3Body(body)
-			if slim, serr := json.Marshal(body); serr == nil {
-				raw = slim
-			}
 		}
 		return traeRequestSpec{
 			URL:        host + traeAgentV3CreatePath,

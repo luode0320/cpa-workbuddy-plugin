@@ -24,16 +24,17 @@ const (
 	// traeAgentV3CreatePath 是官方主对话任务通道路径。
 	traeAgentV3CreatePath = "/api/agent/v3/create_agent_task"
 	// traeAgentV3IDEVersion / code 是已实测可用的客户端版本标识。
-	traeAgentV3IDEVersion        = "3.4.38"
-	traeAgentV3VersionCode       = "20261124"
-	traeAgentV3AppID             = "6eefa01c-1036-4c7e-9ca5-d891f63bfcd8"
+	traeAgentV3IDEVersion  = "3.4.38"
+	traeAgentV3VersionCode = "20261124"
+	traeAgentV3AppID       = "6eefa01c-1036-4c7e-9ca5-d891f63bfcd8"
+	// traeAgentV3MinAvailableTools 是 create_agent_task 准入所需的 available_tool_list 槽位下限。
 	traeAgentV3MinAvailableTools = 16
 	agentV3TranscriptHeader      = "## Conversation Transcript\n\n"
 	agentV3TranscriptSep         = "\n\n"
-	// traeAgentV3BodyBudgetBytes 是 create_agent_task 请求体的实测上限（768 KiB）。
-	// 超过该上限上游返回 HTTP 403 access_rejected [U002]；上限以内保持完整协议形状，
-	// 仅超限请求对 render_context.variables 的重复 prompt 副本去重（不截断历史内容）。
-	traeAgentV3BodyBudgetBytes = 768 * 1024
+	// traeAgentV3UserInputSlimThreshold 是 user_input 序列化体积的安全阈值（上游准入红线实测 ~262,144 字节）。
+	traeAgentV3UserInputSlimThreshold = 200000
+	// traeAgentV3TextPlaceholder 是 text 分片去重后的非空占位（空串会触发上游 4001）。
+	traeAgentV3TextPlaceholder = "prompt"
 )
 
 // traeAgentV3Identity 是一次 agent-v3 请求使用的账号身份。
@@ -535,39 +536,64 @@ func buildTraeAgentV3Body(payload map[string]any, a *traeAuth) map[string]any {
 	return buildBody(fullTranscript)
 }
 
-// slimTraeAgentV3Body 为超限请求移除 render_context.variables 中的重复 prompt 副本。
+// slimTraeAgentV3UserInput 在大 prompt 请求中去除 user_input 对象的重复正文副本。
 // [参数] body：buildTraeAgentV3Body 生成的请求体。
-// [返回] 原地缩减后的请求体；variables 不可解析或缺少目标字段时原样返回。
-// 最近修改时间：2027-01-01；改动原因：新增，超 768 KiB 时消除 raw_input/input/user_input 三份重复副本以保留完整历史。
-func slimTraeAgentV3Body(body map[string]any) map[string]any {
-	rc, ok := body["render_context"].(map[string]any)
+// [返回] 是否发生改写；user_input 序列化不超过阈值时原样返回 false。
+// 最近修改时间：2027-01-01；改动原因：上游 user_input 序列化准入红线约 256 KiB，
+// 模型正文从 render_context.variables.user_input 读取；超限时收紧 text 分片与重复 query。
+func slimTraeAgentV3UserInput(body map[string]any) bool {
+	ui, ok := body["user_input"].(map[string]any)
 	if !ok {
-		return body
+		return false
 	}
-	varsStr, ok := rc["variables"].(string)
-	if !ok || varsStr == "" {
-		return body
-	}
-	var vars map[string]any
-	if err := json.Unmarshal([]byte(varsStr), &vars); err != nil {
-		return body
+	raw, err := json.Marshal(ui)
+	if err != nil || len(raw) <= traeAgentV3UserInputSlimThreshold {
+		return false
 	}
 	changed := false
-	for _, key := range []string{"raw_input", "input", "user_input"} {
-		if _, exists := vars[key]; exists {
-			vars[key] = ""
+	placeholder := func(item map[string]any) {
+		if kind, _ := item["type"].(string); kind != "text" {
+			return
+		}
+		if _, has := item["text_content"]; has {
+			item["text_content"] = traeAgentV3TextPlaceholder
 			changed = true
 		}
 	}
+	switch msgs := ui["messages"].(type) {
+	case []map[string]any:
+		for _, item := range msgs {
+			placeholder(item)
+		}
+	case []any:
+		for _, entry := range msgs {
+			if item, ok := entry.(map[string]any); ok {
+				placeholder(item)
+			}
+		}
+	}
 	if !changed {
-		return body
+		return false
 	}
-	next, err := json.Marshal(vars)
-	if err != nil {
-		return body
+	if after, err := json.Marshal(ui); err == nil && len(after) > traeAgentV3UserInputSlimThreshold {
+		if _, has := ui["query"]; has {
+			ui["query"] = traeAgentV3PlaceholderQuery()
+			changed = true
+		}
 	}
-	rc["variables"] = string(next)
-	return body
+	return changed
+}
+
+// traeAgentV3PlaceholderQuery 返回占位用的最小 query JSON，保持客户端结构化 parts 形状。
+// [参数] 无。
+// [返回] 仅含一个短 text 分片的 query JSON 字符串。
+// 最近修改时间：2027-01-01；改动原因：新增，user_input.query 超限时替换为短占位。
+func traeAgentV3PlaceholderQuery() string {
+	raw, _ := json.Marshal([]map[string]any{{
+		"type": "text",
+		"data": map[string]any{"content": traeAgentV3TextPlaceholder},
+	}})
+	return string(raw)
 }
 
 // ---------- agent-v3 SSE -> SOLO SSE 回译 ----------

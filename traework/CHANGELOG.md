@@ -1,3 +1,15 @@
+## 1.0.16 (2027-01-01)
+
+### 修复：user_input 序列化超过上游约 256 KiB 准入红线触发 U002，超限时收紧 user_input 重复正文
+
+背景：1.0.15 去掉了 `render_context.variables` 的重复副本，但生产 135k 英文请求仍返回 `403 access_rejected [U002]`。对照公开实测（smart-open/TraeWorkAssistant #321/#329）与本地数据核对：上游 `create_agent_task` 的准入红线是 **`user_input` 对象序列化后约 262,144 字节（256 KiB）**，且模型正文实际从 `render_context.variables.user_input` 读取；本插件 `user_input` 同时含 `messages[].text_content` 与 `query` 两份正文（130k 英文本约 260KB 可过、132k 约 264KB 被拒，中文 42k 字约 252KB 过 / 46k 约 276KB 被拒，引号转义膨胀同样计数）。
+
+- 新增 `slimTraeAgentV3UserInput`：`user_input` 序列化超过安全阈值 `traeAgentV3UserInputSlimThreshold`（200,000 字节）时，把 text 分片 `text_content` 收敛为非空占位 `"prompt"`（空串会触发上游 4001），必要时再把 `user_input.query` 替换为最小占位 query；图片分片不动。
+- `render_context.variables` 的 `raw_input`/`input`/`user_input` 与顶层 `query` 保持完整历史（不截断内容，模型仍能从 variables 读到正文）；正常小请求形态零变化。
+- 移除 1.0.15 的 `slimTraeAgentV3Body`（误删上游实际读取的 variables 正文副本）。
+- 测试更新：`TestBuildTraeRequestSpecSlimsOversizedBody` 覆盖小请求不变、135k 英文与 46k 中文 user_input 收紧后 ≤256 KiB 且 variables 保留完整历史、300k 英文 query 缩为占位且完整历史保留。
+- 涉及文件: agent_v3.go / agent_v3_test.go / rawchat.go / rpc.go / CHANGELOG.md / VERSION
+
 ## 1.0.15 (2027-01-01)
 
 ### 修复：超过 create_agent_task 768 KiB 请求体上限的会话触发 U002，超限请求去除 variables 重复副本

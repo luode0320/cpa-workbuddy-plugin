@@ -94,11 +94,11 @@ func TestBuildTraeAgentV3BodyPreservesFullTranscript(t *testing.T) {
 	}
 }
 
-// TestBuildTraeRequestSpecSlimsOversizedBody 验证超过 768 KiB 上限时请求体去除
-// render_context.variables 的重复 prompt 副本，且 query / user_input 仍保留完整历史。
+// TestBuildTraeRequestSpecSlimsOversizedBody 验证大 prompt 请求仅收紧 user_input 的重复正文副本，
+// render_context.variables 与顶层 query 仍保留完整历史。
 // [参数] t: 当前测试。
 // [返回] 无。
-// 最近修改时间：2027-01-01；改动原因：新增，锁定超限请求瘦身与正常请求零变化。
+// 最近修改时间：2027-01-01；改动原因：新增，锁定 user_input 256 KiB 准入红线去重与正常请求零变化。
 func TestBuildTraeRequestSpecSlimsOversizedBody(t *testing.T) {
 	a := &traeAuth{Token: "tok", UserID: "uid-123", DeviceID: "1234567890123456", MachineID: strings.Repeat("AB", 32)}
 	makePayload := func(text string) map[string]any {
@@ -108,97 +108,111 @@ func TestBuildTraeRequestSpecSlimsOversizedBody(t *testing.T) {
 			"config_name": "deepseek-v4.1-flash-1214",
 		}
 	}
-	decodeBody := func(raw []byte) (map[string]any, map[string]any) {
+	decodeBody := func(raw []byte) (map[string]any, map[string]any, map[string]any) {
 		var body map[string]any
 		if err := json.Unmarshal(raw, &body); err != nil {
 			t.Fatalf("unmarshal body: %v", err)
 		}
+		ui, _ := body["user_input"].(map[string]any)
 		rc, _ := body["render_context"].(map[string]any)
 		varsStr, _ := rc["variables"].(string)
 		var vars map[string]any
 		if err := json.Unmarshal([]byte(varsStr), &vars); err != nil {
 			t.Fatalf("unmarshal variables: %v", err)
 		}
-		return body, vars
+		return body, ui, vars
+	}
+	assertVarsFull := func(name string, vars map[string]any, want string) {
+		t.Helper()
+		for _, key := range []string{"raw_input", "input", "user_input"} {
+			value, _ := vars[key].(string)
+			if !strings.Contains(value, want) {
+				t.Fatalf("%s variables[%s] = %q, want full prompt containing %q", name, key, value, want)
+			}
+		}
+	}
+	firstText := func(ui map[string]any) string {
+		t.Helper()
+		items, _ := ui["messages"].([]any)
+		if len(items) == 0 {
+			t.Fatalf("user_input.messages missing")
+		}
+		item, _ := items[0].(map[string]any)
+		text, _ := item["text_content"].(string)
+		return text
 	}
 
-	// 1. 正常小请求不触发瘦身：variables 三份 prompt 副本保持原样。
+	// 1. 正常小请求不触发瘦身：user_input 与 variables 保持完整。
 	smallText := "hello small"
 	smallSpec, err := buildTraeRequestSpec(a, makePayload(smallText), "https://unit.test")
 	if err != nil {
 		t.Fatalf("build small spec: %v", err)
 	}
-	if len(smallSpec.Body) > traeAgentV3BodyBudgetBytes {
-		t.Fatalf("small body = %d, want <= %d", len(smallSpec.Body), traeAgentV3BodyBudgetBytes)
+	_, smallUI, smallVars := decodeBody(smallSpec.Body)
+	if got := firstText(smallUI); !strings.Contains(got, smallText) {
+		t.Fatalf("small user_input.messages = %q, want full prompt", got)
 	}
-	_, smallVars := decodeBody(smallSpec.Body)
-	for _, key := range []string{"raw_input", "input", "user_input"} {
-		value, _ := smallVars[key].(string)
-		if !strings.Contains(value, smallText) {
-			t.Fatalf("small variables[%s] = %q, want full prompt containing %q", key, value, smallText)
-		}
-	}
+	assertVarsFull("small", smallVars, smallText)
 
-	// 2. 135k 英文本体超过 768 KiB；瘦身后不超过上限，且 query/user_input 仍含完整历史。
+	// 2. 135k 英文：user_input 收紧到 256 KiB 红线以内，variables 与顶层 query 仍保留完整历史。
 	oldText := "最早暗号：紫色凤凰"
 	bigText := oldText + strings.Repeat("x", 135000)
-	fullRaw, _ := json.Marshal(buildTraeAgentV3Body(makePayload(bigText), a))
-	if len(fullRaw) <= traeAgentV3BodyBudgetBytes {
-		t.Fatalf("full 135k body = %d, want > %d", len(fullRaw), traeAgentV3BodyBudgetBytes)
-	}
 	bigSpec, err := buildTraeRequestSpec(a, makePayload(bigText), "https://unit.test")
 	if err != nil {
 		t.Fatalf("build big spec: %v", err)
 	}
-	if len(bigSpec.Body) > traeAgentV3BodyBudgetBytes {
-		t.Fatalf("slim 135k body = %d, want <= %d", len(bigSpec.Body), traeAgentV3BodyBudgetBytes)
+	bigBody, bigUI, bigVars := decodeBody(bigSpec.Body)
+	if got := firstText(bigUI); got != traeAgentV3TextPlaceholder {
+		t.Fatalf("big user_input.messages text_content = %q, want %q", got, traeAgentV3TextPlaceholder)
 	}
-	bigBody, bigVars := decodeBody(bigSpec.Body)
-	for _, key := range []string{"raw_input", "input", "user_input"} {
-		if bigVars[key] != "" {
-			t.Fatalf("slim variables[%s] = %v, want empty", key, bigVars[key])
-		}
+	bigUIRaw, _ := json.Marshal(bigUI)
+	if len(bigUIRaw) > 262144 {
+		t.Fatalf("big user_input = %d bytes, want <= 262144", len(bigUIRaw))
 	}
-	if bigVars["powered_by"] != "deepseek-v4.1-flash-1214" {
-		t.Fatalf("slim variables lost powered_by: %v", bigVars["powered_by"])
+	if uiQuery, _ := bigUI["query"].(string); !strings.Contains(uiQuery, bigText) {
+		t.Fatalf("big user_input.query lost full prompt")
 	}
-	query, _ := bigBody["query"].(string)
-	if !strings.Contains(query, bigText) {
-		t.Fatalf("slim body query lost full prompt")
-	}
-	ui, _ := bigBody["user_input"].(map[string]any)
-	if uiQuery, _ := ui["query"].(string); !strings.Contains(uiQuery, bigText) {
-		t.Fatalf("slim body user_input.query lost full prompt")
+	assertVarsFull("big", bigVars, bigText)
+	if bodyQuery, _ := bigBody["query"].(string); !strings.Contains(bodyQuery, bigText) {
+		t.Fatalf("big body query lost full prompt")
 	}
 
-	// 3. 46k 中文本体超过 768 KiB；瘦身后不超过上限且完整内容仍在。
+	// 3. 46k 中文：同样在 user_input 256 KiB 红线以内，variables 保留完整历史。
 	zhText := strings.Repeat("中", 46000)
-	zhFullRaw, _ := json.Marshal(buildTraeAgentV3Body(makePayload(zhText), a))
-	if len(zhFullRaw) <= traeAgentV3BodyBudgetBytes {
-		t.Fatalf("full 46k zh body = %d, want > %d", len(zhFullRaw), traeAgentV3BodyBudgetBytes)
-	}
 	zhSpec, err := buildTraeRequestSpec(a, makePayload(zhText), "https://unit.test")
 	if err != nil {
 		t.Fatalf("build zh spec: %v", err)
 	}
-	if len(zhSpec.Body) > traeAgentV3BodyBudgetBytes {
-		t.Fatalf("slim 46k zh body = %d, want <= %d", len(zhSpec.Body), traeAgentV3BodyBudgetBytes)
+	_, zhUI, zhVars := decodeBody(zhSpec.Body)
+	if got := firstText(zhUI); got != traeAgentV3TextPlaceholder {
+		t.Fatalf("zh user_input.messages text_content = %q, want %q", got, traeAgentV3TextPlaceholder)
 	}
-	if !strings.Contains(string(zhSpec.Body), zhText) {
-		t.Fatalf("slim zh body lost full prompt")
+	zhUIRaw, _ := json.Marshal(zhUI)
+	if len(zhUIRaw) > 262144 {
+		t.Fatalf("zh user_input = %d bytes, want <= 262144", len(zhUIRaw))
 	}
+	assertVarsFull("zh", zhVars, zhText)
 
-	// 4. 瘦身后仍超限时保留完整内容，不做截断。
+	// 4. 300k 英文：user_input.query 也缩为占位，完整历史仍保留在 variables 与顶层 query。
 	hugeText := strings.Repeat("y", 300000)
 	hugeSpec, err := buildTraeRequestSpec(a, makePayload(hugeText), "https://unit.test")
 	if err != nil {
 		t.Fatalf("build huge spec: %v", err)
 	}
-	if len(hugeSpec.Body) <= traeAgentV3BodyBudgetBytes {
-		t.Fatalf("huge slim body = %d, want > %d (no truncation)", len(hugeSpec.Body), traeAgentV3BodyBudgetBytes)
+	hugeBody, hugeUI, hugeVars := decodeBody(hugeSpec.Body)
+	if got := firstText(hugeUI); got != traeAgentV3TextPlaceholder {
+		t.Fatalf("huge user_input.messages text_content = %q, want %q", got, traeAgentV3TextPlaceholder)
 	}
-	if !strings.Contains(string(hugeSpec.Body), hugeText) {
-		t.Fatalf("huge body lost full prompt")
+	if got, _ := hugeUI["query"].(string); got != traeAgentV3PlaceholderQuery() {
+		t.Fatalf("huge user_input.query = %q, want placeholder query", got)
+	}
+	hugeUIRaw, _ := json.Marshal(hugeUI)
+	if len(hugeUIRaw) > traeAgentV3UserInputSlimThreshold {
+		t.Fatalf("huge user_input = %d bytes, want <= %d", len(hugeUIRaw), traeAgentV3UserInputSlimThreshold)
+	}
+	assertVarsFull("huge", hugeVars, hugeText)
+	if bodyQuery, _ := hugeBody["query"].(string); !strings.Contains(bodyQuery, hugeText) {
+		t.Fatalf("huge body query lost full prompt")
 	}
 }
 
