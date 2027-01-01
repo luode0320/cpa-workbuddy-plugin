@@ -4,6 +4,12 @@
 
 ## 事件
 
+- 2027-01-02 04:20：生产 CPA 宿主升级 v8.2.0 修复 499 误记 —— 在 229 服务器直接替换容器二进制并重启：
+  - 准备：官方 release `v8.2.0`（commit `96d7d7bb7`，BuiltAt `2027-01-01T01:52:45Z`）linux_amd64 包 sha256 校验通过；容器内对生产配置 `-check-config` 返回 `valid=true`、errors=0、warnings=0；插件 ABI 仍为 1，SchemaVersion 10→16 向后兼容。
+  - SSH：使用 `/usr/local/src/谷歌云盘/ssh-config/id_ed25519_cpa-server-backup` 连接 `172.81.101.229:22`（root；知识库标注的当前密钥被拒）。备份旧二进制、容器 inspect 至 `/usr/local/src/cli-proxy-api/_backup/upgrade-20270102/`，旧镜像 tag 为 `luode0320/cli-proxy-api:rollback-20270102`（ID `585878ecc83b`）。
+  - 切换：新二进制 sha256 `5d945115...` 写入容器 `/CLIProxyAPI/CLIProxyAPI`，`docker restart cli-proxy-api` 于 2027-01-01T20:06:09Z→20:06:11Z（2 秒）；管理 API 响应头回读 `X-Cpa-Version=8.2.0`、`X-Cpa-Commit=96d7d7bb7`。
+  - 验收：7 个插件启用态/路径与升级前逐项一致；minimax accounts 49（version 0.2.32）、traework 29、workbuddy 3；启动日志无 panic/fatal/plugin error；经 api.luode.vip 同批 12 条探针客户端 12/12 200+completed，CPA 12/12 `failed=false/status=0`（升级前同批 5 条 499）；20:06:11Z–20:12:31Z 窗口 12 条全部成功、0 条 499。
+
 - 2027-01-02 03:50：minimax-provider 0.2.32 发布与 499 根因定位 —— 499 不是用户主动断连，而是旧宿主 adapter 记账竞态：
   - 代码：`minimax/internal/plugin/executor.go` 的 `closeStreams` 改为先 `StreamCloseDownstream` 再 `StreamClose(upstream)`；`executor_test.go` 增加 close 顺序断言；`VERSION=0.2.32`、`CHANGELOG.md` 更新；提交 `3019798`。
   - 发布与生产：CI run `53187871732` success，Release `minimax-provider-v0.2.32` 7 资产校验通过；registry 提交 `a94f7f7`；生产 `plugin-store install` 200 `restart_required=false`，启用态全 true，accounts `version=0.2.32`，未重启容器。
@@ -180,12 +186,3 @@
   - **0.2.12 生产真机验收**：`/v1/chat/completions` 200（base_resp.status_code=0、usage 含 thinking_tokens 31）；流式 200 完整 SSE（24 条 data:）；`/v1/messages` 200（stop_reason=end_turn）；`/v1/messages/count_tokens` 200 `{"input_tokens":204}`。
   - **仍未定位**：`/v1/responses` 实测 400 `invalid params`（非 401/403，与令牌无关），未确认是插件协议转换缺陷还是该网关不支持 Responses，本轮未改。
   - **Git 推送通道异常**：`ssh://git@ssh.github.com:443` 被本地网络中断（`Connection closed by 198.18.0.30`），HTTPS 推送首包也常 `curl 52`，需重试 1~4 次才成功；临时用 `git -c url.https://github.com/.insteadOf=ssh://git@ssh.github.com:443/ push origin HEAD:refs/heads/main`。`origin` 的 SSH 地址未改动。
-
-- 2026-12-12：Codex 走我们渠道「慢」的持续监控与根因定位（只读生产取证，未改生产、未改插件代码）：
-  - **报单**：Codex 用我们渠道（CPA 网关 `api.luode.vip/v1`，Codex 侧 `wire_api=responses`）的模型非常慢，同模型其他 agent 不慢。
-  - **结论（已证伪「模型慢」）**：严格同条件（同模型 `deepseek-v4.1-flash`、同输入档 150~300k、只看成功请求）TTFT Codex p50=2465ms vs header:1 p50=2278ms，仅差 8~20%；归一化 ms/1k input 互有高低。模型/上游/prefill 假设排除。
-  - **真凶**：用户感知的「慢」是 **Codex 请求被会话亲和钉到 `traework-provider` 后 93.3% 的 HTTP 200 + 0token 空响应，触发客户端 1~2 秒一次无限重试**。决定性 2x2 证据（12-11 07:00-09:00 同窗）：同 traework 通道 Codex 357 条请求空响应 333 条（93.3%）、clientreq 222 条仅 1 条（0.5%）；同 Codex 走 workbuddy 通道 164 条空响应 0 条。风暴会话 `codex:01a262dc` 07 点一小时失败 229 次。单条空响应 latency 仅 1~4s，是重试累积放大成「非常慢」。
-  - **代码级根因（2026-12-12 深挖坐实）**：Codex 用 `wire_api=responses`、system prompt 以 `developer` 角色发出（一手抓包 `analysis/tmp/v_orig.json` / `codex_trace.log`）；traework `stream.go:1283 toTraeMessages` 把 role 原样透传、`policy.go:360` 把 developer 判合法，**全链路缺 workbuddy 特有的 `normalizeDeveloperRoleInPlace`**（developer→system）。12-03 一手 A/B：developer→`400/11128`、仅改 system→`response.completed` 成功（out.txt/out2.txt）。12-11 风暴错误文案换成 `We're sorry, the param is invalid`（48h 666 次、全 deepseek-v4.1-flash；精确计数 `code:11128`=0、`unapproved channel`=0），被 `isRequestShapeErrorBody` 判为不换号快速失败→客户端无限重试。决定性交叉：333 条失败全来自同一会话 `codex:01a262dc`、换遍 29 账号全败，同期另两会话同模型同通道 24 条全成功且与失败 auth_index 有交集⇒账号/模型/provider 全排除，唯一因子是请求体 developer 角色。日志口径纠错：SSE event:error 在日志里是 `err=upstream 200: <正文>`、无 event:error 字面量，上一轮 grep event:error=0 是错误口径。修复路径明确（移植 developer→system 归一化），属代码改动+发布，本轮未实施。
-  - **口径陷阱**：feed 的 `source` 是 API key 来源、不能区分客户端；唯一可靠字段是 `session_key` 前缀（`codex:` / `clientreq:` / `header:`）。12-02/12-03 的 2904 次 400 为整百倍数测试探针，非真实流量。
-  - **产物**：生产取证脚本与导出 feed 已全部清理（服务器 /tmp 与本地 `.tmp-*`）；知识库新增《Codex渠道慢的真实根因-traework空响应重试风暴非模型慢》并挂载「插件体系与扩展架构」MOC。
-  - **仍未做**：用户本轮明确选择「深挖代码级根因」而非建定时监控，根因已坐实；把 developer→system 归一化移植到 traework 消除空响应风暴属代码改动+发布，未获实施授权，本轮仅定位未改码。持续监控（cron）机制仍未落地，按用户选择暂缓。

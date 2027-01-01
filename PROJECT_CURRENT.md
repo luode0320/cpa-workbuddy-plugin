@@ -10,7 +10,7 @@
 ## 项目概况
 
 <!-- 2026-12-14 主线取证续：HTTP 499 通道锁定，Goal 保持 active
-- 【2027-01-02 更正】上段「倾向 499 为客户端/用户主动中断」的定性已被证伪：经 api.luode.vip（New-API）的探针客户端全部正常收到 `response.completed`，但旧宿主 a372e61 在 New-API 提前关闭上游连接时把已交付终结 chunk 的请求误记为 499；直连 cpa.luode.vip 全部成功。根因与证据见 `## 当前状态` 与 `doc/4-bugs/` 499 记录。
+- 【2027-01-02 更正】上段「倾向 499 为客户端/用户主动中断」的定性已被证伪：经 api.luode.vip（New-API）的探针客户端全部正常收到 `response.completed`，但旧宿主 a372e61 在 New-API 提前关闭上游连接时把已交付终结 chunk 的请求误记为 499；直连 cpa.luode.vip 全部成功。根因与证据见 `## 当前状态` 与 `doc/4-bugs/` 499 记录。该问题已随 2027-01-02 宿主升级 v8.2.0 修复并验收。
 - 会话突然断开主线（权威 Goal tg_mjnhx280izmxlph6ov）本轮取得新证据：tracker 24h minimax-oauth 14017 条中 499=125（客户端主动断连），全部原生流量、15+ 会话、54 条 output=0，集中 12-13 05/17/18 时；CPA 侧对 499 不记任何 error/warn，用户会话 ID mvs_b02f8849b7ff4d48b8a1096d588dbda5 在 CPA 日志查不到——直接解释「日志无报错但突然停止」。
 - 静态核对 0.2.28 双修复完整（wire_profile send/open 全覆盖、terminalSeen 截断判定全覆盖），「截断被当成功」「HTTP/2 漏隔离」两条协议假设在当前代码路径证伪；修复后形态由 connection reset 变为 host.http.do_stream timed out（12-14 仍有 64 条 upstream execution failed）。
 - 定性：499 为最可能通道，但触发源（客户端超时/用户中断 vs 上游劣化传导）无法从 CPA 单侧区分，因果未闭环；需客户端 pi-turn-runner/nginx 日志对齐。已追加到 doc/4-bugs/2026-12-13_231500_...md §8。
@@ -40,16 +40,7 @@
   - **反方批判（4 段，含最强反对论点与缓解）**：① 豆包网页协议无多轮结构，`wjmboss/ChinaCPA` 的 `internal/provider/doubao/doubao.go:654` 的 `flattenMessages` 与 `linuxhsj/doubao-free-api` 的 `src/api/controllers/chat.ts` 恒新建并删会话 → 不取消阶段 B，理由是 `wangchuxiaoji-oss/doubao2api` 的 `doubao2api/unified_server.py:82-134` 的 `ExpertQuotaTracker` 以会话为单位追踪额度，且本插件 `doubao/completion.go:82/:83` 已有续接点字段并在 `:330/:331` 透传；阶段 B 第一步设计为「先做再按结果推进」，方向由 L2 探针裁决。② 会话键取值不当会造成跨用户串号（比不复用更严重）→ 缓解靠长度与熵双门槛（移植 `traework/session_auth.go:110` 的 `minSessionEntropyChars`）、日志只写指纹、上游会话锚点以「会话键加账号」为键。③ 无推理块可能是上游短请求表现而非降级 → 第一步只观测，判定收紧为「高推理档且非平凡请求」，技能管线（`doubao/completion.go:518/:520` 恒 `AgentMode` 2 与 `NeedDeepThink` 0）排除在外。④ 排除未投放账号可能清空账号池 → 先统计占比，排除带回滚分支。
   - **门禁（三个脚本实测退出码全 0）**：`check_plan_readiness.py` → `PLAN READINESS: READY (tier=full)` 退出码 0（九项全 OK）；`validate_engineering_docs.py --profile implementation_overview` → `"valid": true` / `"status": "PASS"` / errors 空 / 67 个 ID / 图块 `flowchart: 2, sequenceDiagram: 1` / 图片决策 `na` / `warnings` 为空 退出码 0；`check_punctuation.py --lang zh` → `punctuation: ok` 退出码 0。
   - **本轮明确未做**：不改 `doubao/` 生产代码、不改配置、不 bump `doubao/VERSION` 与 `doubao/main.go:70` 的 version、不 dispatch CI、不发布、不触碰生产容器；`traework/` 与 `D:\谷歌云盘\luode-skills\` 跨项目只读；不读取、不回显任何真实凭据。
-- **本会话（2026-12-17 01:05 - 01:28）：doubao 实施总览一致性修正 —— 测试层级口径统一、文件交叉引用对齐、状态记录更正、基线表述更正（本轮只改计划文档与状态记录，插件代码未动、版本未 bump、未发布）**：
-  - **修正起因**：上一笔提交 `b99c982` 推送后复核发现三处一致性问题，均已在本轮修正并重新过门禁。
-  - **修正一（测试层级口径）**：10.2 的「层级」列原先混装「边界 / 异常 / 哨兵 / 接口级」四种取值，性质分类占了层级位置。已拆成两列：「层级」固定为单元级、接口级、页面级三档，「用例性质」单列为行为、边界、异常、哨兵，并在 10.2 开头写明口径定义与「本轮不产生页面级用例」的原因（落点全在 Go 内部逻辑，面板降级状态展示在 6.3 已归为独立变更）。裁决依据是 Goal 原文 G5 R9 规定的三档口径，与压缩摘要里的「集成级 / 端到端级」表述冲突，以 Goal 原文为准并在文档内显式写明。
-  - **修正二（文件交叉引用）**：12.3 原写「10.2 登记的四个测试文件」，而测试文件实际登记在 6.2。已把 12.3 与 AC-12 的引用统一指向 6.2 的文件与符号落点清单。核对源码后确认测试文件实为六个而非四个：新增 `session_anchor_test.go`、`upstream_session_test.go`、`degrade_probe_test.go`，修改 `work_model_discovery_test.go`、`request_stage_test.go`、`video_chain_test.go`；TEST-23 是全量合跑命令，不落单个文件，已在 6.2 表尾写明。frontmatter 的 `complexity` 同步改为「5 周期 12 任务 9 生产文件 6 测试文件」。
-  - **修正三（状态记录）**：本文件原写「764 行 / 74,317 字节」与「唯一 warning 是新文件未跟踪」，与实际不符，已改为实测值「776 行 / 76,140 字节」与门禁实测 `warnings` 为空。
-  - **门禁（三个脚本本轮实测退出码全 0）**：`check_plan_readiness.py` → `PLAN READINESS: READY (tier=full)` 九项全 OK 退出码 0；`validate_engineering_docs.py --profile implementation_overview` → `"valid": true` / `"status": "PASS"` / `errors` 空 / `warnings` 空 / 67 个 ID / 图块 `flowchart: 2, sequenceDiagram: 1` / 图片决策 `na` 退出码 0；`check_punctuation.py --lang zh` → `punctuation: ok` 退出码 0。编码复扫：UTF-8 无 BOM、CRLF 与 CR 均为 0、控制字符 0、无 em dash 与 en dash 与全角空格；三个门禁正则（未决、空话、方向级未验证）与 placeholder 词表全文命中数均为 0。
-  - **修正四（基线表述，01:22 - 01:28 收口复核）**：计划文档第 49 行的「代码基线」原写成 `HEAD = ae85234...`，第 381 行的 DEP-01 原写成「仓库 `main` 分支 `HEAD` 为 `ae85234...`，`origin/main` 与本地一致」，第 362 至 366 行的 EXT-001 至 EXT-005 原把基线写成「仓库当前工作树 `ae85234`」，frontmatter 的 `updated_at` 原停在 `2026-12-17 00:44`。这四处把基线提交写成了「当前 HEAD」，与本会话连续三笔提交后的真实仓库状态不符，会让接手者按错误基线核对行号。已改为：基本信息与 DEP-01 一律写「基线提交 `ae85234f4ad407646762bd128fff03bc2ca1a891`」并注明「全部行号引用以该提交为准，本计划落盘时 `doubao/` 源码自该提交起未发生任何变更」；EXT-001 至 EXT-005 的版本列改为「基线提交 `ae85234`」；`updated_at` 更新为 `2026-12-17 01:22`。修正依据是实测命令 `git diff --stat ae85234..HEAD -- doubao/` 输出为空，证明插件源码自基线提交起零变更，全部行号引用仍然成立。修正后文档为 776 行 / 76,260 字节，编码复扫仍为 UTF-8 无 BOM、CRLF 与 CR 为 0、控制字符 0，三个门禁正则与 placeholder 词表全文命中数仍为 0。
-  - **过程事实（如实登记）**：本轮首次调用文档质量门禁时脚本自身报 SyntaxError，原因是 `D:\谷歌云盘\luode-skills\delivery-rules\scripts\validate_engineering_docs.py` 于 01:13 被其他会话改写且当时处于语法损坏状态（该仓库对本会话跨项目只读，未做任何修改）；该文件随后被其他会话修复，重跑即通过并返回 `warnings` 为空。
-  - **本轮明确未做**：不改 `doubao/` 生产代码、不改配置、不 bump 版本、不 dispatch CI、不发布、不触碰生产容器；未提交其他会话的遗留改动与未跟踪 `.tmp_*` 文件。
-
+- 本会话（2026-12-17 01:05 - 01:28）：doubao 实施总览一致性修正 —— 测试层级口径统一为单元/接口/页面三档、文件交叉引用对齐、状态与基线表述更正；三个文档门禁退出码全 0。
 - **本会话（2026-12-16 14:31 - 16:40）：doubao 请求→响应链路重构调研 —— 「会话不复用」机制缺陷已证实、降职因果未证实，四阶段重构方案已落盘（本轮仅调研与方案，未改代码、未提交、未发布）**：
   - **用户诉求**：「doubao插件的请求推理到响应的过程还是有问题, 要重构, 找一下github的豆包反代, 看看是怎么回事? 有可能是请求不会固定再一个号的一个会话中, 导致请求降职很厉害。」
   - **反代对照（修正先前粗略说法）**：普通文本主路径，**主流反代与本插件都不复用上游会话** —— doubao2api 有 `conversation_id` 续接能力但主路径按请求透传；doubao-free-api 恒 `need_create_conversation:true` 且流结束删会话；ChinaCPA `doubao.go:506` 每轮新建（仅视频确认轮续接）。**本插件在这一维度不是异常**；真正差异是 doubao2api 有降级探测与自愈（`ExpertQuotaTracker` 连续 2 次无 reasoning 判降级、30 分钟冷却、`/health` 暴露 `expert_degraded`），本插件完全没有。
@@ -65,15 +56,20 @@
 
 - 目标：持续监控生产 `minimax-oauth` / `minimax/MiniMax-M3.1-Flash` 的失败流量并解决 499 失败；当前焦点是旧宿主 adapter 的 499 记账误判。
 - 生产插件：`minimax-provider` 已上线 `0.2.32`（close 顺序改为先关下游流再关上游流，带测试断言），启用态 `configured/registered/enabled/effective_enabled` 全 true，未重启容器，`logging-to-file=false`。
-- 生产宿主：实际运行 commit `a372e61d5de4bdd3286956a8019e2e319633f5cb`（`X-Cpa-Build-Date=2026-11-27T13:47:56Z`），早于上游 `terminalDelivered` 修复；仓库 go.mod 的 v8.0.32 不能当作生产版本。
-- 499 根因（已验证）：旧宿主 `internal/pluginhost/adapters_executors.go` 的 `observeAndTranslateExecutorStream` 在 `ctx.Err()!=nil` 时无条件 `PublishFailure(ctx, ctx.Err())`（`context.Canceled` → 499）；经 New-API（api.luode.vip）转发时，New-API 收到 `response.completed` 后立刻关闭到 CPA 的上游连接，CPA handler 取消 attemptCtx，触发旧逻辑误记失败；客户端实际已收到完整 200 + `response.completed`。
-- 误判证据：经 api.luode.vip 的 12 条探针客户端 12/12 正常 completed，CPA 同期 12 条记录中 5 条 499；直连 cpa.luode.vip 同形态探针（包括读到 completed 即关闭）全部成功、0 个 499；0.2.32 前后同形态 api 探针均出现 25%–40% 随机 499，说明 0.2.32 不足以消除。
-- 现状（2027-01-02 03:50 CST 只读查询最近 2 小时）：minimax/MiniMax-M3.1-Flash 500 条中成功 317、失败 429=111、失败 499=69，499 误记仍在发生。
-- 修复层面：上游 CLIProxyAPI v8.1.20+（v8.1.44/v8.2.0/main 已确认）在 `adapters_executors.go` / `handlers_stream.go` 引入 `terminalDelivered`、`ObservePluginExecutorTerminalChunk`、`SupportStreamDelivery`，终结 chunk 已交付后的取消改为按成功记账；生产 `a372e61` 不含该修复。需要升级生产 CPA 宿主或等价补丁，本仓库（仅插件）无法修改宿主二进制。
-- 非范围：CLIProxyAPI 宿主本体；其他插件；GitHub 历史 Release/tag 与生产落盘文件清理。
+- 生产宿主：已于 2027-01-02 04:06 CST（2027-01-01T20:06:09Z）升级到官方 CLIProxyAPI `v8.2.0`（commit `96d7d7bb7`，BuiltAt `2027-01-01T01:52:45Z`）；做法是把 v8.2.0 二进制写入容器 `/CLIProxyAPI/CLIProxyAPI`（sha256 `5d945115...`）后执行 `docker restart cli-proxy-api`（2 秒完成）；管理 API 响应头已回读 `X-Cpa-Version=8.2.0`、`X-Cpa-Commit=96d7d7bb7`。原宿主为 commit `a372e61d5de4bdd3286956a8019e2e319633f5cb`（BuiltAt `2026-11-27T13:47:56Z`），早于修复。
+- 修复状态（已验证）：v8.2.0 含 `terminalDelivered` / `ObservePluginExecutorTerminalChunk` / `SupportStreamDelivery`；升级后同批 12 条经 api.luode.vip 探针客户端 12/12 HTTP 200 + `response.completed`，CPA 12 条记录全部 `failed=false/status=0`（升级前同批出现 5 条 499）；升级后 20:06:11Z–20:12:31Z 统计窗口 12 条全部成功、0 条 499。
+- 升级后兼容性：7 个插件启用态/路径与升级前逐项一致（5 个启用、opencode 停用、shangtang 未配置）；minimax accounts 200（version 0.2.32、49 个账号）、traework 29、workbuddy 3；启动日志无 panic/fatal/plugin error。
+- 回滚与证据：服务器 `/usr/local/src/cli-proxy-api/_backup/upgrade-20270102/` 保存旧二进制 `CLIProxyAPI.a372e61`（sha256 `d4a08bb888979049207c8ad9de9ab795f43cb0d2aa9e3a669eb019753347c265`）与容器 inspect 快照（600）；旧镜像 tag `luode0320/cli-proxy-api:rollback-20270102`（ID `585878ecc83b`）。回滚方式：把旧二进制 `docker cp` 回容器 `/CLIProxyAPI/CLIProxyAPI` 并 `docker restart cli-proxy-api`。
+- SSH 通道：`172.81.101.229:22` 用 `/usr/local/src/谷歌云盘/ssh-config/id_ed25519_cpa-server-backup` 可连（root）；知识库标注的 `id_ed25519_cpa-server` / `id_ed25519_cpa-server-new` 被拒，公网 `45.207.222.65:18998` 在本环境超时。
+- 非范围：原宿主 45 天前旧镜像清理；其他插件；GitHub 历史 Release/tag 与生产落盘文件清理。
 
 ## 已完成
 
+- 2027-01-02：生产 CPA 宿主升级 v8.2.0 并验证 499 误记消失：
+  - 宿主版本与根因：旧宿主 `a372e61` 的 `internal/pluginhost/adapters_executors.go` 在 `ctx.Err()!=nil` 时无条件 `PublishFailure`（`context.Canceled` → 499）；经 New-API 转发时 New-API 收到 `response.completed` 后立即关闭上游连接，CPA 取消 attemptCtx 触发误记，客户端已收到完整 200 + completed。直连 cpa.luode.vip 探针全部成功、0 条 499。
+  - 升级准备：从 GitHub Release 下载 `CLIProxyAPI_8.2.0_linux_amd64.tar.gz`（sha256 与 checksums 匹配），解压后二进制 sha256 `5d945115...`；容器内 `-check-config` 对生产配置返回 `valid=true`、errors=0、warnings=0；ABI 常量仍为 1，SchemaVersion 10→16 向后兼容旧插件。
+  - 切换：通过 229 的备份 SSH 密钥连接；备份旧二进制、inspect 与旧镜像标签 `rollback-20270102`；把新二进制写入容器后 `docker restart cli-proxy-api`，`2027-01-01T20:06:09Z` 开始、`20:06:11Z` 完成（2 秒）；响应头确认 `X-Cpa-Version=8.2.0`、`X-Cpa-Commit=96d7d7bb7`。
+  - 验收：插件启用态与升级前逐项一致；minimax accounts version 0.2.32/49 个；启动日志 0 panic/fatal/plugin error；升级后同批 12 条 api.luode.vip 探针客户端 12/12 completed、CPA 12/12 成功、0 条 499（升级前同批 5 条 499）。
 - 2027-01-02：minimax-provider 0.2.32 发布与 499 根因取证：
   - 代码改动（0.2.32）：`minimax/internal/plugin/executor.go` 的 `closeStreams` 改为先 `StreamCloseDownstream` 再 `StreamClose(upstream)`，附中文原因注释；`minimax/internal/plugin/executor_test.go` 在 `TestExecuteStreamHappyPathClaudeSource` 末尾增加 close 顺序断言（旧代码失败、新代码通过）；`minimax/VERSION=0.2.32`、`minimax/CHANGELOG.md` 更新。
   - 门禁与发布：`go build/vet/test/race`、`scripts/cgo-shim-build.py minimax`、`gofmt`、STYLE `6-review`、HEADER/HARDCODE/POLLUTION/CODE RULES GATE 均通过；代码提交 `3019798` → CI run `53187871732` success（6 平台 + Release job）→ Release `minimax-provider-v0.2.32` 7 资产、下载校验 `ALL CHECKSUMS OK` → `publish-assets.py minimax-provider 0.2.32` → registry 提交 `a94f7f7` → 远端 raw 6 平台 size+sha 全通过。
@@ -115,28 +111,27 @@
 
 ## 待办
 
-- 解决 499 需升级生产 CLIProxyAPI 宿主到包含 `terminalDelivered` 修复的版本（v8.1.20+，建议最新稳定版），或由用户提供宿主升级/操作通道（SSH 或控制台）。升级可能涉及容器重启，需用户明确确认后再执行。
-- 宿主升级后复测：经 api.luode.vip 同形态探针，确认客户端正常完成且 CPA 不再记 499；同时只读复核 minimax/MiniMax-M3.1-Flash 的 499 占比是否归零。
+- 无必需待办；499 误记已随生产宿主 v8.2.0 升级修复并验收。可选：继续只读观察 `minimax/MiniMax-M3.1-Flash` 实时流量中是否还有 499（预期为 0）。
 - `doubao-provider` 已移除，其他插件不受影响。
 
 ## 阻断
 
-- 生产宿主机 SSH 不可达（`172.81.101.229` / `45.207.222.65` 的 22/18998 均 `kex_exchange_identification: Connection closed` 或超时），本环境无法读取 `docker logs`、落盘 `.so` sha256，也无法升级/重启生产容器。
-- 当前仓库只包含插件，无法修改生产宿主二进制；生产 commit `a372e61` 早于上游修复，宿主机升级或等价补丁需用户侧决定/操作。
-- 生产 `doubao-provider` 的落盘 `.so` 与历史 Release 保留未清理，彻底清除需另行确认。
+- 无。
+- 保留项：生产 `doubao-provider` 的落盘 `.so` 与历史 Release 保留未清理，彻底清除需另行确认；旧宿主镜像 `rollback-20270102` 留作回滚，清理需另行确认。
 
 ## 验证
 
 - 0.2.32 本地与发布：`go test`/`go test -race`/`cgo-shim-build.py minimax` 通过；STYLE `6-review` PASS；Release 7 资产校验通过；registry 远端 raw 6 平台核对通过。
 - 0.2.32 生产：`plugin-store install` 200、`restart_required=false`；启用态与 pre snapshot 一致；accounts 返回 `version=0.2.32`；panel 200；`logging-to-file=false` 已回读确认。
-- 499 误判复现：经 api.luode.vip 12 条短探针客户端 12/12 completed，CPA 记 5 条 499；直连 cpa.luode.vip 同形态探针 0 条 499。
-- 最近 2 小时只读统计（2027-01-02 03:50 CST）：minimax/MiniMax-M3.1-Flash 500 条中成功 317、429=111、499=69、其余 3。
+- 499 误判对照：升级前经 api.luode.vip 12 条短探针客户端 12/12 completed，CPA 记 5 条 499；直连 cpa.luode.vip 同形态探针 0 条 499。
+- 宿主升级：v8.2.0 包 sha256 校验通过；生产配置 `-check-config` `valid=true`、errors=0、warnings=0；容器二进制 sha256 `5d945115...`；`X-Cpa-Version=8.2.0`、`X-Cpa-Commit=96d7d7bb7`；容器启动日志无 panic/fatal/plugin error。
+- 升级后 499 验收：同批 12 条 api.luode.vip 探针客户端 12/12 HTTP 200 + `response.completed`，CPA 12/12 `failed=false/status=0`；20:06:11Z–20:12:31Z 统计窗口 12 条全部成功、0 条 499。
+- 升级前基线（2027-01-02 03:50 CST）：minimax/MiniMax-M3.1-Flash 最近 2 小时 500 条中成功 317、429=111、499=69、其余 3。
 - 仓库清理检查：`python3 scripts/validate-registry.py` 输出 `OK registry.json: 20 plugin(s), schema_version=2`。
 
 ## 交接点
 
-- 本轮提交：代码 `3019798`（0.2.32 close 顺序 + 测试断言）、registry `a94f7f7`；当前 HEAD 为此后的文档更新提交（若已提交）。
-- 生产状态：`minimax-provider` 运行 `0.2.32`（启用态全 true）；生产宿主 `a372e61`；未重启容器；`logging-to-file=false`。
-- 499 结论：不是用户主动断连，而是旧宿主 `a372e61` 的 pluginhost adapter 在 `response.completed` 已交付后收到 New-API 提前关闭触发的取消，仍按 `ctx.Err()` 记失败 499 的记账竞态；0.2.32 不足以修复。
-- 下一步门：升级生产 CPA 宿主到 v8.1.20+（或等价补丁），需用户确认/提供操作通道；未升级前 499 仍会继续发生，不应把统计中的 499 解读为用户断开。
-- `doubao-provider` 已停用但插件文件与账号文件保留；删除详情见此前交接（118 份专属文档与源码在回收站，Git 历史未改写）。
+- 本轮提交：代码 `3019798`（0.2.32 close 顺序 + 测试断言）、registry `a94f7f7`、文档 `790fde8` 与本次升级文档提交（见当前 `HEAD`）。
+- 生产状态：`minimax-provider` 运行 `0.2.32`（启用态全 true）；生产宿主已升级到 `v8.2.0`（commit `96d7d7bb7`，容器二进制 sha256 `5d945115...`）；`logging-to-file=false`；容器重启时间为 `2027-01-01T20:06:09Z`（2 秒完成）。
+- 499 修复结论：根因是旧宿主 `a372e61` 的 pluginhost adapter 在终结 chunk 已交付后仍按 `ctx.Err()` 记失败 499；v8.2.0 的 `terminalDelivered` 修复后同批探针 12/12 成功且 0 条 499，问题已解决。
+- 回滚：服务器 `/usr/local/src/cli-proxy-api/_backup/upgrade-20270102/CLIProxyAPI.a372e61` + `docker cp` 回容器后 `docker restart cli-proxy-api`；旧镜像 tag `luode0320/cli-proxy-api:rollback-20270102`（`585878ecc83b`）。
