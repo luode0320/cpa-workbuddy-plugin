@@ -62,13 +62,21 @@
 
 ## 当前状态
 
-- 目标：修复 229 生产 `traework-provider` 长上下文大面积 403 U002 报错，并完成发布与生产验证闭环。
-- 状态：v1.0.16 代码、测试、Release、registry 与生产热重载部署均已闭环；生产 `traework-provider` 运行 `1.0.16`（`path=plugins/linux/amd64/traework-provider-v1.0.16.so`、`metadata.version=1.0.16`、`installed_version=1.0.16`、`registered=true`、`enabled=true`、`effective_enabled=true`），宿主 `request-scoped-errors.traework-provider` 保持 400 `invalid_request` → `stop`。
-- 生产 229 验证（2027-01-01）：短请求 200；135k 英文暗号请求 200 且回答「紫色凤凰」；46k 中文暗号请求 200「翡翠鲸鱼」；250k 英文暗号请求 200「琥珀麒麟」；135k 流式请求 200（221 行）「青玉蝴蝶」；29 个 traework 账号全程 0 冷却。
+- 目标：定位并修复生产 `minimax-oauth` / `minimax/MiniMax-M3.1-Flash` 推理流量成片 HTTP 400，并完成发布与生产验证闭环。
+- 状态：0.2.31 代码、测试、Release、registry 与生产热重载部署均已上线；生产 `minimax-provider` 在线版本 `0.2.31`（`path=plugins/linux/amd64/minimax-provider-v0.2.31.so`、`/v0/management/plugins/minimax-provider/accounts` 返回 `version=0.2.31`、`installed_version=0.2.31`，`configured/registered/enabled/effective_enabled` 保持全 true，install 返回 `restart_required=false`、未重启容器）。
+- 修复：`minimax/internal/errclass/upstream.go` 的 `UpstreamStatusError` 将 HTTP 400「当前功能被限制」文案归类为 `ClassRateLimit` / `StatusCode=429` / `Retryable=true`，由宿主冷却受限账号并换号重试；`invalid params (2013)` 等真实 400 保持不可重试。
+- 生产验证：热重载后插件 accounts 200、panel 200、installed_version=0.2.31；本环境无宿主机 SSH/docker logs 通道（172.81.101.229:18998 连接被关闭、`/v0/management/logs` 返回 `logging to file disabled`），无法直接取 `hot reloaded` 日志与落盘 `.so` sha256，以运行中版本接口 + path 更新 + 启用态快照一致为证据；流量侧持续监控观察 400 是否消除。
 - 非范围：CLIProxyAPI 宿主本体；其它插件。
 
 ## 已完成
 
+- 2027-01-02：minimax-provider 0.2.31 —— 生产 `minimax-oauth` / `MiniMax-M3.1-Flash` 成片 HTTP 400 修复与发布闭环：
+  - 根因判据：生产监控显示 400 呈账号级波次（15:52–15:56 成功账号 7 个与 400 账号 22 个不重合；16:14–16:17 又有 16 个不同账号连续 400 后恢复）；本机探测复现上游 HTTP 400 `当前功能被限制，请联系客服获取详情`，按普通 400 不可重试透传会让客户端反复重试、无法触发宿主冷却。
+  - 代码改动（2 文件 +12 行）：`minimax/internal/errclass/upstream.go` 识别「当前功能被限制」并映射 `ClassRateLimit`/429/`Retryable=true`；`minimax/internal/errclass/minimax_test.go` 增加该场景用例。
+  - 本地验证：`go build ./...`、`go vet ./...`、`go test ./... -count=1`、`go test -race ./... -count=1`、`python3 scripts/cgo-shim-build.py minimax` 全绿；`gofmt -l` 两个 Go 文件无输出；`static_owner_router.py` 命中 STYLE-01/02/04/06 输出 `STYLE: PASS`；`HEADER/HARDCODE/POLLUTION/CODE RULES GATE` 均 PASS。
+  - 发布链：代码提交 `ef9b829`；CI run `53166418995` success（minimax Test、6 平台构建与 Release job 全 success）；Release `minimax-provider-v0.2.31`（id 506670168）6 zip + checksums 下载 `ALL CHECKSUMS OK`；registry 提交 `9260c3d`；远端 raw version=0.2.31、6 平台 size+sha 复算 `ALL PASS`、无旧版残留（versions[] 历史块按标准保留）。
+  - 生产部署：`POST /v0/management/plugin-store/minimax-provider/install?version=0.2.31&source=source-636fa01121af` 返回 HTTP 200 `installed` / `restart_required=false`（首次因 raw CDN 5 分钟缓存报 502 `direct plugin version "0.2.31" not found`，按踩坑 28 等待重试成功）；`/v0/management/plugins` 显示 path 更新为 v0.2.31.so、启用态字段与 install 前快照逐字段一致；`/v0/management/plugin-store` 显示 `installed_version=0.2.31`；`/v0/management/plugins/minimax-provider/accounts` 返回 `version=0.2.31` 且 HTTP 200；panel 200。
+  - 证据缺口：无法读取宿主机 `docker logs` 的 `hot reloaded` 行与落盘 `.so` sha256（本环境 SSH 18998 被对端关闭，`/v0/management/logs` 因 `logging to file disabled` 返回 400）；未重启容器。
 - 删除 `traework/context_budget.go` 及裁剪专用测试（`context_budget_test.go` / `head_clamp_test.go` / `partial_pair_test.go`）：移除 `trimMessagesToBudget`、头尾保留、工具调用成对清理、`context_char_budget` 配置解析与面板字段；`executor.go` 流式/非流式不再裁剪 `messages`，历史全量透传。
 - 删除 `traework/agent_v3.go` 中全部请求截断逻辑：移除 460 KiB 完整请求体预算二分截断、`fitAgentV3Transcript`、`agentV3TruncateUTF8`、`agentV3TailUTF8`、`utf8ValidPrefix`、省略提示；`buildTraeAgentV3Body` 始终用完整 transcript 构造请求体。
 - 新增 `TestBuildTraeAgentV3BodyPreservesFullTranscript`：验证序列化超过旧 460 KiB 上限时最早与最新消息仍完整保留。
