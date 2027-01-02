@@ -61,6 +61,7 @@
 - 升级后兼容性：7 个插件启用态/路径与升级前逐项一致（5 个启用、opencode 停用、shangtang 未配置）；minimax accounts 200（version 0.2.32、49 个账号）、traework 29、workbuddy 3；启动日志无 panic/fatal/plugin error。
 - 回滚与证据：服务器 `/usr/local/src/cli-proxy-api/_backup/upgrade-20270102/` 保存旧二进制 `CLIProxyAPI.a372e61`（sha256 `d4a08bb888979049207c8ad9de9ab795f43cb0d2aa9e3a669eb019753347c265`）与容器 inspect 快照（600）；旧镜像 tag `luode0320/cli-proxy-api:rollback-20270102`（ID `585878ecc83b`）。回滚方式：把旧二进制 `docker cp` 回容器 `/CLIProxyAPI/CLIProxyAPI` 并 `docker restart cli-proxy-api`。
 - SSH 通道：`172.81.101.229:22` 用 `/usr/local/src/谷歌云盘/ssh-config/id_ed25519_cpa-server-backup` 可连（root）；知识库标注的 `id_ed25519_cpa-server` / `id_ed25519_cpa-server-new` 被拒，公网 `45.207.222.65:18998` 在本环境超时。
+- 持续观察（进行中，至 2027-01-03 04:10 CST）：截至 2027-01-02 21:04 CST，升级以来 2633 条请求中失败 892 条（429=875、`failure_status=0`=16、499=1）；429 原文为上游「当前功能被限制，请联系客服获取详情」（0.2.31 映射为可重试限流，升级前 24 小时内亦每小时 30%–50% 失败），属既有上游限流。新增 1 条 499 发生在 21:00:15 CST（lat 10.4s、ttft 4.72s、tokens=0），New-API 日志对应请求 `reason=client_gone end_error="context canceled", received=20`（客户端 IP 183.238.224.162，耗时 10.59s），是终态交付前的真实客户端中途断开，不是旧宿主终态后误记；未使用 usage 完整终态。观察窗延长到今晚 19:00–次日 04:10 CST 高峰结束，新增 499 或非 429/0 状态立即告警。
 - 非范围：原宿主 45 天前旧镜像清理；其他插件；GitHub 历史 Release/tag 与生产落盘文件清理。
 
 ## 已完成
